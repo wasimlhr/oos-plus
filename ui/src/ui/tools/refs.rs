@@ -373,6 +373,24 @@ impl Ui {
         (w.src == 0 && (1..=crate::math::NMATH).contains(&k)).then(|| k - 1)
     }
 
+    /// The hidden copy a measurement or cursor made of a math channel (`ref_math_slot`) follows the math result: after an
+    /// acquisition it holds the new one, so the row reads the trace now and not the one it was made from. A copy the user
+    /// shows is a stored snapshot and stays as it was saved. True when a copy took a new result.
+    pub(in crate::ui) fn ref_math_follow(&mut self) -> bool {
+        let mut moved = false;
+        for slot in 0..NREF {
+            let Some(k) = self.ref_math_index(slot).filter(|_| self.refs[slot].as_ref().is_some_and(|w| !w.on)) else {
+                continue;
+            };
+            let Some((v, dt, t0)) = self.math_view(k).filter(|(v, dt, _)| v.len() >= 2 && *dt > 0.0) else { continue };
+            if let Some(w) = self.refs[slot].as_mut().filter(|w| !std::sync::Arc::ptr_eq(&w.v, &v)) {
+                (w.v, w.dt, w.t0) = (v, dt, t0);
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// The slot that holds a copy of math channel `k`, if one does (it is not made: a query must not change the refs).
     pub(crate) fn ref_math_held(&self, k: usize) -> Option<usize> {
         let label = format!("M{}", k + 1);

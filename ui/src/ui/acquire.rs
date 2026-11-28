@@ -896,6 +896,9 @@ impl Ui {
             self.monitor_analyzer_update();
             self.protocol_watch();
             self.bode_update();
+            if self.ref_math_follow() {
+                self.measure_refs(); // a row on a math channel reads the record that came in (the worker path above skips refs)
+            }
             let p2 = std::time::Instant::now();
             self.prof_add(0, p1 - p0);
             self.prof_add(1, p2 - p1);
@@ -904,6 +907,9 @@ impl Ui {
 
     /// Stopped: the stored record for the view shown, redrawn with the current scale and offset.
     fn step_stopped_redraw(&mut self) {
+        if self.ref_math_follow() {
+            self.measure_refs(); // a change of a math channel while stopped reaches the rows that read it
+        }
         self.stop_replay();
         self.ph.clear();
         self.phz.clear();

@@ -299,6 +299,16 @@ fn the_math_copy_of_a_measurement_is_not_shown_and_does_not_offer_sim() {
     assert_eq!(line(&mut s, &mut ui, &cv, ":MEAS:SLOT1:ITEM?"), "VPP,MATH1", "it reads back as it was added");
     assert!(line(&mut s, &mut ui, &cv, ":MEAS:STRip?").contains("VPP,MATH1,"), "also in the strip");
     assert_eq!(line(&mut s, &mut ui, &cv, ":DISP:LAY?"), "STUDIO");
+    // the copy follows the math result: it was 78.7 mV on the unit while its sources had moved on
+    let before = v;
+    line(&mut s, &mut ui, &cv, ":MATH1:SOUR2 CHAN1");
+    for _ in 0..6 {
+        ui.step(0.05);
+        ui.render(&mut screen);
+    }
+    let after: f64 = line(&mut s, &mut ui, &cv, ":MEAS:SLOT1?").parse().unwrap();
+    assert!(before > 1e-3 && after < before * 0.01, "CH1-CH1 is flat: {before} then {after}");
+    line(&mut s, &mut ui, &cv, ":MATH1:SOUR2 CHAN2");
     // shown by the user, it stays shown when another measurement reads it
     line(&mut s, &mut ui, &cv, &format!(":REF:SHOW {},ON", slot + 1));
     line(&mut s, &mut ui, &cv, ":MEAS:SLOT2 VRMS,MATH1");
