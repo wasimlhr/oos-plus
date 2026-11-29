@@ -43,7 +43,7 @@ All of them end in the same SCPI interpreter, so a command behaves the same whic
 
 **Switching them off:** System > Network > Remote services has a switch for SCPI and one for VXI-11 (and for the web remote, which carries MCP). A switched-off service closes its port at once.
 
-**Who may connect:** the key `net.allow` in `/oos/system.conf` (address prefixes such as `192.168.1.0/24`) lets SCPI and VXI-11 accept only those computers; others are disconnected. Loopback always works. Details: [docs/network.md, section 6](https://github.com/dekajoule/oos/blob/main/docs/network.md#6-firewall-remote-access-and-the-mac-address).
+**Who may connect:** the key `net.allow` in `/oos/system.conf` (address prefixes such as `192.168.1.0/24`) lets SCPI and VXI-11 accept only those computers; others are disconnected. Without a list the scope's firewall lets in this network only (the networks the scope is on and link-local; [[Remote Control]] has how to open it wider). Loopback always works. Details: [docs/network.md, section 6](https://github.com/dekajoule/oos/blob/main/docs/network.md#6-firewall-remote-access-and-the-mac-address).
 
 **Limits:** 8 raw-socket clients and 8 VXI-11 connections (16 links) at once; a line can be up to 4 MiB.
 
@@ -310,7 +310,7 @@ Without SCPI: `http://<scope>:8080/screen.png` (or `.bmp`) gives the same pictur
 
 **Pairs:** `RRDELAY`, `FFDELAY`, `RFDELAY`, `FRDELAY`, `RRPHASE`, `FFPHASE`, `RFPHASE`, `FRPHASE`, `RRSKEW`, `FFSKEW`, `RFSKEW`, `FRSKEW`, `SETUP`, `HOLD`, `SETHOLD`, `FSETUP`, `FHOLD`.
 
-Values are in base units, phase in degrees, duty and overshoot in percent. `*OPC?` does not wait for measurements: poll until the value is not `9.9E37`.
+Values are in base units, phase in degrees from 0 to 360, duty and overshoot in percent. `*OPC?` does not wait for measurements: poll until the value is not `9.9E37`.
 
 ```text
 :MEAS:GAT NONE

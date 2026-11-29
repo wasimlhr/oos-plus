@@ -56,6 +56,14 @@ own. **From 0.1.8** the live picture can be a JPEG made by the scope's video enc
 to PNG): about 75 KB a picture against 115 KB, at under a third of the processor time of a PNG; text is a little less
 sharp, and screenshots stay PNG.
 
+**Who may connect:** **System > Network > Remote services > Allowed** names the computers that may reach the scope, as
+address prefixes (`192.168.1.0/24 fd00::/8`); the scope's firewall drops everything else, on every port. Left empty,
+it means **this network only**: computers on the networks the scope is on (Ethernet and WLAN, IPv4 and IPv6),
+link-local addresses (a cable straight to a computer) and the [USB cable](#usb-cable); the **Firewall** row then says
+`on: this network`. Up to 0.2.3 an empty Allowed let every address in, and with IPv6 on that reached the scope from
+wherever its prefix is routed. To let in every address that can reach the scope, enter `0.0.0.0/0 ::/0`. Details:
+[docs/network.md](https://github.com/dekajoule/oos/blob/main/docs/network.md) 6.
+
 **From 0.1.15** the BMP picture, the screenshot of the MCP tool `screenshot` and the update page are made off the
 frame loop as well. While two large answers are being sent at once, the next one gets "busy, try again" (503); the
 page asks again by itself, a script of your own should too.
@@ -87,6 +95,13 @@ Tap the network box at the top right: it shows the addresses of Ethernet and WLA
 **From 0.1.12 the scope has a name:** `http://dho924s-123456.local:8080` (model and serial number) reaches it on any computer that speaks mDNS (macOS, Linux with Avahi, Windows 10 and later), also when it only has a link-local address on a cable straight to the computer. Computers that browse find the web remote, SCPI and VXI-11 (DNS-SD). **System > Network > Remote services** switches mDNS off and changes the Name, which is also the host name the scope sends to DHCP, so a router lists it. When another device has the name already, the scope takes `<name>-2`.
 
 The scope takes an address by DHCP. Without a DHCP answer it takes a link-local address, 169.254.x.y (from 0.1.9; before, 192.168.177.64), and without a cable none at all. **System > Network** shows the speed of the link. From 0.1.6, a link that comes up at 10 Mbit/s gets one more negotiation by itself (**10 Mbit retry**, on by default). If your scope still ends at 10 Mbit/s after a cold start, please report it with `/tmp/oos-ui.log`.
+
+**IPv6** is off unless `/oos/system.conf` says `net.ipv6 = on` (read at the start: a change counts from the next one).
+Off, the scope has no IPv6 address on Ethernet, WLAN or the USB cable and speaks IPv4 only. Up to 0.2.3 off only kept
+the web remote, SCPI, VXI-11 and SSH on IPv4: the scope still took IPv6 addresses from the router, made from its MAC
+address, which comes from the SD card, so the card could be told apart by them. With `on` its IPv6 addresses do not
+carry the MAC, and the services listen on IPv6 too. Details:
+[docs/network.md](https://github.com/dekajoule/oos/blob/main/docs/network.md#8-ipv6) 8.
 
 ## WLAN
 
