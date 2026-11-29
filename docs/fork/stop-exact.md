@@ -109,3 +109,20 @@ In the acquisition thread the STOP is `StopRun` in `ui/src/board/dho/hw/stop.rs`
 5. `acq.prearm = on` (the unit's set-up): step 3 again, same result; wfm/s at 1 us/div unchanged against prearm without
    the deep measurements (prearm stays on there); no `disarm` errors.
 6. Auto set-up, self-cal, generator changes while stopped: work as before.
+
+## Bounded complete-memory STOP read (experimental)
+
+`acq.stop_native = on` (or `OOS_STOP_NATIVE=1`) asks the existing stopped-record replay
+for every native sample, independent of the current zoom. It is off by default pending
+on-unit verification. Normal acquisitions without logic channels are eligible when their
+retained float samples total at most 128 MiB across the hardware channel ratio. Larger
+records and other acquisition modes keep the existing bounded view read.
+
+The complete replay becomes the retained STOP record. Later zoom changes use that same
+record; RAW export does not become a cropped view. RUN and Clear release it as before.
+No FPGA flash, calibration or persistent acquisition settings are changed by this path.
+
+Verified before the change on a DHO924S: a completed 10 M single acquisition exposed
+3,600 screen points through RAW for 20 seconds. The new read is not yet verified on hardware.
+Host regression: `stopped_native_keeps_full_record_at_every_zoom_and_bounds_all_channels`
+checks two-channel 10 M reads at wide and narrow views, the allocation bound, and the off path.
