@@ -48,7 +48,7 @@ A decision that touches two categories goes where its consequences are largest a
 | [0022](code/0022-one-scpi-interpreter-transports-only-frame.md) | code | One SCPI interpreter in the frame loop; every remote transport only frames its messages | accepted |
 | [0023](code/0023-scpi-stock-names-first-oos-identifies-as-oos.md) | code | SCPI follows the stock command names where they exist; OOS identifies itself as OOS | accepted |
 | [0024](system/0024-vxi11-on-the-scope-hislip-on-a-computer-own-discovery.md) | system | VXI-11 on the scope, HiSLIP on a computer; found by mDNS / DNS-SD and LXI identification | accepted |
-| [0025](system/0025-remote-services-are-bench-lan-services.md) | system | Remote services are unauthenticated bench-LAN services, each with a switch, limited by `net.allow` | accepted, amended by ADR 0054 |
+| [0025](system/0025-remote-services-are-bench-lan-services.md) | system | Remote services are unauthenticated bench-LAN services, each with a switch, limited by `net.allow` | accepted, amended by ADR 0054 and ADR 0089 |
 | [0026](process/0026-contributions-are-signed-off-and-hold-no-vendor-material.md) | process | A contribution is signed off, holds no vendor material and enters main as reviewed commits | accepted, amended by ADR 0030 |
 | [0027](code/0027-a-session-is-one-file-of-setup-record-and-references.md) | code | a session is one file of the setup, the record and the references | accepted, to be reviewed |
 | [0027](system/0027-newer-wlan-drivers-as-backported-modules.md) | system | A WLAN driver of a newer kernel comes as a module beside 6.12, with a patch of its own | accepted |
@@ -68,10 +68,10 @@ A decision that touches two categories goes where its consequences are largest a
 | [0035](process/0035-every-text-has-one-home-the-wiki-comes-from-the-tree.md) | process | Every text has one home; the wiki is published from the tree, and a change brings its texts along | accepted |
 | [0035](ui-ux/0035-the-studio-bar-has-a-sim-button-while-a-sim-can-be-played.md) | ui-ux | the Studio bar has a SIM button while a SIM can be played, the twin of Live | proposed |
 | [0036](process/0036-the-rules-of-the-repository-are-files-a-change-by-others-needs-the-maintainers-review.md) | process | The rules of the repository are files in the tree; a change by anyone else needs the maintainer's review | accepted |
-| [0037](process/0037-numbers-that-only-go-down.md) | process | Numbers that only go down: large files, switched-off lints, `unsafe` | accepted |
+| [0037](process/0037-numbers-that-only-go-down.md) | process | Numbers that only go down: large files, switched-off lints, `unsafe` | accepted, amended by ADR 0086 |
 | [0038](process/0038-auto-merge-for-the-maintainer-and-the-bots.md) | process | A pull request of the maintainer or of a bot we set up is merged by itself when three questions are answered | accepted, amended by ADR 0039, ADR 0041 and ADR 0042 |
 | [0039](process/0039-one-development-agent-with-its-own-identity-merges-under-the-checks.md) | process | One development agent, with an identity of its own, opens and merges pull requests under the checks | accepted |
-| [0040](process/0040-ci-runs-what-a-change-can-reach-and-tests-run-optimised.md) | process | CI runs the parts a change can reach, and the tests run optimised | accepted, amended by ADR 0071 |
+| [0040](process/0040-ci-runs-what-a-change-can-reach-and-tests-run-optimised.md) | process | CI runs the parts a change can reach, and the tests run optimised | accepted, amended by ADR 0071 and ADR 0087 |
 | [0041](process/0041-equal-programs-for-the-scope-need-no-run-on-a-unit.md) | process | A change that leaves the programs for the scope byte-identical needs no run on a unit | accepted, amended by ADR 0068 |
 | [0042](process/0042-a-refactoring-the-comparison-found-equal-needs-no-run-on-a-unit.md) | process | A refactoring of register-sequence code that the comparison found equal needs no run on a unit | accepted, amended by ADR 0052 |
 | [0043](code/0043-one-declaration-per-setting.md) | code | A setting is one row of a table, from which the setup file, SCPI, the menu and the docs follow | accepted |
@@ -115,6 +115,9 @@ A decision that touches two categories goes where its consequences are largest a
 | [0081](code/0081-the-acquisition-arms-only-what-the-deposit-workers-can-draw.md) | code | The acquisition arms only what the deposit workers can draw | proposed |
 | [0082](code/0082-a-measurement-slot-is-a-number-for-a-row-of-the-table.md) | code | a measurement slot is a number for a row of the table; an empty slot is an error | proposed |
 | [0083](code/0083-hot-paths-are-data-oriented-and-a-family-may-plug-in-its-own-kernels.md) | code | Hot paths are data-oriented, and a family may plug in its own kernels next to the portable reference | accepted |
+| [0086](process/0086-unsafe-stands-only-in-the-files-a-list-names.md) | process | `unsafe` stands only in the files a list names | proposed |
+| [0087](process/0087-a-change-of-the-gpu-helper-builds-it-and-compares-its-pictures-in-ci.md) | process | A change of the GPU helper builds it and compares its pictures in CI | proposed |
+| [0089](system/0089-an-empty-allowed-list-admits-this-network-only.md) | system | An empty Allowed list admits this network only, not every address | proposed |
 <!-- end of the index -->
 
 ## Reading order for agents

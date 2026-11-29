@@ -1476,6 +1476,35 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 30b668a9..e7cc87a8 (upstream #666 to #687, merged 2026-11-29)
+
+Upstream's changes after the sync of #237, not yet released by upstream: its five new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The figures and the notes on units are
+upstream's.
+
+Changed:
+
+- An empty **Allowed** (System > Network > Remote services) now means this network only: the firewall lets in
+  link-local addresses, the networks the scope is on (IPv4 and IPv6) and the USB cable, no longer every address.
+  Before, with IPv6 on, the web remote, its update page, SCPI and VXI-11 answered from wherever the scope's IPv6
+  prefix is routed. To let every address in, enter `0.0.0.0/0 ::/0`; the Firewall row says `on: this network`.
+
+Fixed:
+
+- IPv6 off (`net.ipv6`, the default) now really switches IPv6 off: the scope takes no IPv6 address on Ethernet, WLAN
+  or the USB cable. Before, off only kept the services on IPv4, and the scope still took IPv6 addresses from the
+  router that were made from its MAC address.
+- Graphics = GPU keeps up with four channels at minimum persistence: the phosphor maps upload in about 2 ms instead
+  of 12 to 24 ms a frame, so pictures no longer come late.
+- With deep records of two channels measured in full (a phase or delay row between them, or the counter) while the
+  scope runs, the second channel showed no values at all: the background measurement now takes the channels in turn.
+
+Not taken:
+
+- Upstream's phase measurements now read from -180 to 180 degrees (`changelog.d/phase-wrapped.md`). oos-plus keeps
+  its own phase, the mean over the cycles of the first source, which reads from 0 to 360 degrees and does not depend
+  on where the edges fall in the record.
+
 ### From upstream OOS 4564adfb..30b668a9 (upstream #641 to #660, merged 2026-11-28)
 
 Upstream's changes after the sync of #232, not yet released by upstream: its seven new files are in `changelog.d/`.

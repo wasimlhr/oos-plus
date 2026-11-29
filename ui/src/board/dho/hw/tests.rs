@@ -1335,6 +1335,9 @@ fn the_acquisition_loop_runs_on_the_simulated_unit() {
     let hw = super::port::Hw { bar, c2h, afe: None, lines, clock, port: super::liverun::SimPort(None) };
     let out: HwShared = std::sync::Arc::new(std::sync::Mutex::new(crate::board::Shared::default()));
     lock(&out).want = Some(want.clone());
+    // the drawing workers are another test's when its screen switched them on: without this the loop fed them its
+    // batches, and that test counted and drew frames it had not queued
+    let _out = crate::drawpipe::keep_out();
     let mut passes = 0;
     // the drawing workers are another test's when its screen switched them on (one set for the whole process): this
     // loop keeps out of them, as the live run does. Its batches went to them while such a screen had its view set,

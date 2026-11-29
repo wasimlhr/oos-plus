@@ -25,6 +25,12 @@ def scope(*files):
     return dict(line.split("=", 1) for line in out.stdout.splitlines())["scope"] == "true"
 
 
+def gpu(*files, all_parts=False):
+    args = ["sh", str(ROOT / "tools/ci-parts.sh")] + (["--all"] if all_parts else [])
+    out = subprocess.run(args, input="".join(f + "\n" for f in files), capture_output=True, text=True, check=True)
+    return dict(line.split("=", 1) for line in out.stdout.splitlines())["gpu"] == "true"
+
+
 # oos-plus: no fmt and no clippy until the one formatting commit (tools/ci-parts.sh, tools/check.sh)
 EVERYTHING = {"test:hal", "test:ui", "test:dsp", "test:fpgad", "target"}
 UI = {"test:ui", "target"}
@@ -52,6 +58,15 @@ class Parts(unittest.TestCase):
         for f in ("docs/scpi.md", "wiki/Home.md", "README.md", "tools/scout.py", "tools/tests/test_x.py",
                   ".github/workflows/image.yml", "gpu/oos-gpu.c", "boot/build-dev-image.sh", "kernel/config"):
             self.assertEqual(parts(f), (set(), False), f)
+
+    def test_the_gpu_helper_has_its_own_job(self):
+        self.assertTrue(gpu(all_parts=True), "a push to main")
+        for f in ("gpu/oos-gpu.c", "gpu/test-host.sh", ".github/workflows/ci.yml", "tools/ci-parts.sh",
+                  "tools/lib/docker.sh", "ui/src/gpu.rs", "ui/tests/scpi.txt", "ui/src/board/dho/kernels.rs",
+                  "dsp/src/kernels.rs"):
+            self.assertTrue(gpu(f), f)
+        for f in ("ui/src/scpi.rs", "docs/scpi.md", "boot/build-dev-image.sh"):
+            self.assertFalse(gpu(f), f)
 
     def test_the_programs_for_the_scope(self):
         for f in ("hal/src/dho/seq.rs", "hal/src/update/pkg.rs", "ui/src/board/dho/hw.rs", "fpgad/Cargo.toml", "rust-toolchain.toml"):
