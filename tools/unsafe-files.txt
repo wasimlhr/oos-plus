@@ -26,3 +26,8 @@ ui/system/src/net.rs
 ui/system/src/sntp.rs
 ui/system/src/system.rs
 ui/system/src/usbtmc.rs
+# oos-plus: the Windows desktop build (docs/fork/deps.md), whose calls into the platform were there before this list
+ui/remote/src/announce/windows.rs
+ui/src/desktop.rs
+ui/src/desktop/input.rs
+ui/src/desktop/picker.rs
