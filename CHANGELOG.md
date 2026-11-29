@@ -9,8 +9,9 @@ screen: in XY with two channels on a DHO924S 12.1, 23.1 and 44 waveforms a secon
 at a short time base keeps its whole length again (#47). The card and a USB stick are left clean at power off, restart
 and update, a stalled record transfer costs 1 s instead of 10 s, and Dots has an Auto choice. Several ideas come from
 fumingcaps' fork (0.2.2), named at each entry. On a DHO924S: `tools/device-test.py` 60 pass and the two known
-failures of 0.2.2 (an offset at 100 mV, the generator's middle at high amplitudes); `tools/device-bench.py` at all 22
-views at least as many waveforms a second as 0.2.2 (up to 2.7 times at 4 channels, Peak, 100 us/div); a power off, a
+failures of 0.2.2 (an offset at 100 mV, the generator's middle at high amplitudes); `tools/device-bench.py` at 19 of
+the 22 views more waveforms a second than 0.2.2 (up to 2.7 times at 4 channels, Peak, 100 us/div), at the other three
+0.4 to 0.9 % fewer, within the noise of the runs; a power off, a
 restart and an update by kexec left the data partition clean. The problem known in 0.2.2 (`:WAVeform:MODE RAW` after a
 STOP at deep memory answering the screen's points) has the cause of #47 and was not seen since.
 
@@ -1474,6 +1475,45 @@ Fixed:
   than the rail no longer crashes.
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
+
+### From upstream OOS 4564adfb..30b668a9 (upstream #641 to #660, merged 2026-11-28)
+
+Upstream's changes after the sync of #232, not yet released by upstream: its seven new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The figures and the notes on units are
+upstream's.
+
+Added:
+
+- WLAN with a TP-Link Archer T2U Nano (RTL8811AU) and other RTL8821AU/RTL8811AU sticks in the front USB port, on 2.4
+  and 5 GHz: the rtw88 driver of Linux 6.18.63 is built as modules beside the 6.12 kernel, and `oos-wlan` chooses it
+  for these sticks.
+- `tools/sdcard-clone.sh` runs on Linux too: `list`, `read`, `write`, `verify` and `fit` take the card as `sdX` or
+  `mmcblkN`, with the same safety as on macOS. Its check after a write reads the card itself, and it stops while a
+  partition of the card is mounted.
+
+Changed:
+
+- The start shows the first text on the screen about 1.6 s sooner: the kernel's serial console on UART2 runs at
+  1500000 baud instead of 115200, with the PMU IO domain set before it starts. A terminal on that port switches from
+  115200 to 1500000 after the loader's "Starting kernel".
+- `tools/device-test.py` knows which models have a generator, so a DHO800 or a DHO900 without one passes tier a0.
+
+Fixed:
+
+- Power off, Restart and a new update are no longer refused now and then with the note that an update is running
+  when none is: the lock of the update state was only closed, not unlocked, and stayed held for a moment when the
+  scope started another program just then. In oos-plus the Windows desktop build still takes no such lock.
+- The settings are written to the card again when a write there failed, so the next start does not come up with
+  older ones; a set-up or mask saved to a slot is reported as saved only once the card or stick has it for good. A
+  temporary file left in the target's place, or a symbolic link there on a foreign stick, is removed and never
+  followed.
+- The firewall stays in force when the prefix of the USB network on the rear port cannot be read; before, the scope
+  then ran without a firewall.
+- Display > Dots > Auto marks the samples of a deskewed channel on its line, not beside it where the record lies
+  without the deskew.
+- `xdma.ko` is loaded with the 1 s timeout of a record transfer also when `xdma.params` of system.conf holds
+  something that is not allowed.
+- Only the looks at the frame count use up the grace of a STOP that lets a record finish.
 
 ### From upstream OOS 090f5670..4564adfb (upstream #620 to #640, merged 2026-11-27)
 
