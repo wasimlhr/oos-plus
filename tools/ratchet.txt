@@ -1,6 +1,6 @@
 0 allow dsp
 5 allow fpgad
-1 allow hal
+0 allow hal
 71 allow ui
 2554 lines ui/src/ui/studio.rs
 3081 lines ui/src/ui/walk_tests.rs
