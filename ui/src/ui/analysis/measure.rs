@@ -735,6 +735,7 @@ impl Ui {
 
     pub(in crate::ui) fn measure_reference_sources(&mut self) {
         let meter = if self.m.dvm_on || self.m.cnt_on { self.offline_meter() } else { None };
+        let _ = self.ref_math_follow();
         for i in 0..NREF {
             let id = WaveId::Ref(i);
             let requested = self.refs[i].as_ref().is_some_and(|r| r.on)
