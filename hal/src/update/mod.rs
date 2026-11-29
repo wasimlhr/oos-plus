@@ -192,7 +192,6 @@ pub struct Lock(std::fs::File);
 impl Drop for Lock {
     fn drop(&mut self) {
         // oos-plus: the Windows desktop build takes no lock (see `lock`), so there is none to give back there
-        #[cfg(not(unix))]
         let _ = &self.0;
         #[cfg(unix)]
         if let Err(e) = self.0.unlock() {
@@ -615,7 +614,6 @@ pub fn busy(state_path: &Path) -> bool {
 /// at once, by unlocking and not only by closing, for the reason `Lock` says.
 fn free(f: &std::fs::File) -> bool {
     // oos-plus: the Windows desktop build takes no lock (see `lock`), so there the file is always free
-    #[cfg(not(unix))]
     let _ = f;
     #[cfg(unix)]
     if f.try_lock().is_err() {
