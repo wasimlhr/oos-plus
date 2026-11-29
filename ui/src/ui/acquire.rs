@@ -1118,6 +1118,10 @@ impl Ui {
         }
         let window = view.0 * HDIV as f64;
         let rec = crate::wave::to_record(&std::sync::Arc::new(f), &self.m, 3600, window, view.1 - window / 2.0);
+        // A complete native replay becomes the retained acquisition, independent of later views.
+        if raw_whole(&rec) {
+            self.stop.raw = Some(rec.clone());
+        }
         // a view read as min/max pairs (zoomed out on a record above `LIVE_READ`: the whole record compressed) after a
         // STOP on a raw record (the final frame of a deep record): the pairs are drawn, the raw record stays the one
         // measured and read out; pairs hold no Mean, RMS or Std dev (A3 of the 2026-11-16 review). A view read raw (far

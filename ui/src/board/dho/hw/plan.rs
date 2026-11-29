@@ -346,9 +346,23 @@ fn widest_window(s: &Settings, p: &hz::Params, cap: i64) -> Option<(u32, i64)> {
 /// outside it). The view with a quarter screen on each side at every sample when that fits `LIVE_READ` points; else
 /// the whole record through the FPGA compression (as the live read of a long record). The record is laid out from
 /// the trigger point `p.pre` at `p.rate`, so any part of it can be read, the trigger need not be in the window.
+// Opt-in until the full stopped read has passed the on-unit check (ADR 0010).
+static STOP_NATIVE: crate::board::policy::Switch = crate::board::policy::Switch::new(|| {
+    crate::sysconf::Flag { key: "acq.stop_native", env: Some("OOS_STOP_NATIVE"), on: "on" }.get()
+});
+
+/// Bound retained float samples to 128 MiB across all enabled channels.
+fn bounded_stop_native(b: &Settings, p: &hz::Params) -> bool {
+    STOP_NATIVE.get() && b.la.is_none() && matches!(b.mode, oos_hal::dho::acq::Mode::Normal)
+        && u64::from(p.memsel) * u64::from(p.ratio.max(1)) * 4 <= 128 * 1024 * 1024
+}
+
 pub fn stop_plan(b: &Settings, p: &hz::Params, tdiv: f64, delay: f64) -> (Settings, f64) {
     let mut r = b.clone();
     (r.frames, r.window, r.compress) = (1, None, 1);
+    if bounded_stop_native(b, p) {
+        return (r, p.pre as f64);
+    }
     let rate = p.rate as f64;
     let screen = (tdiv * 10.0 * rate).ceil();
     let margin = (screen / 4.0).max(4096.0);
@@ -454,4 +468,26 @@ pub(super) fn deep_raw_settings(b: &Settings, p: &hz::Params, wide: bool) -> Opt
         .or_else(|| ((p.memsel as i64) < cap && b.la.is_none()).then(|| (p.memsel, -(p.pre as i64))))
         .or_else(|| wide.then(|| widest_window(b, p, cap)).flatten())?;
     Some(oos_hal::dho::seq::raw_settings(&Settings { window: Some(w), ..b.clone() }))
+}
+
+#[cfg(test)]
+mod stopped_native_tests {
+    use super::*;
+
+    #[test]
+    fn stopped_native_keeps_full_record_at_every_zoom_and_bounds_all_channels() {
+        STOP_NATIVE.force(Some(true));
+        let b = Settings { compress: 16, ..Settings::default() };
+        let p = hz::prep(3, oos_hal::dho::seq::tdiv_fs(0.05), 10_000_000, 0);
+        for (tdiv, delay) in [(0.05, 0.0), (1e-7, 0.003)] {
+            let (r, ti) = stop_plan(&b, &p, tdiv, delay);
+            assert_eq!((r.compress, r.frames, r.window), (1, 1, None));
+            assert_eq!(ti, p.pre as f64);
+        }
+        let large = hz::prep(15, oos_hal::dho::seq::tdiv_fs(0.05), 10_000_000, 0);
+        assert!(!bounded_stop_native(&b, &large), "four 10M float records exceed the bound");
+        STOP_NATIVE.force(Some(false));
+        assert!(!bounded_stop_native(&b, &p));
+        STOP_NATIVE.force(None);
+    }
 }
