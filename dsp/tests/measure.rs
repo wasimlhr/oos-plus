@@ -323,8 +323,8 @@ fn phase_is_measured_within_each_cycle() {
     let fb = PulseTrain { offset: 875e-6, ..PulseTrain::square(1e3, 0.0, 1.0, 1e-6) };
     let a = analyze(&sample(|t| fa.v(t), 0.0, dt, 5000), dt);
     let b = analyze(&sample(|t| fb.v(t), 0.0, dt, 5000), dt);
-    // B lags by 7/8 of a cycle: 315 degrees, never -45
-    assert!(close(phase(&a, &b, Pair(true, true)), 315.0, 1e-3), "{}", phase(&a, &b, Pair(true, true)));
+    // B lags by 7/8 of a cycle in every cycle of A, wherever the record starts: read in (-180, 180], -45 degrees
+    assert!(close(phase(&a, &b, Pair(true, true)), -45.0, 1e-3), "{}", phase(&a, &b, Pair(true, true)));
 }
 
 #[test]

@@ -263,10 +263,10 @@ pub fn delay_opts(a: &Analysis, b: &Analysis, o: &PairOpts) -> f64 {
     t.map_or(f64::NAN, |(tt, _)| tt - tf)
 }
 
-/// Mean phase of the second source against the first one's cycles, degrees.
+/// Mean phase of the second source against the first one's cycles, degrees in (-180, 180] (`phase_mean`).
 pub fn phase_opts(a: &Analysis, b: &Analysis, o: &PairOpts) -> f64 {
     let d: Vec<f64> = typed_pairs(a, b, o).iter().flat_map(|(ea, eb)| phase_values(ea, eb)).collect();
-    mean(&d)
+    phase_mean(&d)
 }
 
 /// Mean skew of the paired edges, limited to the window (default `SKEW_WINDOW`).
