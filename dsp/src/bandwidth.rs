@@ -112,6 +112,30 @@ pub fn fold_auto(v: &[f32], dt: f64, hint_hz: f64, bins: usize) -> Option<(Vec<f
     Some((w, step, f))
 }
 
+/// Rising edges in one folded period: crossings from below 30 % to above 70 % of the range (cyclic, with
+/// hysteresis so noise on a plateau does not count). A clean fold of a square wave has exactly one; more mean the
+/// period used for folding is off (wrong frequency hint, or the tone found is not the signal's).
+pub fn rising_edges(v: &[f32]) -> usize {
+    let (min, max) = v.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+    if v.is_empty() || !(max > min) {
+        return 0;
+    }
+    let (lo, hi) = (min + 0.3 * (max - min), min + 0.7 * (max - min));
+    // start the walk on a known level so the cyclic wrap is counted once
+    let Some(s) = v.iter().position(|&x| x < lo) else { return 0 };
+    let (mut low, mut n) = (true, 0);
+    for i in 0..v.len() {
+        let x = v[(s + i) % v.len()];
+        if low && x > hi {
+            low = false;
+            n += 1;
+        } else if !low && x < lo {
+            low = true;
+        }
+    }
+    n
+}
+
 /// Result of `step_response`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepResponse {
@@ -285,6 +309,18 @@ mod tests {
         // the response falls with frequency
         let at = |hz: f64| r.mag.iter().find(|p| p.0 >= hz).unwrap().1;
         assert!(at(100e6) > -1.0 && at(1e9) < -8.0);
+    }
+
+    #[test]
+    fn rising_edges_tells_a_clean_fold_from_a_wrong_period() {
+        let (dt, t) = (0.8e-9, 1.0 / 10.0123e6);
+        let v = rc_square(1_000_000, dt, t, 300e6, 0.37e-9);
+        let (w, _) = fold(&v, dt, t, 2000).unwrap();
+        assert_eq!(rising_edges(&w), 1);
+        // folded on three periods (a tone a third of the signal's): three edges in the picture
+        let (w3, _) = fold(&v, dt, 3.0 * t, 2000).unwrap();
+        assert_eq!(rising_edges(&w3), 3);
+        assert_eq!(rising_edges(&[1.0; 8]), 0);
     }
 
     #[test]

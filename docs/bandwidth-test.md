@@ -35,8 +35,10 @@ BNC. Without it, reflections on the cable look like overshoot.
 2. Analysers > Bandwidth: Source CH1, View On. Signal freq **Auto**: the fundamental is below 625 MHz.
    Bins/period: choose so that "picture step" is at most a tenth of the expected rise time (10 MHz square wave,
    2000 bins: 50 ps).
-3. Read: -3 dB, rise 10-90 %, overshoot. The edge picture must be clean. If it is smeared, the period was not found
-   exactly or the generator jitters against the ADC clock.
+3. Read: -3 dB, rise 10-90 %, overshoot (the strip under the plots). The edge picture must be clean. If it is
+   smeared, the period was not found exactly or the generator jitters against the ADC clock. The page shows no
+   numbers when the fold has more than one rising edge per period (the period is a multiple of the signal's: set
+   Signal freq to the generator frequency) or when the edge is shorter than 3 picture steps (raise Bins / period).
 4. Repeat for 10 mV / 100 mV / 1 V/div and for CH2..CH4.
 
 Correction for the generator: rise times add roughly in quadrature,
