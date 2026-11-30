@@ -1499,11 +1499,12 @@ Fixed:
 - With deep records of two channels measured in full (a phase or delay row between them, or the counter) while the
   scope runs, the second channel showed no values at all: the background measurement now takes the channels in turn.
 
-Not taken:
+Taken afterwards, in oos-plus's own way:
 
-- Upstream's phase measurements now read from -180 to 180 degrees (`changelog.d/phase-wrapped.md`). oos-plus keeps
-  its own phase, the mean over the cycles of the first source, which reads from 0 to 360 degrees and does not depend
-  on where the edges fall in the record.
+- The phase measurements (RRPHase, FFPHase, RFPHase, FRPHase) read from -180 to 180 degrees, as on the stock
+  firmware and upstream (`changelog.d/phase-wrapped.md`); before, oos-plus read them from 0 to 360. oos-plus keeps
+  its own phase, one value for each cycle of the first source, and takes the mean of the cycles as angles: a phase
+  near 0 degrees with a little jitter reads near 0, no longer near 180.
 
 ### From upstream OOS 4564adfb..30b668a9 (upstream #641 to #660, merged 2026-11-28)
 

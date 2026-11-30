@@ -1274,15 +1274,32 @@ pub fn delay(a: &Analysis, b: &Analysis, p: Pair) -> f64 {
     }
 }
 
-/// Phase of B relative to A in degrees, 0..360: cycles of A (one selected edge of A to the next) and selected edges
-/// of B are walked together; a B edge inside the cycle gives (B - cycle start) / cycle length x 360 and moves both
-/// on, so each cycle takes at most one B edge and each B edge is used once. The mean over all such pairs.
+/// Phase of B relative to A in degrees, in (-180, 180] as on the stock firmware and upstream (positive: B is late):
+/// cycles of A (one selected edge of A to the next) and selected edges of B are walked together; a B edge inside the
+/// cycle gives (B - cycle start) / cycle length x 360 and moves both on, so each cycle takes at most one B edge and
+/// each B edge is used once. The mean of all such pairs, taken as angles (`phase_mean`).
 pub fn phase(a: &Analysis, b: &Analysis, p: Pair) -> f64 {
-    mean(&phase_values(edge_list(a, p.0), edge_list(b, p.1)))
+    phase_mean(&phase_values(edge_list(a, p.0), edge_list(b, p.1)))
 }
 
-/// The phase of B edges of `eb` in cycles of `ea` (one selected edge of A to the next), degrees: at most one B edge
-/// per cycle, each B edge used once.
+/// The mean of phases in degrees as angles, in (-180, 180]: the direction of the sum of their unit vectors. A plain
+/// mean has a seam where the range ends: edges that jitter around 0 degrees give cycles of 1 and of 359 degrees,
+/// which average to 180. Here they average to 0, and cycles around a half period to 180 or just above -180.
+pub(crate) fn phase_mean(degrees: &[f64]) -> f64 {
+    if degrees.is_empty() {
+        return f64::NAN;
+    }
+    let (s, c) = degrees.iter().fold((0.0, 0.0), |(s, c), d| (s + d.to_radians().sin(), c + d.to_radians().cos()));
+    let mean = s.atan2(c).to_degrees();
+    if mean <= -180.0 {
+        180.0
+    } else {
+        mean
+    }
+}
+
+/// The phase of B edges of `eb` in cycles of `ea` (one selected edge of A to the next), degrees from 0 to 360 (the
+/// place in the cycle; `phase_mean` makes the reading of them): at most one B edge per cycle, each B edge used once.
 pub(crate) fn phase_values(ea: &[f64], eb: &[f64]) -> Vec<f64> {
     let (mut d, mut i, mut j) = (Vec::new(), 0usize, 0usize);
     while i + 1 < ea.len() && j < eb.len() {
@@ -1523,6 +1540,29 @@ pub fn setup_hold_violations_on(clock: &Analysis, data: &Analysis, tsetup: f64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The phase is the mean of the cycles as angles: no seam at 0 degrees, none at a half period, and the range's
+    /// closed end is +180.
+    #[test]
+    fn phase_is_a_mean_of_angles_from_minus_180_to_180() {
+        assert!(phase_mean(&[]).is_nan());
+        // edges that jitter around 0 degrees: cycles of 1 and of 359 degrees are 0, not 180
+        assert!(phase_mean(&[1.0, 359.0, 2.0, 358.0]).abs() < 1e-9, "{}", phase_mean(&[1.0, 359.0, 2.0, 358.0]));
+        // around a half period the mean stays there, at one end of the range or the other
+        let half = phase_mean(&[179.0, 181.0, 178.0, 182.0]);
+        assert!((half.abs() - 180.0).abs() < 1e-9, "{half}");
+        assert_eq!(phase_mean(&[180.0; 4]), 180.0);
+        // a place in the cycle past its half reads as B early
+        assert!((phase_mean(&[294.0; 3]) - -66.0).abs() < 1e-9);
+        assert!((phase_mean(&[90.0, 91.0, 89.0]) - 90.0).abs() < 1e-3);
+        // rises of A every second, B a half period later: +180, and a quarter earlier -90
+        let rises = |first: f64| (0..5).map(|k| first + k as f64).collect::<Vec<_>>();
+        let a = Analysis { valid: true, rises: rises(0.125), ..Analysis::default() };
+        let b = Analysis { valid: true, rises: rises(0.625), ..Analysis::default() };
+        assert_eq!(phase(&a, &b, Pair(true, true)), 180.0);
+        let early = Analysis { valid: true, rises: rises(0.875), ..Analysis::default() };
+        assert!((phase(&a, &early, Pair(true, true)) - -90.0).abs() < 1e-9);
+    }
 
     /// A sine as the roll stream of the unit holds it: pair j every `span` samples, the maximum and minimum of the
     /// `2 * span` samples around the middle of its two points, as `board::resample` places a pair (the spans of
