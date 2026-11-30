@@ -274,26 +274,43 @@ impl Ui {
             1
         } else {
             // a split whose sources are all in one window is that window alone, not one beside an empty one (on a
-            // unit, 2026-11-20: Overlay with Windows = Rows and only CH2 on drew an empty second lane)
-            let n = self.m.win_layout.count();
-            let mut used = [false; 4];
-            for s in self.trace_sources() {
-                let w = match s {
-                    workspace::Trace::Channel(c) => self.m.ch_win[c],
-                    workspace::Trace::Reference(i) => self.m.ref_win[i],
-                    workspace::Trace::Math(k) => self.m.math_win[k],
-                };
-                used[w.min(n - 1).min(3)] = true;
-            }
-            if self.m.la_on() {
-                used[self.m.la_win.min(n - 1).min(3)] = true;
-            }
-            if n > 1 && used.iter().filter(|&&u| u).count() <= 1 {
-                1
-            } else {
-                n
+            // unit, 2026-11-20: Overlay with Windows = Rows and only CH2 on drew an empty second lane); two windows in
+            // use are two windows, not two of four (the unit, 2026-11-29: CH3 and CH4 on drew four, two of them empty)
+            match self.occupied_wins().len() {
+                0 | 1 => 1,
+                2 => 2,
+                _ => self.m.win_layout.count(),
             }
         }
+    }
+
+    /// The window numbers (0 based) that hold a source, in order, while the plot is split into windows.
+    fn occupied_wins(&self) -> Vec<usize> {
+        let n = self.m.win_layout.count();
+        let mut used = [false; 4];
+        for s in self.trace_sources() {
+            let w = match s {
+                workspace::Trace::Channel(c) => self.m.ch_win[c],
+                workspace::Trace::Reference(i) => self.m.ref_win[i],
+                workspace::Trace::Math(k) => self.m.math_win[k],
+            };
+            used[w.min(n - 1).min(3)] = true;
+        }
+        if self.m.la_on() {
+            used[self.m.la_win.min(n - 1).min(3)] = true;
+        }
+        (0..4).filter(|&w| used[w]).collect()
+    }
+
+    /// Where window number `w` is drawn: its own place, or while only two of the windows are in use (drawn one over the
+    /// other) the first or the second of them.
+    fn win_slot(&self, w: usize) -> usize {
+        let len = self.plot.wins.len().max(1);
+        if len == 2 && !self.stacked() {
+            let n = self.m.win_layout.count();
+            return self.occupied_wins().iter().position(|&o| o == w.min(n - 1).min(3)).unwrap_or(0);
+        }
+        w.min(len - 1)
     }
 
     /// The windows in the plot `g`, all of the same size (they share the phosphor size), in reading order.
@@ -307,6 +324,10 @@ impl Ui {
         }
         if self.n_wins() == 1 {
             return vec![g];
+        }
+        if self.n_wins() == 2 {
+            let h = ((g.h - GAP) / 2 / 8 * 8).max(64);
+            return vec![Rect::new(g.x, g.y, g.w, h), Rect::new(g.x, g.y + h + GAP, g.w, h)];
         }
         let (cols, rows) = (2, 2);
         let w = (g.w - (cols - 1) * GAP) / cols;
@@ -330,7 +351,7 @@ impl Ui {
                 .position(|source| *source == workspace::Trace::Channel(c))
                 .unwrap_or(usize::MAX);
         }
-        self.m.ch_win[c].min(self.plot.wins.len().max(1) - 1)
+        self.win_slot(self.m.ch_win[c])
     }
 
     /// Window of reference `i` in a split: its Windows row; in Stacked its own row.
@@ -342,7 +363,7 @@ impl Ui {
                 .position(|source| *source == workspace::Trace::Reference(i))
                 .unwrap_or(usize::MAX);
         }
-        self.m.ref_win[i].min(self.plot.wins.len().max(1) - 1)
+        self.win_slot(self.m.ref_win[i])
     }
 
     pub(super) fn math_win_of(&self, k: usize) -> usize {
@@ -353,7 +374,7 @@ impl Ui {
                 .position(|source| *source == workspace::Trace::Math(k))
                 .unwrap_or(usize::MAX);
         }
-        self.m.math_win[k].min(self.plot.wins.len().max(1) - 1)
+        self.win_slot(self.m.math_win[k])
     }
 
     /// Whether channel `c` belongs to the window being drawn.
@@ -372,7 +393,7 @@ impl Ui {
 
     /// Window of the LA lanes.
     pub(super) fn la_win_of(&self) -> usize {
-        self.m.la_win.min(self.plot.wins.len().max(1) - 1)
+        self.win_slot(self.m.la_win)
     }
 
     /// Area whose time axis the LA lanes and the decoders on them use: the window of the LA, or the main area.
