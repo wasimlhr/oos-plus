@@ -252,6 +252,23 @@ fn xy_picks_x_and_y_and_draws_them() {
     assert_eq!(u.xy_src, [0, 1]);
 }
 
+/// The settings button of the XY window opens the XY page of Add, where X and Y are chosen; an XY picture left on
+/// channels that are off takes the ones that are on (the unit, 2026-11-29: "XY needs CH1 and CH2" with CH3 and CH4 on).
+#[test]
+fn the_xy_window_settings_button_opens_the_xy_page_and_takes_the_channels_in_use() {
+    let mut u = studio();
+    for c in 0..4 {
+        u.m.ch[c].on = c >= 2;
+    }
+    u.xy = true;
+    assert_eq!(u.xy_src, [0, 1]);
+    u.dock_gear_do(crate::ui::dock::VKind::Xy);
+    assert!(u.menu_open && u.menu == MenuId::AddPanel, "not the Display menu");
+    assert_eq!(u.sheet.add.kind, Some(AddKind::Plot));
+    assert_eq!(u.sheet.add.plot, 0, "the XY page");
+    assert_eq!(u.xy_src, [2, 3], "CH3 and CH4 are the channels that are on");
+}
+
 #[test]
 fn histogram_eye_spectrum_and_trend_pick_their_source() {
     let mut u = studio();

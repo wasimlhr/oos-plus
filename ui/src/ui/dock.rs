@@ -712,9 +712,14 @@ impl Ui {
     /// The menu a gear button opens: the one that sets what the window shows (the histogram and the XY picture are rows
     /// of Display).
     pub(super) fn dock_gear_do(&mut self, k: VKind) {
+        if k == VKind::Xy {
+            // the XY picture's X and Y are chosen on the XY page of Add (the chips of the channels that are on)
+            self.add_open_plot(0);
+            return;
+        }
         let menu = match k {
             VKind::Eye => MenuId::Eye,
-            VKind::Hist | VKind::Xy => MenuId::Display,
+            VKind::Hist => MenuId::Display,
             _ if self.m.pane == tables::PANE_FILTER => MenuId::Math,
             _ => MenuId::Spectrum,
         };

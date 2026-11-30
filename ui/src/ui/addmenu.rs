@@ -253,6 +253,18 @@ impl Ui {
         self.rail_open_pub(k);
     }
 
+    /// The Plot page of the Add panel on plot `i` (an index of `PLOTS`), from the settings button of that plot's window.
+    /// An XY picture whose X or Y channel is off takes the channels that are on, so the window is not left at "XY needs
+    /// CH1 and CH2" while CH3 and CH4 are the ones in use.
+    pub(super) fn add_open_plot(&mut self, i: usize) {
+        self.add_open_kind(AddKind::Plot);
+        self.sheet.add.plot = i;
+        if i == 0 && self.xy_src.iter().any(|&c| c >= n_ch() || !self.m.ch[c].on) && self.rail_plot_shown(0) {
+            self.rail_plot_apply_sources(0);
+            self.relayout();
+        }
+    }
+
     /// The chip of the Add button: lit while its menu is open.
     pub(super) fn studio_add_chip_on(&self) -> bool { self.studio.add_menu || (self.menu_open && self.menu == MenuId::AddPanel) }
 }

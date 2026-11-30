@@ -357,7 +357,27 @@ mod tests {
         u.m.ch[0].on = true;
         u.m.ch_win[0] = 0;
         render(&mut u);
-        assert_eq!(u.plot.wins.len(), 4, "a second window in use: the four views");
+        assert_eq!(u.plot.wins.len(), 2, "a second window in use: two windows, not two of four");
+        assert!(u.plot.wins[0].bottom() <= u.plot.wins[1].y && u.plot.wins[0].w == u.plot.wins[1].w, "one over the other");
+        assert_eq!((u.ch_area(0), u.ch_area(1)), (u.plot.wins[0], u.plot.wins[1]), "window 1 above window 2");
+        u.m.ch[2].on = true;
+        u.m.ch_win[2] = 2;
+        render(&mut u);
+        assert_eq!(u.plot.wins.len(), 4, "a third window in use: the four views");
+    }
+
+    /// The unit, 2026-11-29: CH3 in window 1 and CH4 in window 3 drew four windows, two of them empty.
+    #[test]
+    fn two_windows_in_use_are_drawn_as_two_whatever_their_numbers() {
+        let mut u = crate::ui::testkit::demo_ui();
+        for c in 0..n_ch() {
+            u.m.ch[c].on = c >= 2;
+        }
+        u.m.win_layout = WinLayout::Quad;
+        u.m.ch_win = [0, 0, 0, 2];
+        render(&mut u);
+        assert_eq!(u.plot.wins.len(), 2);
+        assert_eq!((u.ch_area(2), u.ch_area(3)), (u.plot.wins[0], u.plot.wins[1]));
     }
 
     #[test]

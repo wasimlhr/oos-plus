@@ -437,7 +437,7 @@ impl Ui {
         }
     }
 
-    fn rail_plot_shown(&self, i: usize) -> bool {
+    pub(super) fn rail_plot_shown(&self, i: usize) -> bool {
         let (_, _, k) = PLOTS[i.min(PLOTS.len() - 1)];
         if i == 0 { self.xy } else { self.panel_shown(k) }
     }
