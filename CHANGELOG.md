@@ -1476,6 +1476,30 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS e7cc87a8..89fdbe1b (upstream #662 to #696, merged 2026-11-30)
+
+Upstream's changes after the sync of #239, not yet released by upstream: its five new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Changed:
+
+- With an empty **Allowed**, oos-ui's own check also takes updates, MCP, SCPI, VXI-11 and HiSLIP from this network
+  only, as the firewall does, so they stay closed to other addresses should the firewall fail to load. On a computer
+  (`--serve`, no firewall) they now answer the computer itself and its LAN, no longer every address. In oos-plus the
+  saved files (`/files`) follow the same check.
+
+Fixed:
+
+- In Average (in software) a new time base, horizontal position, zoom, vertical scale, offset or channel starts the
+  average over, and it starts as a plain mean of the records until the count is reached, as on the stock firmware. The
+  trace of the old view faded out over the new one for seconds. A new trigger level keeps the average.
+- AC coupling and the 20 MHz limit on one channel keep the fast display path and drawing workers available for all
+  hardware channels.
+- An update no longer prints a WARNING about the boot logo's memory in its log; the logo's area (200 to 430 KiB,
+  depending on the unit) is given back to the system at every start, since the panel never shows the kernel's logo.
+- In Auto, a slow signal of about 5 Hz at 0.2 and 0.5 ms/div no longer leaves the screen in WAIT with no trace: the
+  triggered record is drawn.
+
 ### From upstream OOS 30b668a9..e7cc87a8 (upstream #666 to #687, merged 2026-11-29)
 
 Upstream's changes after the sync of #237, not yet released by upstream: its five new files are in `changelog.d/`.
