@@ -110,11 +110,11 @@ In the acquisition thread the STOP is `StopRun` in `ui/src/board/dho/hw/stop.rs`
    the deep measurements (prearm stays on there); no `disarm` errors.
 6. Auto set-up, self-cal, generator changes while stopped: work as before.
 
-## Bounded complete-memory STOP read (experimental)
+## Bounded complete-memory STOP read
 
-`acq.stop_native = on` (or `OOS_STOP_NATIVE=1`) asks the existing stopped-record replay
-for every native sample, independent of the current zoom. It is off by default pending
-on-unit verification. Normal acquisitions without logic channels are eligible when their
+STOP asks the existing stopped-record replay for every native sample, independent of the
+current zoom. It is always on; there is no switch (the former `acq.stop_native` key and
+`OOS_STOP_NATIVE` are ignored). Normal acquisitions without logic channels are eligible when their
 retained float samples total at most 128 MiB across the hardware channel ratio. Larger
 records and other acquisition modes keep the existing bounded view read.
 

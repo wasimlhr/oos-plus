@@ -798,7 +798,7 @@ fn slow_modes_follow_auto_roll() {
     assert_eq!(settings(&m, false).depth, 0);
 }
 
-/// STOP reads the stored record again for each view: zoomed in every sample of the part on screen (also far from
+/// STOP of a Normal record keeps it whole; outside the native bound it reads the stored record again for each view: zoomed in every sample of the part on screen (also far from
 /// the trigger, which then lies outside the frame), zoomed out the whole record compressed; and the frame read
 /// that way puts the trigger where the record had it.
 #[test]
@@ -810,7 +810,12 @@ fn stop_reads_the_part_of_the_record_the_view_shows() {
     };
     let s = settings(&m, false);
     let p = hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, oos_hal::dho::seq::tdiv_fs(s.delay));
-    let b = batch_plan(&s, &p);
+    // Normal, no logic channels, within 128 MiB: the whole native record, every sample, the trigger at its point
+    let (r, ti) = stop_plan(&batch_plan(&s, &p), &p, 1e-7, 0.0);
+    assert_eq!((r.compress, r.window, ti), (1, None, p.pre as f64));
+    // the bounded view read, for records outside that (here a Peak acquisition)
+    let mut b = batch_plan(&s, &p);
+    b.mode = oos_hal::dho::acq::Mode::Peak;
     let rate = p.rate as f64;
     // as shown at the stop: a window around the trigger, every sample, the trigger inside
     let (r, ti) = stop_plan(&b, &p, 1e-7, 0.0);

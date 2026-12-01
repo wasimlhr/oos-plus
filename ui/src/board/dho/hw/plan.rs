@@ -378,14 +378,11 @@ fn widest_window(s: &Settings, p: &hz::Params, cap: i64) -> Option<(u32, i64)> {
 /// outside it). The view with a quarter screen on each side at every sample when that fits `LIVE_READ` points; else
 /// the whole record through the FPGA compression (as the live read of a long record). The record is laid out from
 /// the trigger point `p.pre` at `p.rate`, so any part of it can be read, the trigger need not be in the window.
-// Opt-in until the full stopped read has passed the on-unit check (ADR 0010).
-static STOP_NATIVE: crate::board::policy::Switch = crate::board::policy::Switch::new(|| {
-    crate::sysconf::Flag { key: "acq.stop_native", env: Some("OOS_STOP_NATIVE"), on: "on" }.get()
-});
-
-/// Bound retained float samples to 128 MiB across all enabled channels.
+/// The whole native record after STOP, always (no switch: verified on a DHO924S at 10 M and 25 M points). Only
+/// Normal acquisitions without logic channels, and only while the retained float samples stay within 128 MiB across
+/// all enabled channels; anything else keeps the bounded view read below.
 fn bounded_stop_native(b: &Settings, p: &hz::Params) -> bool {
-    STOP_NATIVE.get() && b.la.is_none() && matches!(b.mode, oos_hal::dho::acq::Mode::Normal)
+    b.la.is_none() && matches!(b.mode, oos_hal::dho::acq::Mode::Normal)
         && u64::from(p.memsel) * u64::from(p.ratio.max(1)) * 4 <= 128 * 1024 * 1024
 }
 
@@ -508,7 +505,6 @@ mod stopped_native_tests {
 
     #[test]
     fn stopped_native_keeps_full_record_at_every_zoom_and_bounds_all_channels() {
-        STOP_NATIVE.force(Some(true));
         let b = Settings { compress: 16, ..Settings::default() };
         let p = hz::prep(3, oos_hal::dho::seq::tdiv_fs(0.05), 10_000_000, 0);
         for (tdiv, delay) in [(0.05, 0.0), (1e-7, 0.003)] {
@@ -518,8 +514,8 @@ mod stopped_native_tests {
         }
         let large = hz::prep(15, oos_hal::dho::seq::tdiv_fs(0.05), 10_000_000, 0);
         assert!(!bounded_stop_native(&b, &large), "four 10M float records exceed the bound");
-        STOP_NATIVE.force(Some(false));
-        assert!(!bounded_stop_native(&b, &p));
-        STOP_NATIVE.force(None);
+        // other modes and logic channels keep the bounded view read
+        let peak = Settings { mode: oos_hal::dho::acq::Mode::Peak, ..b.clone() };
+        assert!(!bounded_stop_native(&peak, &p));
     }
 }
