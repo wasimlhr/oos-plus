@@ -2002,13 +2002,8 @@ fn spectrum_panes_request_native_and_deep_raw_samples() {
     ui.xy = false;
     ui.step(0.0);
     assert!(ui.m.spectrum_needs_every_raw());
-    // oos-plus: upstream sets its densities Four and Scope here; the fork has the arrangements instead (windows.rs),
-    // and its four windows are the arrangement Windows
-    ui.set_arrangement(super::windows::Arrangement::Windows);
-    ui.step(0.0);
-    assert_eq!(ui.pane_h(), 0);
-    assert!(crate::deepmeas::want(&ui.m).is_none());
-    assert!(crate::board::policy::compress::raw_consumers_off(&ui.m));
+    // oos-plus: upstream checks here its densities Four and Scope, which hide the pane. The fork has the arrangements
+    // instead (windows.rs), and every one of them keeps the pane: XY above is the case of a hidden pane
     ui.m.pane = 0;
     ui.step(0.0);
     assert!(!shared.lock().unwrap().needs_raw);

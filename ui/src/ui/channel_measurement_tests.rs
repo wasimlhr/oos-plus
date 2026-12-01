@@ -210,8 +210,10 @@ fn min_max_pairs_are_measured_in_time_on_the_mean_of_neighbours_on_every_path() 
     ui2.m.meas=ui.m.meas.clone();ui2.m.meas2.clear();ui2.m.meas_full_record=true;
     ui2.last[0]=Some(sine_pairs_record(false));ui2.measure_last();
     assert!((ui2.meas_at(WaveId::Ch(0),Meas::Freq)-40.0).abs()>5.0,"the zigzag must be a test here");
-    // high res averages the pairs: another key, measured again on the points
+    // high res averages the pairs: another key, measured again on the points. The record says it was taken in high
+    // res (upstream #700: the provenance goes with the record, not the mode now set)
     ui.m.acq=AcqMode::HiRes;
+    if let Some(r)=ui.last[0].as_mut(){r.input=crate::wave::SampleKind::HiRes;}
     let hires=ui.channel_measurement_key(0,false).unwrap().0;assert!(!hires.pairs);assert!(hires!=key);
     assert!(ui.channel_measurement(0,true).is_some_and(|(a,_)|(a.get(Meas::Freq)-40.0).abs()>5.0));
 }
