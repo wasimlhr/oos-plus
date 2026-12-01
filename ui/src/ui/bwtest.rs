@@ -149,7 +149,10 @@ impl Ui {
     /// reported as such instead of numbers: those come from a wrong period, not from the front end.
     pub(super) fn bw_update(&mut self, rec: &Record) {
         let frame = Self::bw_frame_of(rec);
-        if self.now - self.azr.bw_t < 0.5 && self.azr.bw.is_some() && frame == self.azr.bw_frame {
+        // a live record is a new frame every time: only a stopped one, which is the same until the next RUN, may
+        // bypass the throttle by being another frame
+        let new_frame = self.m.run == RunState::Stop && frame != self.azr.bw_frame;
+        if self.now - self.azr.bw_t < 0.5 && self.azr.bw.is_some() && !new_frame {
             return;
         }
         (self.azr.bw_t, self.azr.bw_frame) = (self.now, frame);
@@ -188,7 +191,9 @@ impl Ui {
     /// The record shown is another hardware frame than the one the page folded: a STOP gave the whole native record
     /// where the page had a live one. Then the page is not finished, whatever the time since its last fold.
     pub(crate) fn bw_stale(&self) -> bool {
-        self.m.view == AView::Step && self.last[0].as_ref().is_some_and(|r| Self::bw_frame_of(r) != self.azr.bw_frame)
+        self.m.view == AView::Step
+            && self.m.run == RunState::Stop
+            && self.last[0].as_ref().is_some_and(|r| Self::bw_frame_of(r) != self.azr.bw_frame)
     }
 
     /// The page's result is the answer for the record shown now: it finished, nothing was cleared or selected from the
@@ -206,7 +211,8 @@ impl Ui {
     /// Per frame while stopped: a record the page has not folded is folded now, at once (not after the 0.5 s of the
     /// live updates, and whichever way the record came in), so the page and `:BANDwidth:ITEM?` never keep a live one.
     pub(super) fn bw_refresh_stopped(&mut self) {
-        if self.bw_stale() {
+        // an analyser behind another tab stays suspended (`dock_activate` folds it when its tab comes forward)
+        if self.bw_stale() && !self.analyser_tabbed_out() {
             self.analyzer_update();
         }
     }
@@ -455,6 +461,8 @@ mod tests {
             ui.step(0.05);
         }
         (ui.azr.bw_frame, ui.azr.bw_t) = (1, ui.now);
+        assert!(!ui.bw_stale(), "running, every record is a new frame: the page's throttle stands");
+        ui.m.run = RunState::Stop;
         assert!(ui.bw_stale(), "the record shown is not the one folded");
         assert!(ui.fact_bandwidth("RISE", &[]).unwrap() > 0.0, "the query folds it, not the page's live result");
         ui.bw_refresh_stopped();
