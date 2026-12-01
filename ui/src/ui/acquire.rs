@@ -939,6 +939,7 @@ impl Ui {
 
     /// Stopped: the stored record for the view shown, redrawn with the current scale and offset.
     fn step_stopped_redraw(&mut self) {
+        self.bw_refresh_stopped();
         if self.ref_math_follow() {
             self.measure_refs(); // a change of a math channel while stopped reaches the rows that read it
         }
