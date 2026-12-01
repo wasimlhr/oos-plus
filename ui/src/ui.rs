@@ -1652,6 +1652,8 @@ fn chevron(cv: &mut Canvas, x: i32, y: i32, dir: i32, col: Rgb) {
 #[cfg(test)]
 mod acquisition_tests;
 #[cfg(test)]
+mod acquisition_fork_tests;
+#[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
 mod stop_tests;
