@@ -44,7 +44,7 @@ impl BwFail {
 Feed a fast square wave from a pulse generator"
             ),
             BwFail::Locked(f) => format!(
-                "CH{ch}: {} is locked to the sample clock: its samples fall on a few phases
+                "CH{ch}: {} is locked to the sample clock
 Detune the generator by a few kHz",
                 si(f, "Hz")
             ),
