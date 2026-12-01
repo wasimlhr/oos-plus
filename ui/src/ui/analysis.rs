@@ -103,6 +103,9 @@ pub struct State {
     /// bandwidth test (bwtest.rs): result, info line, time of the last update
     pub bw: Option<oos_dsp::bandwidth::StepResponse>,
     pub bw_info: String,
+    /// the last update of the page finished (with numbers or with the reason there are none) and nothing has
+    /// invalidated it since: `:BANDwidth:ITEM?` answers from the page then, else it folds the record itself
+    pub bw_done: bool,
     pub bw_t: f64,
     /// the monitor view's page results while the panel's are in place (`swap_monitor`)
     monitor: Option<Box<State>>,

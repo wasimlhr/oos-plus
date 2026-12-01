@@ -420,12 +420,14 @@ impl Ui {
         };
         // the page, while it shows this channel, has the answer already (the same fold, the same gates): the query does
         // not fold a whole deep record again, which took seconds and answered after the next command
-        let shown = (self.m.view == AView::Step && id == WaveId::Ch(self.m.bw_src.min(n_ch() - 1)))
-            .then(|| self.azr.bw.clone())
-            .flatten();
+        let shown = self.m.view == AView::Step && id == WaveId::Ch(self.m.bw_src.min(n_ch() - 1)) && self.azr.bw_done;
         let r = match shown {
-            Some(r) => r,
-            None => {
+            // a finished page without numbers (a locked signal, two edges) is the answer too: no fold of the record again
+            true => match self.azr.bw.clone() {
+                Some(r) => r,
+                None => return Ok(f64::NAN),
+            },
+            false => {
                 let Some((v, dt)) = self.bw_samples(id) else { return Ok(f64::NAN) };
                 if v.len() < 1000 || !(dt > 0.0) {
                     return Ok(f64::NAN);

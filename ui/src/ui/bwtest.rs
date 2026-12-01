@@ -140,6 +140,7 @@ impl Ui {
             _ => return false,
         }
         self.azr.bw = None;
+        self.azr.bw_done = false;
         true
     }
 
@@ -158,6 +159,7 @@ impl Ui {
             _ => self.meas_wave(rec, c),
         };
         self.azr.bw = None;
+        self.azr.bw_done = true;
         if v.len() < 1000 {
             self.azr.bw_info = format!("CH{}: record too short ({} points)\nUse a longer record", c + 1, v.len());
             return;
@@ -182,6 +184,7 @@ impl Ui {
     pub(super) fn bw_after_stop(&mut self) {
         if self.m.view == AView::Step {
             self.azr.bw = None;
+            self.azr.bw_done = false;
             self.analyzer_update();
         }
     }
@@ -405,5 +408,26 @@ mod tests {
         assert!(msg.contains("CH1") && msg.contains("locked to the sample clock") && msg.contains("Detune"), "{msg}");
         let fit = Ui::bw_fit(&soft_square(200_000, 123.4567, 6.0), dt, 0.0, 2000).ok().expect("a detuned fold");
         assert!(fit.r.rise > 0.0 && (fit.f - 1.0 / (123.4567 * dt)).abs() < 2e3, "{} {}", fit.f, fit.r.rise);
+    }
+
+    /// The query takes the page's answer while the page is finished and folds the record itself while it is not (a
+    /// change of a setting, a STOP not yet analysed), so it never reads the result of the record before.
+    #[test]
+    fn the_query_reads_the_page_only_while_it_is_finished() {
+        let mut ui = crate::ui::testkit::demo_ui();
+        ui.activate(Item::Open(MenuId::BwTest));
+        ui.adjust(Item::BwOn, 1);
+        for _ in 0..40 {
+            ui.step(0.05);
+        }
+        assert!(ui.azr.bw_done && ui.azr.bw.is_some(), "{}", ui.azr.bw_info);
+        let page = ui.fact_bandwidth("RISE", &[]).unwrap();
+        assert_eq!(page, ui.azr.bw.as_ref().unwrap().rise, "the page's answer");
+        ui.adjust(Item::BwBins, -1);
+        assert!(!ui.azr.bw_done && ui.azr.bw.is_none(), "a setting invalidates the page");
+        let own = ui.fact_bandwidth("RISE", &[]).unwrap();
+        assert!(own > 0.0 && own.is_finite(), "folded from the record: {own}");
+        ui.azr.bw_done = true; // finished without numbers
+        assert!(ui.fact_bandwidth("RISE", &[]).unwrap().is_nan(), "no numbers on the page, none from the query");
     }
 }
