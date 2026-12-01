@@ -563,6 +563,13 @@ impl Ui {
         fit_font(&[&f.mb, &f.m, &f.s, &normal.m, &normal.s], mid.w - if pick { 44 } else { 8 }, text)
     }
 
+    /// The value of `it` in `mid`, in the font that fits it (`value_font`). oos-plus: a function of its own, so that
+    /// `draw_menu` stays within the 150 lines of the ratchet.
+    fn value_text(&self, cv: &mut Canvas, mid: Rect, pick: bool, it: Item) {
+        let value = self.value_shown(it);
+        cv.text_in(self.value_font(mid, pick, &value), mid, 1, &value, TEXT);
+    }
+
     pub(super) fn value_parts(c: Rect) -> (Rect, Rect, Rect) {
         (Rect::new(c.x, c.y, 44, c.h), Rect::new(c.x + 48, c.y, c.w - 96, c.h), Rect::new(c.x + c.w - 44, c.y, 44, c.h))
     }
@@ -674,8 +681,7 @@ impl Ui {
                     btn(cv, mi, BTN, BTN_BORDER);
                     cv.text_in(&f.mb, mi, 1, "-", TEXT);
                     btn(cv, mid, BTN, if focus { ACCENT } else { BTN_BORDER });
-                    let value = self.value_shown(row.it);
-                    cv.text_in(self.value_font(mid, matches!(row.ctl, Ctl::Pick), &value), mid, 1, &value, TEXT);
+                    self.value_text(cv, mid, matches!(row.ctl, Ctl::Pick), row.it);
                     if let Ctl::Pick = row.ctl {
                         // the value opens the list
                         chevron_down(cv, mid.x + mid.w - 20, mid.y + mid.h / 2 - 3, DIM);
