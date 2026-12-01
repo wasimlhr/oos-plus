@@ -375,6 +375,11 @@ impl super::analysers::Analyser for BandwidthPage {
         MenuId::BwTest
     }
 
+    /// Not offered in the start menu: its numbers are the generator's unless a fast pulse source is on the input.
+    fn listed(&self) -> bool {
+        false
+    }
+
     /// Identify (what is connected to the inputs) sits beside it in the start menu.
     fn start(&self) -> Vec<Item> {
         vec![Item::Open(MenuId::BwTest), Item::IdentifyAct]

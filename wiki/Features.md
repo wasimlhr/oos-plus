@@ -87,7 +87,6 @@ in the README. How to use it: the guides listed on [[Home]].
   UTG900 preset, generic SCPI), or from one record of a generator that sweeps on its own and marks the sweep start on a
   sync output
 - Identify: names a signal and sets up a trigger and decoder for it
-- Bandwidth test: rise time, overshoot and magnitude response from a fast edge
 - Magnetic: inductance of a winding, B, H and relative permeability once the core geometry is set, cycle loss, and
   the loop of current over flux
 - Inverter: the DQ0 transform of three phases, and speed, direction and angle from a shaft source
