@@ -16,6 +16,62 @@ pub(super) const HINTS: [f64; 16] =
 /// Bins per period of the folded picture.
 pub(super) const BINS: [usize; 5] = [250, 500, 1000, 2000, 5000];
 
+/// A fold of a periodic record and its step response (`Ui::bw_fit`).
+pub(crate) struct BwFit {
+    pub f: f64,
+    pub step: f64,
+    pub r: bandwidth::StepResponse,
+}
+
+/// Why a record gives no step response.
+pub(crate) enum BwFail {
+    NoTone,
+    /// the signal's frequency, when the samples fall on a few phases only
+    Locked(f64),
+    Short(usize, usize),
+    Edges(f64, usize),
+    Sharp(f64, f64),
+    NoEdge,
+}
+
+impl BwFail {
+    /// The two lines the page shows: what is wrong, what to change.
+    fn message(&self, c: usize) -> String {
+        let ch = c + 1;
+        match *self {
+            BwFail::NoTone => format!(
+                "CH{ch}: no periodic edge found
+Feed a fast square wave from a pulse generator"
+            ),
+            BwFail::Locked(f) => format!(
+                "CH{ch}: {} is locked to the sample clock
+Detune the generator by a few kHz",
+                si(f, "Hz")
+            ),
+            BwFail::Short(n, bins) => format!(
+                "CH{ch}: {} points for {bins} bins per period
+Lower Bins / period or use a longer record",
+                fmt_count(n as f64)
+            ),
+            BwFail::Edges(f, n) => format!(
+                "CH{ch}: folding at {} gives {n} edges per period, not one
+Set Signal freq to the generator frequency",
+                si(f, "Hz")
+            ),
+            BwFail::Sharp(rise, step) => format!(
+                "CH{ch}: edge of {} is under 3 picture steps ({})
+Raise Bins / period or check Signal freq",
+                si(rise, "s"),
+                si(step, "s")
+            ),
+            BwFail::NoEdge => format!(
+                "CH{ch}: no clean rising edge in the fold
+Check Signal freq"
+            ),
+        }
+    }
+}
+
 impl Ui {
     pub(super) fn bw_items(&self) -> Vec<Item> {
         vec![Item::BwOn, Item::BwSrc, Item::BwHint, Item::BwBins]
@@ -106,49 +162,50 @@ impl Ui {
             self.azr.bw_info = format!("CH{}: record too short ({} points)\nUse a longer record", c + 1, v.len());
             return;
         }
+        match Self::bw_fit(&v, dt, self.m.bw_hint, self.m.bw_bins) {
+            Ok(fit) => {
+                self.azr.bw_info = format!(
+                    "{} at {}, {} points, picture step {}",
+                    si(fit.f, "Hz"),
+                    si_short(1.0 / dt, "Sa/s"),
+                    fmt_count(v.len() as f64),
+                    si(fit.step, "s")
+                );
+                self.azr.bw = Some(fit.r);
+            }
+            Err(why) => self.azr.bw_info = why.message(c),
+        }
+    }
+
+    /// The page after a STOP: the record shown is now the whole native one, so the fold of a live record (a screen of
+    /// it) is replaced by the fold of all of it; without this the page kept the numbers of the last live record.
+    pub(super) fn bw_after_stop(&mut self) {
+        if self.m.view == AView::Step {
+            self.azr.bw = None;
+            self.analyzer_update();
+        }
+    }
+
+    /// The fold and step response of `v` with the page's gates, one place for the page and `:BANDwidth:ITEM?`: a fold
+    /// that does not show exactly one edge per period, or an edge sharper than the picture can resolve, gives no
+    /// numbers: those come from a wrong period, not from the front end.
+    pub(crate) fn bw_fit(v: &[f32], dt: f64, hint: f64, bins: usize) -> Result<BwFit, BwFail> {
         let fs = 1.0 / dt;
-        let folded = bandwidth::tone(&v, dt).and_then(|fa| {
-            let f = if self.m.bw_hint > 0.0 { bandwidth::unalias(fa, fs, self.m.bw_hint) } else { fa };
-            let (w, step) = bandwidth::fold(&v, dt, 1.0 / f, self.m.bw_bins)?;
-            Some((f, w, step))
-        });
-        let Some((f, w, step)) = folded else {
-            self.azr.bw_info =
-                format!("CH{}: no periodic edge found\nFeed a fast square wave from a pulse generator", c + 1);
-            return;
+        let fa = bandwidth::tone(v, dt).ok_or(BwFail::NoTone)?;
+        let f = if hint > 0.0 { bandwidth::unalias(fa, fs, hint) } else { fa };
+        let Some((w, step)) = bandwidth::fold(v, dt, 1.0 / f, bins) else {
+            // the record is long enough for the bins, so too few of them were reached: the samples fall on a few
+            // phases of the period, as when the generator runs from the ADC clock
+            return Err(if v.len() >= bins { BwFail::Locked(f) } else { BwFail::Short(v.len(), bins) });
         };
         let edges = bandwidth::rising_edges(&w);
         if edges != 1 {
-            self.azr.bw_info = format!(
-                "CH{}: folding at {} gives {} edges per period, not one\nSet Signal freq to the generator frequency",
-                c + 1,
-                si(f, "Hz"),
-                edges
-            );
-            return;
+            return Err(BwFail::Edges(f, edges));
         }
         match bandwidth::step_response(&w, step) {
-            Some(r) if r.rise >= 3.0 * step => {
-                self.azr.bw_info = format!(
-                    "{} at {}, {} points, picture step {}",
-                    si(f, "Hz"),
-                    si_short(fs, "Sa/s"),
-                    fmt_count(v.len() as f64),
-                    si(step, "s")
-                );
-                self.azr.bw = Some(r);
-            }
-            Some(r) => {
-                self.azr.bw_info = format!(
-                    "CH{}: edge of {} is under 3 picture steps ({})\nRaise Bins / period or check Signal freq",
-                    c + 1,
-                    si(r.rise, "s"),
-                    si(step, "s")
-                );
-            }
-            None => {
-                self.azr.bw_info = format!("CH{}: no clean rising edge in the fold\nCheck Signal freq", c + 1);
-            }
+            Some(r) if r.rise >= 3.0 * step => Ok(BwFit { f, step, r }),
+            Some(r) => Err(BwFail::Sharp(r.rise, step)),
+            None => Err(BwFail::NoEdge),
         }
     }
 
@@ -316,5 +373,37 @@ mod tests {
         ui.adjust(Item::BwBins, 10);
         assert_eq!(ui.m.bw_bins, 5000);
         assert_eq!(ui.options(Item::BwSrc).len(), n_ch());
+    }
+
+    /// A square wave of `period` samples with soft edges (a logistic of width `w` samples), 20 periods of it a record.
+    fn soft_square(n: usize, period: f64, w: f64) -> Vec<f32> {
+        let edge = |x: f64| 1.0 / (1.0 + (-x / w).exp());
+        (0..n)
+            .map(|k| {
+                let ph = (k as f64 / period).fract();
+                // up at 0, down at 0.5, the up edge also seen from the end of the previous period
+                let up = edge(ph * period - 4.0 * w) + edge((ph - 1.0) * period - 4.0 * w);
+                let down = edge((ph - 0.5) * period - 4.0 * w);
+                (up - down).clamp(0.0, 1.0) as f32
+            })
+            .collect()
+    }
+
+    /// The unit, 2026-11-30: the built-in generator at 10 MHz runs from the ADC clock (125 samples a period at 1.25
+    /// GSa/s), so the samples fall on 125 phases only and the fold is empty in between. The page says so, and the
+    /// same record a little off the ratio gives a step response.
+    #[test]
+    fn a_signal_locked_to_the_sample_clock_says_so_and_a_detuned_one_folds() {
+        let dt = 0.8e-9;
+        let locked = Ui::bw_fit(&soft_square(200_000, 125.0, 6.0), dt, 0.0, 2000);
+        match locked {
+            Err(BwFail::Locked(f)) => assert!((f - 10e6).abs() < 1e3, "{f}"),
+            Err(_) => panic!("another failure"),
+            Ok(_) => panic!("a fold of 125 phases is not a picture of 2000 bins"),
+        }
+        let msg = BwFail::Locked(10e6).message(0);
+        assert!(msg.contains("CH1") && msg.contains("locked to the sample clock") && msg.contains("Detune"), "{msg}");
+        let fit = Ui::bw_fit(&soft_square(200_000, 123.4567, 6.0), dt, 0.0, 2000).ok().expect("a detuned fold");
+        assert!(fit.r.rise > 0.0 && (fit.f - 1.0 / (123.4567 * dt)).abs() < 2e3, "{} {}", fit.f, fit.r.rise);
     }
 }

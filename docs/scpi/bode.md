@@ -38,7 +38,7 @@ Part of the [SCPI reference](README.md).
 | `:BANDwidth:SOURce` | Set / Query | Channel. | `CHAN1` | Bandwidth test > Source | OOS extension |
 | `:BANDwidth:FREQuency` | Set / Query | Hz; 0 is auto, else the nearest hint of the menu. | `0.000000E+00` | Bandwidth test > Signal freq | OOS extension |
 | `:BANDwidth:BINS` | Set / Query | Bins per period (nearest step). | `2000` | Bandwidth test > Bins / period | OOS extension |
-| `:BANDwidth:ITEM` | Query | `<item>[,source]` `RISE`, `BW`, `OVER`. Estimator limits apply. | - | Bandwidth test > Read rise / BW / overshoot estimate | OOS extension |
+| `:BANDwidth:ITEM` | Query | `<item>[,source]` `RISE`, `BW`, `OVER`. The answer of the page while it shows that channel, else the same fold of the record shown; `9.9E37` when the page shows no numbers (not one edge per period, an edge under 3 picture steps, a signal locked to the sample clock). Estimator limits apply. | - | Bandwidth test > Read rise / BW / overshoot estimate | OOS extension |
 
 ## Examples
 
