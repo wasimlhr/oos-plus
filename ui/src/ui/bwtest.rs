@@ -208,6 +208,16 @@ impl Ui {
             && !self.bw_stale()
     }
 
+    /// The whole stopped record was just installed as the record shown (`stop_replay`): the page folds it now, whatever
+    /// the time of its last live fold. The per-frame check below alone did not fold it on the unit (2026-12-01: 9.46k
+    /// points after every STOP), so the page is told where the record comes in.
+    pub(super) fn bw_installed(&mut self) {
+        if self.m.view == AView::Step && !self.analyser_tabbed_out() {
+            (self.azr.bw, self.azr.bw_done) = (None, false);
+            self.analyzer_update();
+        }
+    }
+
     /// Per frame while stopped: a record the page has not folded is folded now, at once (not after the 0.5 s of the
     /// live updates, and whichever way the record came in), so the page and `:BANDwidth:ITEM?` never keep a live one.
     pub(super) fn bw_refresh_stopped(&mut self) {
@@ -467,6 +477,10 @@ mod tests {
         assert!(ui.fact_bandwidth("RISE", &[]).unwrap() > 0.0, "the query folds it, not the page's live result");
         ui.bw_refresh_stopped();
         assert!(!ui.bw_stale() && ui.azr.bw_done && ui.azr.bw.is_some(), "folded at once, inside the throttle");
+        // the record comes in: folded at once too, where the page was told of it, inside the throttle
+        (ui.azr.bw_frame, ui.azr.bw_t) = (1, ui.now);
+        ui.bw_installed();
+        assert!(!ui.bw_stale() && ui.azr.bw_done && ui.azr.bw.is_some(), "told of the record: folded");
         // the page's answer is for the record shown now only: not after a record of the history is selected, not when
         // the display was cleared
         assert!(ui.bw_current());

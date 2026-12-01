@@ -1142,6 +1142,7 @@ impl Ui {
             {
                 (self.last[0], self.stop.pic) = (Some(rec.as_ref().clone()), None);
                 self.measure_last();
+                self.bw_installed();
             }
             return;
         }
@@ -1166,6 +1167,7 @@ impl Ui {
         // the record counted when it came in RUN: its values for the view, not a new one for the statistics, the trend
         // and the catalog (as `refresh_stopped_measurements`)
         self.measure_last();
+        self.bw_installed();
     }
 
     /// STOP: the pair record to draw for the view (`Stop::pic`) while the raw record of the stop is the record shown.
