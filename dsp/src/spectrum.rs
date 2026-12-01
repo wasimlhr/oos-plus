@@ -182,7 +182,7 @@ impl Plan {
             self.win = (0..l).map(|i| window.w(i, l)).collect();
             self.win_of = Some((window, l, n));
             self.wsum = self.win.iter().sum();
-            self.enbw = l as f64 * self.win.iter().map(|w| w * w).sum::<f64>() / self.wsum.powi(2);
+            self.enbw = finite_enbw(&self.win, self.wsum);
             let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
             re[..l].copy_from_slice(&self.win);
             fft(&mut re, &mut im);
@@ -190,6 +190,11 @@ impl Plan {
             self.lobe_pow = (0..=bins).map(|j| re[j] * re[j] + im[j] * im[j]).collect();
         }
     }
+}
+
+/// The ENBW (bins) of the window `win` of its length, `wsum` its sum: what the RBW of `measure` is made of.
+fn finite_enbw(win: &[f64], wsum: f64) -> f64 {
+    win.len() as f64 * win.iter().map(|w| w * w).sum::<f64>() / wsum.powi(2)
 }
 
 /// Trace averaging state kept by the caller between calls (reset automatically when the display grid or RBW changes;
@@ -255,7 +260,9 @@ pub fn resolution(v: &[f32], dt: f64, s: &Settings) -> f64 {
         return 0.0;
     }
     let p = band_plan(n, dt, s);
-    enbw(s.window) * p.fs / p.l as f64
+    // the ENBW of the window of this length, as `measure` reports it (`Plan::prepare`), not the table's
+    let win: Vec<f64> = (0..p.l).map(|i| s.window.w(i, p.l)).collect();
+    finite_enbw(&win, win.iter().sum()) * p.fs / p.l as f64
 }
 
 /// One record measured for the display of `Settings` (`measure`), before the trace mode: what `fold` combines with the
