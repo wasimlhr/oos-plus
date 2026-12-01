@@ -148,10 +148,11 @@ impl Ui {
     /// A fold that does not show exactly one edge per period, or an edge sharper than the picture can resolve, is
     /// reported as such instead of numbers: those come from a wrong period, not from the front end.
     pub(super) fn bw_update(&mut self, rec: &Record) {
-        if self.now - self.azr.bw_t < 0.5 && self.azr.bw.is_some() {
+        let frame = Self::bw_frame_of(rec);
+        if self.now - self.azr.bw_t < 0.5 && self.azr.bw.is_some() && frame == self.azr.bw_frame {
             return;
         }
-        self.azr.bw_t = self.now;
+        (self.azr.bw_t, self.azr.bw_frame) = (self.now, frame);
         let c = self.m.bw_src.min(NCH - 1);
         // the whole hardware frame when there is one (the longer, the finer the folding), else the record
         let (v, dt) = match &rec.raw {
@@ -179,12 +180,33 @@ impl Ui {
         }
     }
 
-    /// The page after a STOP: the record shown is now the whole native one, so the fold of a live record (a screen of
-    /// it) is replaced by the fold of all of it; without this the page kept the numbers of the last live record.
-    pub(super) fn bw_after_stop(&mut self) {
-        if self.m.view == AView::Step {
-            self.azr.bw = None;
-            self.azr.bw_done = false;
+    /// The address of the hardware frame of `rec`: what the page folded, or 0 for a record of the screen alone.
+    fn bw_frame_of(rec: &Record) -> usize {
+        rec.raw.as_ref().map_or(0, |r| std::sync::Arc::as_ptr(&r.frame) as *const () as usize)
+    }
+
+    /// The record shown is another hardware frame than the one the page folded: a STOP gave the whole native record
+    /// where the page had a live one. Then the page is not finished, whatever the time since its last fold.
+    pub(crate) fn bw_stale(&self) -> bool {
+        self.m.view == AView::Step && self.last[0].as_ref().is_some_and(|r| Self::bw_frame_of(r) != self.azr.bw_frame)
+    }
+
+    /// The page's result is the answer for the record shown now: it finished, nothing was cleared or selected from the
+    /// history since, the analyser is in front (a tab behind another one is not updated), and the record shown is
+    /// the folded one.
+    pub(crate) fn bw_current(&self) -> bool {
+        self.m.view == AView::Step
+            && self.azr.bw_done
+            && self.last[0].is_some()
+            && self.history.pos.is_none()
+            && !self.analyser_tabbed_out()
+            && !self.bw_stale()
+    }
+
+    /// Per frame while stopped: a record the page has not folded is folded now, at once (not after the 0.5 s of the
+    /// live updates, and whichever way the record came in), so the page and `:BANDwidth:ITEM?` never keep the live result.
+    pub(super) fn bw_refresh_stopped(&mut self) {
+        if self.bw_stale() {
             self.analyzer_update();
         }
     }
@@ -427,7 +449,26 @@ mod tests {
         assert!(!ui.azr.bw_done && ui.azr.bw.is_none(), "a setting invalidates the page");
         let own = ui.fact_bandwidth("RISE", &[]).unwrap();
         assert!(own > 0.0 && own.is_finite(), "folded from the record: {own}");
-        ui.azr.bw_done = true; // finished without numbers
+        // a record of another frame than the folded one (the whole record of a STOP), arriving within 0.5 s of the
+        // last fold: the page is not finished, the query folds the record shown, the next frame folds it for the page
+        for _ in 0..4 {
+            ui.step(0.05);
+        }
+        (ui.azr.bw_frame, ui.azr.bw_t) = (1, ui.now);
+        assert!(ui.bw_stale(), "the record shown is not the one folded");
+        assert!(ui.fact_bandwidth("RISE", &[]).unwrap() > 0.0, "the query folds it, not the page's live result");
+        ui.bw_refresh_stopped();
+        assert!(!ui.bw_stale() && ui.azr.bw_done && ui.azr.bw.is_some(), "folded at once, inside the throttle");
+        // the page's answer is for the record shown now only: not after a record of the history is selected, not when
+        // the display was cleared
+        assert!(ui.bw_current());
+        ui.history.pos = Some(0);
+        assert!(!ui.bw_current(), "a history record is not the one the page folded");
+        ui.history.pos = None;
+        let kept = ui.last[0].take();
+        assert!(!ui.bw_current(), "no record, no answer");
+        ui.last[0] = kept;
+        (ui.azr.bw, ui.azr.bw_done) = (None, true); // finished without numbers
         assert!(ui.fact_bandwidth("RISE", &[]).unwrap().is_nan(), "no numbers on the page, none from the query");
     }
 }
