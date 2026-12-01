@@ -5,7 +5,6 @@
 //! double-pulse and bandwidth pages. A source is a channel or a ref slot. A missing wave is an empty number.
 
 use super::*;
-use oos_dsp::bandwidth;
 use oos_dsp::dpt::{self, Fourth};
 use oos_dsp::magnetic::{self, Geom};
 use oos_dsp::measure::Meas;
@@ -419,17 +418,22 @@ impl Ui {
             [a] => *a,
             _ => return Err(()),
         };
-        let Some((v, dt)) = self.bw_samples(id) else { return Ok(f64::NAN) };
-        if v.len() < 1000 || !(dt > 0.0) {
-            return Ok(f64::NAN);
-        }
-        let fs = 1.0 / dt;
-        let res = bandwidth::tone(&v, dt).and_then(|fa| {
-            let f = if self.m.bw_hint > 0.0 { bandwidth::unalias(fa, fs, self.m.bw_hint) } else { fa };
-            let (w, step) = bandwidth::fold(&v, dt, 1.0 / f, self.m.bw_bins)?;
-            bandwidth::step_response(&w, step)
-        });
-        let Some(r) = res else { return Ok(f64::NAN) };
+        // the page, while it shows this channel, has the answer already (the same fold, the same gates): the query does
+        // not fold a whole deep record again, which took seconds and answered after the next command
+        let shown = (self.m.view == AView::Step && id == WaveId::Ch(self.m.bw_src.min(n_ch() - 1)))
+            .then(|| self.azr.bw.clone())
+            .flatten();
+        let r = match shown {
+            Some(r) => r,
+            None => {
+                let Some((v, dt)) = self.bw_samples(id) else { return Ok(f64::NAN) };
+                if v.len() < 1000 || !(dt > 0.0) {
+                    return Ok(f64::NAN);
+                }
+                let Ok(fit) = Self::bw_fit(&v, dt, self.m.bw_hint, self.m.bw_bins) else { return Ok(f64::NAN) };
+                fit.r
+            }
+        };
         Ok(match item {
             "RISE" => r.rise,
             "BW" => r.bw_from_rise,
