@@ -204,7 +204,7 @@ impl Ui {
     }
 
     /// Per frame while stopped: a record the page has not folded is folded now, at once (not after the 0.5 s of the
-    /// live updates, and whichever way the record came in), so the page and `:BANDwidth:ITEM?` never keep the live result.
+    /// live updates, and whichever way the record came in), so the page and `:BANDwidth:ITEM?` never keep a live one.
     pub(super) fn bw_refresh_stopped(&mut self) {
         if self.bw_stale() {
             self.analyzer_update();
