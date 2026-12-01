@@ -310,7 +310,7 @@ fn iq_wave(zip: &Zip, e: &ZipEntry, n: usize, fc: f64, label: Option<String>, bu
     let (v, dt) = oos_dsp::iq::iq_to_real(&trace.v, 2.0 * trace.dt, fc, *budget).ok()?;
     *budget = budget.checked_sub(v.len())?;
     let label = label.unwrap_or_else(|| format!("ch{n} I/Q {} MHz", fc / 1e6));
-    Some(WaveTrace { t0: trace.t0, dt, v, label })
+    Some(WaveTrace { envelope: false, t0: trace.t0, dt, v, label })
 }
 
 /// The analog waveforms of a session archive for the reference slots: the records of the channels in the order of

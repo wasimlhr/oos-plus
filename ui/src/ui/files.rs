@@ -622,7 +622,7 @@ mod tests {
         std::fs::write(&file, tss(FOREIGN, &refs, &beside)).unwrap();
         std::fs::write(dir.join("notes.tss"), b"not an archive").unwrap();
         u.file_save(FileKind::Session, dir.join("own.oss"));
-        u.refs[8] = Some(RefWave { src: 0, color: 0, label: "old".into(), t0: 0.0, dt: 1e-9, v: vec![0.0; 16].into(), vpd: 1.0, offset: 0.0, on: true });
+        u.refs[8] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "old".into(), t0: 0.0, dt: 1e-9, v: vec![0.0; 16].into(), vpd: 1.0, offset: 0.0, on: true });
 
         u.open_menu(MenuId::Storage);
         u.activate(Item::StoreSessLoad);

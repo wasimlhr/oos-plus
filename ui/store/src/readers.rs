@@ -583,7 +583,7 @@ pub(super) fn parse_rs(xml: &str, data: &[u8]) -> Result<Vec<WaveTrace>, String>
         if v.iter().any(|x| !x.is_finite()) {
             return Err("the Rohde & Schwarz data file holds samples that are not numbers".into());
         }
-        out.push(WaveTrace { t0, dt, v, label });
+        out.push(WaveTrace { envelope: false, t0, dt, v, label });
     }
     Ok(out)
 }
@@ -902,7 +902,7 @@ pub(super) fn parse_siglent(b: &[u8], version: u32) -> Result<Vec<WaveTrace>, St
         if v.iter().any(|x| !x.is_finite()) {
             return Err("the Siglent file has no usable vertical scale".into());
         }
-        out.push(WaveTrace { t0, dt: 1.0 / rate, v, label: format!("CH{}", k + 1) });
+        out.push(WaveTrace { envelope: false, t0, dt: 1.0 / rate, v, label: format!("CH{}", k + 1) });
     }
     // the math traces that are on follow the channels: 0x27C four on; 0x28C volts per division and 0x32C
     // position, a 40-byte value each; 0x3CC their samples; 0x3DC the time between samples (f64); 0x3FC the codes
@@ -926,7 +926,7 @@ pub(super) fn parse_siglent(b: &[u8], version: u32) -> Result<Vec<WaveTrace>, St
         let step = per / codes as f64;
         let v: Vec<f32> = sg_codes(block, width, big).map(|code| ((code - centre) * step - position) as f32).collect();
         if v.iter().all(|x| x.is_finite()) {
-            out.push(WaveTrace { t0, dt, v, label: format!("F{}", k + 1) });
+            out.push(WaveTrace { envelope: false, t0, dt, v, label: format!("F{}", k + 1) });
         }
     }
     if out.is_empty() {
@@ -977,7 +977,7 @@ pub(super) fn parse_siglent_records(b: &[u8]) -> Result<Vec<WaveTrace>, String> 
         let named: String = b[record + 0x10..record + 0x20].iter().take_while(|c| **c != 0).filter(|c| c.is_ascii_graphic()).map(|c| *c as char).take(10).collect();
         let label = if named.is_empty() { format!("CH{}", u16::from_le_bytes([b[record + 0x0E], b[record + 0x0F]]).max(1)) } else { named };
         let v: Vec<f32> = sg_codes(block, width, false).map(|code| ((code - zero_code) * step) as f32).collect();
-        out.push(WaveTrace { t0: -zero_at * dt, dt, v, label });
+        out.push(WaveTrace { envelope: false, t0: -zero_at * dt, dt, v, label });
     }
     if out.is_empty() {
         return Err("that file holds no waveform".into());
@@ -1537,7 +1537,7 @@ pub(super) fn parse_rigol_dho(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
     Ok((0..channels).map(|k| {
         let (step, zero) = scales.iter().find(|(id, _, _)| *id as usize == k + 1).map_or((first_step, first_zero), |&(_, step, zero)| (step, zero));
         let v = samples.chunks_exact(2 * channels).take(points).map(|row| (u16::from_le_bytes([row[2 * k], row[2 * k + 1]]) as f64 * step + zero) as f32).collect();
-        WaveTrace { t0, dt, v, label: format!("CH{}", k + 1) }
+        WaveTrace { envelope: false, t0, dt, v, label: format!("CH{}", k + 1) }
     }).collect())
 }
 
@@ -1592,7 +1592,7 @@ pub(super) fn parse_rigol_e(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
         if step == 0.0 || v.iter().any(|x| !x.is_finite()) {
             return Err("the RIGOL file has no usable vertical scale".into());
         }
-        out.push(WaveTrace { t0: middle - depth[k] as f64 / rate / 2.0, dt: 1.0 / rate, v, label: format!("CH{}", k + 1) });
+        out.push(WaveTrace { envelope: false, t0: middle - depth[k] as f64 / rate / 2.0, dt: 1.0 / rate, v, label: format!("CH{}", k + 1) });
     }
     if out.is_empty() {
         return Err("that file holds no waveform".into());

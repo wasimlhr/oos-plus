@@ -130,6 +130,7 @@ pub(super) fn parse_filter_taps(text: &str, name: &str) -> Vec<WaveTrace> {
     let several = sets.len() > 1;
     sets.into_iter()
         .map(|(fs, v)| WaveTrace {
+            envelope: false,
             t0: 0.0,
             dt: 1.0 / fs,
             v,
@@ -261,7 +262,7 @@ fn parse_keysight_y(text: &str, name: &str) -> Result<WaveTrace, String> {
         return Err("that file holds no waveform".into());
     }
     let label = keysight_header(text, "Source Name").unwrap_or(name).chars().take(10).collect();
-    Ok(WaveTrace { t0, dt, v, label })
+    Ok(WaveTrace { envelope: false, t0, dt, v, label })
 }
 
 /// A waveform record (`.pwwf`, and the same layout under its older `.tkwf` name): one channel of a capture.
@@ -312,7 +313,7 @@ fn parse_pwwf(b: &[u8]) -> Result<WaveTrace, String> {
         return Err("the waveform record holds samples that are not numbers".into());
     }
     let label = get("channel").map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Record").chars().take(10).collect();
-    Ok(WaveTrace { t0, dt, v, label })
+    Ok(WaveTrace { envelope: false, t0, dt, v, label })
 }
 
 /// The members of a JSON object, in order: each key with its value as text. A string value is unescaped; a
@@ -430,7 +431,7 @@ pub(super) fn parse_oosw(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
             v.push(f.f32(p)?);
             p += 4;
         }
-        out.push(WaveTrace { t0, dt, v, label: format!("CH{ch}") });
+        out.push(WaveTrace { envelope: false, t0, dt, v, label: format!("CH{ch}") });
     }
     Ok(out)
 }
@@ -510,7 +511,7 @@ pub(super) fn parse_wave_csv(text: &str, name: &str) -> Result<Vec<WaveTrace>, S
         .enumerate()
         .map(|(k, v)| {
             let label = if ntrace == 1 { name.into() } else { format!("CH{}", k + 1) };
-            WaveTrace { t0: first, dt, v, label }
+            WaveTrace { envelope: false, t0: first, dt, v, label }
         })
         .collect())
 }
@@ -614,7 +615,7 @@ pub(super) fn parse_wfm(b: &[u8]) -> Result<WaveTrace, String> {
         };
         v.push((code * vscale + voff) as f32);
     }
-    Ok(WaveTrace { t0, dt, v, label })
+    Ok(WaveTrace { envelope: false, t0, dt, v, label })
 }
 
 pub(super) fn looks_isf(b: &[u8]) -> bool {
@@ -754,8 +755,8 @@ pub(super) fn parse_isf(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
         let min: Vec<f32> = codes.iter().take(nr * 2).step_by(2).copied().map(scale).collect();
         let max: Vec<f32> = codes.iter().skip(1).take(nr * 2).step_by(2).copied().map(scale).collect();
         return Ok(vec![
-            WaveTrace { t0, dt, v: min, label: "min".into() },
-            WaveTrace { t0, dt, v: max, label: "max".into() },
+            WaveTrace { envelope: true, t0, dt, v: min, label: "min".into() },
+            WaveTrace { envelope: true, t0, dt, v: max, label: "max".into() },
         ]);
     }
     if nr >= 2 && codes.len() > nr {
@@ -765,6 +766,7 @@ pub(super) fn parse_isf(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
         return Err("that file holds no waveform".into());
     }
     Ok(vec![WaveTrace {
+        envelope: false,
         t0,
         dt,
         v: codes.into_iter().map(scale).collect(),
@@ -892,7 +894,7 @@ pub(super) fn parse_wavedesc(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
         };
         v.push((code * gain - off) as f32);
     }
-    Ok(vec![WaveTrace { t0, dt, v, label }])
+    Ok(vec![WaveTrace { envelope: false, t0, dt, v, label }])
 }
 
 /// The two makers of the binary waveform file: the same waveform header, and sizes of two widths.
@@ -1009,7 +1011,7 @@ pub(super) fn parse_ag(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
             return Err("that file holds no waveform".into());
         };
         let label = if label.is_empty() { format!("CH{}", wi + 1) } else { label };
-        out.push(WaveTrace { t0, dt, v, label });
+        out.push(WaveTrace { envelope: false, t0, dt, v, label });
     }
     if out.is_empty() {
         let why = if logic > 0 {
@@ -1143,7 +1145,7 @@ pub(super) fn traces_from_columns(
     for k in 1..nvars {
         let v: Vec<f32> = (0..rows).map(|r| body[r * nvars + k] as f32).collect();
         let label = names.get(k).cloned().filter(|s| !s.is_empty()).unwrap_or_else(|| format!("CH{k}"));
-        out.push(WaveTrace { t0, dt, v, label });
+        out.push(WaveTrace { envelope: false, t0, dt, v, label });
     }
     Ok(out)
 }
@@ -1353,7 +1355,7 @@ pub(super) fn parse_wfmx(b: &[u8]) -> Result<Vec<WaveTrace>, String> {
     let payload = wfmx_payload(b, points)?;
     let v = wfmx_volts(payload, points, t0, dt)?;
     let label = xml_text(&head, "SourceName").unwrap_or("").to_string();
-    Ok(vec![WaveTrace { t0, dt, v, label }])
+    Ok(vec![WaveTrace { envelope: false, t0, dt, v, label }])
 }
 
 pub(super) fn wfmx_payload(b: &[u8], points: usize) -> Result<&[u8], String> {

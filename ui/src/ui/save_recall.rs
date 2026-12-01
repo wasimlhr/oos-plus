@@ -67,12 +67,12 @@ impl Ui {
         if n <= SESSION_SCREEN_MAX || !(rec.dt > 0.0) || !rec.t0.is_finite() {
             return rec;
         }
-        let Record { t0, dt, ch, triggered, .. } = rec;
+        let Record { t0, dt, ch, triggered, input, .. } = rec;
         let basic = std::array::from_fn(|c| crate::board::BasicStats::of(&ch[c]));
         let pre = (-t0 / dt).round().clamp(0.0, (n - 1) as f64) as usize;
         let frame = std::sync::Arc::new(crate::board::Frame { seq: 1, dt, pre, ch, acq: (1.0 / dt, n), basic, ..Default::default() });
         let raw = Raw { frame, i0: 0, i1: n, t0, conditioned: true };
-        let whole = Record { t0, dt, ch: Default::default(), triggered, partial: false, raw: Some(raw), la: None, pairs: false, peak: false };
+        let whole = Record { t0, dt, ch: Default::default(), triggered, partial: false, raw: Some(raw), la: None, pairs: false, peak: false, input };
         let view = (self.m.time_per_div(), self.m.delay);
         self.captured_record_view(&whole, view).map(|r| r.as_ref().clone()).unwrap_or(whole)
     }
@@ -132,7 +132,7 @@ impl Ui {
                 *r = None;
             }
             for r in session.refs {
-                self.refs[r.slot] = Some(RefWave { src: r.src, color: r.slot, label: String::new(), t0: r.t0, dt: r.dt, v: r.v.into(), vpd: 1.0, offset: 0.0, on: true });
+                self.refs[r.slot] = Some(RefWave { input: Default::default(), src: r.src, color: r.slot, label: String::new(), t0: r.t0, dt: r.dt, v: r.v.into(), vpd: 1.0, offset: 0.0, on: true });
             }
             // the look of the slots (scale, offset, colour, name, shown) is in the setup text and is applied with it
             self.apply_setup_text(&session.setup)?;

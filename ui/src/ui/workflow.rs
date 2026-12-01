@@ -9,6 +9,7 @@ mod slot_loading_tests {
     use super::*;
     fn trace(label: &str) -> crate::store::WaveTrace {
         crate::store::WaveTrace {
+            envelope: false,
             v: (0..64).map(|i| if i % 8 < 4 { -1.0 } else { 1.0 }).collect(),
             dt: 1e-9,
             t0: -32e-9,
@@ -516,6 +517,7 @@ mod tests {
             la: None,
             pairs: false,
             peak: false,
+            input: Default::default(),
         });
         u.refs[3] = Some(RefWave { color: 1, vpd: 0.2, ..RefWave::test(square(80), 1e-9, 0.0) });
         u.refs[4] = Some(RefWave { color: 2, vpd: 0.2, on: false, ..RefWave::test(square(200), 1e-9, 0.0) });
@@ -916,7 +918,7 @@ stat.push(value, current);
             let summary = crate::wave::autoset_summary(&trace.v, trace.dt);
             let (lo, hi) = (summary.vmin, summary.vmax);
             let (lo, hi) = if lo.is_finite() && hi.is_finite() { (lo, hi) } else { (0.0, 1.0) };
-            self.refs[slot] = Some(RefWave { src: 0, color: slot % REF_COLORS.len(), label: if trace.label.is_empty() { name.into() } else { trace.label }, t0: trace.t0, dt: trace.dt, v: (trace.v).into(),
+            self.refs[slot] = Some(RefWave { input: if trace.envelope { crate::wave::SampleKind::Envelope } else { crate::wave::SampleKind::Raw }, src: 0, color: slot % REF_COLORS.len(), label: if trace.label.is_empty() { name.into() } else { trace.label }, t0: trace.t0, dt: trace.dt, v: (trace.v).into(),
                 vpd: Self::nice_ref_vpd(((hi - lo).abs() / 6.0).max(1e-6)),
                 offset: -Self::nice_ref_vpd(((hi - lo).abs() / 6.0).max(1e-6)) * ((0.5 * (hi + lo)) / Self::nice_ref_vpd(((hi - lo).abs() / 6.0).max(1e-6))).round() as f32, on: true });
         }

@@ -352,7 +352,7 @@ mod tests {
     fn a_custom_filter_uses_the_taps_of_a_reference() {
         let mut u = studio_with_filter();
         let (dt, n) = (1e-6, 2000usize);
-        let taps = RefWave {
+        let taps = RefWave { input: Default::default(),
             src: 0,
             color: 0,
             label: "taps".into(),

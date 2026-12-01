@@ -40,7 +40,7 @@ fn pulses(cycles: &[usize], delay: usize) -> Vec<f32> {
 }
 
 fn put(u: &mut Ui, slot: usize, v: Vec<f32>) {
-    u.refs[slot] = Some(RefWave { src: 0, color: slot, label: format!("R{}", slot + 1), t0: 0.0, dt: 1e-9, v: v.into(), vpd: 1.0, offset: 0.0, on: true });
+    u.refs[slot] = Some(RefWave { input: Default::default(), src: 0, color: slot, label: format!("R{}", slot + 1), t0: 0.0, dt: 1e-9, v: v.into(), vpd: 1.0, offset: 0.0, on: true });
 }
 
 fn bench() -> Ui {

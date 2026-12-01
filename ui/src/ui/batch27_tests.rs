@@ -73,7 +73,7 @@ fn set_tdiv(u: &mut Ui, tdiv: f32) {
 /// R1 "SATA I": a 12 GSa/s record of 65 536 points (about 5.5 us) of a 1.5 Gb/s pattern.
 fn sata_ref(u: &mut Ui) {
     let v: Vec<f32> = (0..65_536usize).map(|i| if ((i / 8).wrapping_mul(2654435761usize) >> 7) & 1 == 1 { 0.4 } else { -0.4 }).collect();
-    u.refs[0] = Some(RefWave { src: 0, color: 0, label: "SATA I".into(), t0: 0.0, dt: 1.0 / 12e9, v: v.into(), vpd: 0.2, offset: 0.0, on: true });
+    u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "SATA I".into(), t0: 0.0, dt: 1.0 / 12e9, v: v.into(), vpd: 0.2, offset: 0.0, on: true });
     u.select_workspace_source(WaveId::Ref(0));
     frame(u);
 }

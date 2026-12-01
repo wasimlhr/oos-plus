@@ -126,7 +126,7 @@ fn a_measurement_of_a_channel_that_is_off_is_not_shown_and_returns_with_it() {
 fn a_hidden_ref_measurement_is_not_shown() {
     // Minimal: Default keeps upstream's rows, also of a ref that is not drawn
     let mut u = layout(Layout::Minimal);
-    u.refs[0] = Some(RefWave { src: 0, color: 0, label: String::new(), t0: 0.0, dt: 1e-6, v: vec![0.0; 64].into(), vpd: 0.5, offset: 0.0, on: false });
+    u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: String::new(), t0: 0.0, dt: 1e-6, v: vec![0.0; 64].into(), vpd: 0.5, offset: 0.0, on: false });
     u.m.meas = vec![(Meas::Vpp, WaveId::Ref(0)), (Meas::Vpp, WaveId::Ch(0))];
     u.m.meas2.clear();
     u.m.cat.clear();

@@ -111,6 +111,8 @@ pub fn wave_bin_of(t0: f64, dt: f64, chans: &[(usize, &[f32])]) -> Vec<u8> {
 /// One trace taken from a file: volts, the sample step, and the time of the first sample.
 #[derive(Clone, Debug)]
 pub struct WaveTrace {
+    /// A known envelope rail rather than instantaneous uniformly timed samples.
+    pub envelope: bool,
     pub t0: f64,
     pub dt: f64,
     pub v: Vec<f32>,

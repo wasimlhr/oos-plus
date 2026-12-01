@@ -1476,6 +1476,44 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 89fdbe1b..168ac47b (upstream #678 to #738, merged 2026-12-01)
+
+Upstream's changes after the sync of #242, not yet released by upstream: its 27 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Added:
+
+- The Math FFT shows a band of your choice: **Span** and **Centre** in the Math menu, and `:MATH<n>:FFT:HSCale`,
+  `:HCENter`, `:FREQuency:STARt` and `:END`. **Full** keeps 0 to half the sample rate. In oos-plus the band sits next
+  to the filter designer's settings of the same channel.
+
+Changed:
+
+- The Spectrum view and the spectrum pane read every record raw and switch live compression off while they show; the
+  Results pane keeps compression. With `analysis.background = on` in `/oos/system.conf` the live spectrum is computed
+  on its own thread (off by default, not verified on a unit).
+- Signed updates that can stage their candidate in the rollback slot do so, which makes the kexec payload smaller; an
+  install reports what it loads and refuses a staged handoff above 90 MiB. Updates stop the FPGA link before kexec.
+- With `net.ipv6 = on` the IPv6 addresses stay the same across starts on every image, and names resolve from the
+  router's advertisements (RDNSS) on a network without IPv4.
+- The WLAN list shows the last results at once, merges every scan, and Back on its keyboards returns to the list.
+
+Fixed:
+
+- The FFT gives Nyquist its right amplitude, reports the RBW of the finite window and refuses a record with missing
+  samples; FFT and stepped Bode say why when min/max or Peak data has no sample timing. Noise floor and channel power
+  use the power density, independent of the Peak display detector.
+- Acquire shows the memory depth that applies when channels cap the request; Roll and Scan keep the requested depth.
+- Batches armed ahead follow the drawing workers' grant; stalled reads recover before the acquisition is set up again;
+  Roll stops its stream at STOP.
+- High process memory stops the acquisition and holds RUN while it grows, and restarts the program cleanly only when
+  it keeps growing above the hard limit.
+- Average (in software) with fast drawing reaches its count after as many records as the count.
+- Force captures no longer count in the trigger interval; I2C data triggers honour the direction; USB decoding keeps a
+  packet before a truncated SYNC; `:MEASure:CLEar ITEM<n>` removes only that row.
+- Raw writes to the card check the layout and their limits, card aliases get the identity checks, DHCP name servers
+  follow their lease, and simultaneous WLAN control requests keep their own replies.
+
 ### From upstream OOS e7cc87a8..89fdbe1b (upstream #662 to #696, merged 2026-11-30)
 
 Upstream's changes after the sync of #239, not yet released by upstream: its five new files are in `changelog.d/`.

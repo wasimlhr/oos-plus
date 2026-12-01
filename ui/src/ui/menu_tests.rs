@@ -61,7 +61,7 @@ fn layout_plot_size_and_touch_targets() {
     for c in 0..NCH {
         ui.m.ch[c].on = false;
     }
-    ui.refs[0] = Some(RefWave {
+    ui.refs[0] = Some(RefWave { input: Default::default(),
         src: 0,
         color: 0,
         label: "DQ".into(),

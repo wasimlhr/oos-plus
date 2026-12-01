@@ -45,7 +45,7 @@ fn tap(u: &mut Ui, r: Rect) {
 }
 
 fn a_ref(label: &str) -> RefWave {
-    RefWave { src: 0, color: 0, label: label.into(), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true }
+    RefWave { input: Default::default(), src: 0, color: 0, label: label.into(), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true }
 }
 
 fn row_of(u: &Ui, it: Item) -> Option<Rect> {

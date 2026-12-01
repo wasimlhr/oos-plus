@@ -217,7 +217,7 @@ impl Ui {
 
     /// After a change of an analyser's setting: the averaging and the waterfall start again, the page updates.
     pub(in crate::ui) fn ana_restart(&mut self) {
-        self.azr.spec_avg = None;
+        self.spec_restart();
         if let Some(w) = &mut self.azr.wf {
             w.clear();
         }
@@ -251,7 +251,7 @@ impl Ui {
                     if self.m.spec_span == 0.0 {
                         self.m.spec_span = (p.f / 5.0).max(1.0);
                     }
-                    self.azr.spec_avg = None;
+                    self.spec_restart();
                 } else {
                     self.toast("No peak yet: open the spectrum first");
                 }

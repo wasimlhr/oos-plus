@@ -14,6 +14,11 @@ pub fn demo_ui() -> Ui {
     Ui::new(Source::Demo { t: 0.0 })
 }
 
+/// The latest toast for assertions at the device-loop boundary.
+pub fn toast_text(ui: &Ui) -> Option<&str> {
+    ui.toast.as_ref().map(|(text, _)| text.as_str())
+}
+
 /// An SCPI interpreter (no port), a demo screen and a canvas of the panel.
 pub fn scpi_session() -> (Scpi, Ui, Canvas) {
     (Scpi::open(0), demo_ui(), Canvas::new(crate::ui::W, crate::ui::H))

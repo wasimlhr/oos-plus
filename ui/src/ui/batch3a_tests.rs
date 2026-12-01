@@ -220,7 +220,7 @@ fn bottom_bar_shows_the_sources_that_are_on_and_one_plus_ch_chip_for_the_rest() 
     assert!(b.add.w > 0);
     shot(&mut u, "bottom-sources");
     // a ref and a math channel that are shown get chips
-    u.refs[0] = Some(RefWave { src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-6, v: vec![0.0f32; 100].into(), vpd: 1.0, offset: 0.0, on: true });
+    u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-6, v: vec![0.0f32; 100].into(), vpd: 1.0, offset: 0.0, on: true });
     u.m.math_select(0); u.m.math = MathOp::Add;
     let b = u.studio_bottom();
     assert!(b.refs[0].w > 0 && b.math[0].w > 0 && b.math[1].w == 0, "refs and math that are on");
@@ -244,7 +244,7 @@ fn bottom_bar_shows_the_sources_that_are_on_and_one_plus_ch_chip_for_the_rest() 
 #[test]
 fn pinned_badges_follow_the_live_source_and_a_hidden_ref_leaves_no_rows() {
     let mut u = studio();
-    u.refs[0] = Some(RefWave { src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-6, v: (0..1000).map(|i| (i as f32 * 0.05).sin()).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true });
+    u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-6, v: (0..1000).map(|i| (i as f32 * 0.05).sin()).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true });
     u.m.meas.push((Meas::Vpp, WaveId::Ref(0)));
     let badge_sources = |u: &Ui| u.studio_pinned().into_iter().map(|k| match k { super::studio::MeasKey::One(_, id) => id, _ => unreachable!() }).collect::<Vec<_>>();
     assert!(badge_sources(&u).contains(&WaveId::Ch(0)));
