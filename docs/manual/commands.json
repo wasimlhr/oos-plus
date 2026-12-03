@@ -1831,7 +1831,7 @@
      ],
      "remarks": [
       "- Menu equivalent: the red Clipping note in the plot.",
-      "- `1` while the record on screen reaches the end of the ADC range on this channel (4.35 divisions above or below the middle of the screen), else `0`.",
+      "- `1` while the record on screen reaches the end of the ADC range on this channel (4.37 divisions above or below the middle of the screen), else `0`.",
       "- `0` for a channel that is off.",
       "- Origin: OOS extension"
      ],
