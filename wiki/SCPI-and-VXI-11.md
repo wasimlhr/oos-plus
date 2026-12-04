@@ -306,7 +306,7 @@ Without SCPI: `http://<scope>:8080/screen.png` (or `.bmp`) gives the same pictur
 
 **Rows** of `STRip?`/`READout?`: `ITEM,SOURCE,value`; pairs `ITEM,A,B,value`; catalog rows `CAT<id>,A,B,C,D,value`; DVM `DVM,mode,SOURCE,value`; counter `COUNTER,mode,SOURCE,value`; eye `FIGURE,value`.
 
-**Single values:** `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `VAMP`, `FREQUENCY`, `PERIOD`, `RTIME`, `FTIME`, `PWIDTH`, `NWIDTH`, `PDUTY`, `NDUTY`, `VTOP`, `VBASE`, `OVERSHOOT`, `PRESHOOT`, `HTIME`, `LTIME`, `BWIDTH`, `TOUTSIDE`, `NPERIODS`, `CAMP`, `CTOP`, `CBASE`, `CPP`, `CMAX`, `CMIN`, `VUPPER`, `VMID`, `VLOWER`, `CAVG`, `CRMS`, `ACRMS`, `SDEVIATION`, `AREA`, `CAREA`, `PPULSES`, `NPULSES`, `PEDGES`, `NEDGES`, `TVMAX`, `TVMIN`, `PSLEW`, `NSLEW`, `ESTUI`, `MEDIAN`, `MODE`, `LSLO`, `LINT`, `PAM0`..`PAM3`, `PSEP`, `BITS`, `PLLUI`, `UIWTD`, `FOLD`.
+**Single values:** `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `VAMP`, `FREQUENCY`, `PERIOD`, `RTIME`, `FTIME`, `PWIDTH`, `NWIDTH`, `PDUTY`, `NDUTY`, `VTOP`, `VBASE`, `OVERSHOOT`, `PRESHOOT`, `HTIME`, `LTIME`, `BWIDTH`, `TOUTSIDE`, `NPERIODS`, `CAMP`, `CTOP`, `CBASE`, `CPP`, `CMAX`, `CMIN`, `VUPPER`, `VMID`, `VLOWER`, `CAVG`, `CRMS`, `ACRMS`, `SDEVIATION`, `AREA`, `CAREA`, `PPULSES`, `NPULSES`, `PEDGES`, `NEDGES`, `TVMAX`, `TVMIN`, `PSLEW`, `NSLEW`, `ESTUI`, `MEDIAN`, `MODE`, `LSLO`, `LINT`, `PAM0`..`PAM3`, `PSEP`, `BITS`, `PLLUI`, `UIWTD`, `FOLD`. `AMPLitude` and `RMS` are also taken for `VAMP` and `VRMS`; a word that is no item is refused, and the error text names the nearest item.
 
 **Pairs:** `RRDELAY`, `FFDELAY`, `RFDELAY`, `FRDELAY`, `RRPHASE`, `FFPHASE`, `RFPHASE`, `FRPHASE`, `RRSKEW`, `FFSKEW`, `RFSKEW`, `FRSKEW`, `SETUP`, `HOLD`, `SETHOLD`, `FSETUP`, `FHOLD`.
 
