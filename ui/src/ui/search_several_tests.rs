@@ -218,6 +218,27 @@ fn every_search_has_its_badge_in_the_top_bar_and_a_tap_selects_it_and_opens_its_
 }
 
 #[test]
+fn with_the_list_of_events_open_a_badge_shows_its_search_in_the_list_and_opens_no_sheet() {
+    let mut u = three();
+    u.table.kind = Some(tables::TableKind::Search);
+    frame(&mut u);
+    assert!(!u.menu_open);
+    let mid = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+    // another badge: the list is of that search now, and no sheet covers it
+    let (x, y) = mid(u.studio_search_badges()[0].1);
+    u.tap(x, y);
+    assert_eq!(u.studio.search_sel, 0);
+    assert!(!u.menu_open, "the sheet opened over the list");
+    assert_eq!(u.table.kind, Some(tables::TableKind::Search));
+    assert_eq!(u.table_rows(tables::TableKind::Search).len(), 64_000);
+    assert!(u.table_title().starts_with("Search 1 \u{b7} "), "{}", u.table_title());
+    // the badge of the selected search still opens its sheet
+    let (x, y) = mid(u.studio_search_badges()[0].1);
+    u.tap(x, y);
+    assert!(u.menu_open && u.menu == MenuId::Search);
+}
+
+#[test]
 fn a_badge_of_a_part_of_the_record_keeps_saying_so_beside_two_others() {
     let mut u = super::search_dense_tests::dense_of(375_000, (1.25e9, 1_000_000));
     for _ in 0..3 { u.studio_search_add(Some(WaveId::Ch(1))); }

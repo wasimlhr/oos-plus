@@ -1404,13 +1404,17 @@ impl Ui {
     }
 
     /// A tap in the top bar on the search controls. True when it was taken. A badge selects its search and opens its
-    /// sheet; the badge of the selected search closes the sheet again.
+    /// sheet; the badge of the selected search closes the sheet again. With the list of events open a badge of
+    /// another search only selects it, so the list shows its events without the sheet covering the screen (owner,
+    /// 2026-12-03).
     pub(super) fn studio_search_chip_tap(&mut self, x: i32, y: i32) -> bool {
         let Some((prev, _, next, _)) = self.studio_search_chip() else { return false };
         if prev.contains(x, y) { self.studio_search_go(-1); }
         else if next.contains(x, y) { self.studio_search_go(1); }
         else if let Some((slot, _, _)) = self.studio_search_badges().into_iter().find(|b| b.1.contains(x, y)) {
-            if slot == self.studio.search_sel || !(self.menu_open && self.menu == MenuId::Search) { self.toggle_menu(MenuId::Search); }
+            let sheet = self.menu_open && self.menu == MenuId::Search;
+            let list = self.table.kind == Some(tables::TableKind::Search);
+            if slot == self.studio.search_sel || !(sheet || list) { self.toggle_menu(MenuId::Search); }
             self.studio_search_select(slot);
         }
         else { return false; }

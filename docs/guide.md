@@ -826,8 +826,9 @@ no channel's colour, so two searches of one channel are told apart), and the pla
 Every search has a badge in the top bar, in its colour, between a previous and a next button. One search is the
 selected one: its badge is the bright one and names its type and its count (`2 Pulse · 31999`), the others say their
 number and count (`1 · 64000`); previous and next walk the events of the selected search. A tap on a badge selects its
-search and opens the Search sheet for it, a tap on the badge of the selected search closes the sheet again. The badges
-share the room the one count had: the selected badge says less (the count as a number, then no type) before the bar
+search and opens the Search sheet for it, a tap on the badge of the selected search closes the sheet again. While the
+event list is open a tap on another badge only selects its search: the list shows its events and no sheet covers it.
+The badges share the room the one count had: the selected badge says less (the count as a number, then no type) before the bar
 shortens the names of its buttons, and a count of a part of the record keeps saying so.
 The row **Marks** on the sheet's second tab hides the marks of a search and shows them again: a hidden search keeps
 its events, its count, its badge (dim) and its list, and previous and next go on. The sheet's row **Search** selects a search too; under it are the type, the source,
