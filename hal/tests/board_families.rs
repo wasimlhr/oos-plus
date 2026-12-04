@@ -20,7 +20,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The keys of `etc/oos-board` that `boot/`, the image scripts and the hal test of `Target` read.
-const KEYS: [&str; 20] = [
+const KEYS: [&str; 21] = [
     "OOS_BOARD",
     "OOS_IMAGE_NAME",
     "OOS_KERNEL_DTB",
@@ -41,6 +41,7 @@ const KEYS: [&str; 20] = [
     "OOS_OOSDATA_LBA",
     "OOS_OOSDATA_SECTORS",
     "OOS_RIGOL_LBA",
+    "OOS_USERDATA_LBA",
 ];
 
 /// The lists of the paths that only a run on a unit proves (AGENTS.md, ADR 0041): the file, the start of the line

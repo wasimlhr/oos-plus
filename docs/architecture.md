@@ -73,8 +73,9 @@ Drawn from: `rootfs/initramfs/etc/rcS`, `rootfs/initramfs/bin/`, `ui/src/main.rs
 SD card (stock layout, boot.md)
  ├─ boot       stock Android kernel; magic "KRNL" -> stock boots, "OOSK" -> the loader falls back to recovery
  ├─ recovery   OOS image (kernel 6.12 + DTB + initramfs), built by boot/build-dev-image.sh
- ├─ backup     copy of the stock boot image (fallback), rollback slot, /oos data partition (update.md)
- └─ rigol      stock data incl. /rigol/data/cal_*.hex; OOS mounts it read only (oos-mount-rigol)
+ ├─ backup     copy of the stock boot image (fallback), rollback slot, /oos data partition: system files only (update.md)
+ ├─ rigol      stock data incl. /rigol/data/cal_*.hex; OOS mounts it read only (oos-mount-rigol)
+ └─ userdata   stock /data; OOS keeps the user's files in /data/oos (oos-mount-user, ADR 0093)
 
 initramfs /etc/rcS:  oos-oneshot (KRNL back, next power-on = stock) + start count -> oos-board early (FPGA BOOT command) ->
                      network in the background -> SSH (when on: password or key) -> oos-board drivers (touch edt-ft5x06, beeper pwm-gpio) ->

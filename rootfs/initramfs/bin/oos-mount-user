@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The user's files in a folder of the stock `userdata` partition (ADR 0093): the partition at /data, OOS's folder
+# /data/oos, the setup slots and their neighbours in /data/oos/setups, the save folder in /data/oos/files.
+# /oos holds the system's files only. The kernel sees `userdata` as mmcblk0p2 from `blkdevparts=` in the bootargs, to
+# the end of the card. It is mounted only when it is what the stock system left there: ext4, without the encryption
+# feature. Anything else is left alone, and the files stay in RAM (/tmp/oos) as on a scope without the partition.
+# Files an older OOS kept in /oos/setups are moved here once; the empty folder stays, the scripts ask for it as the
+# sign that OOS's data partition is there (`[ -d /oos/setups ]`).
+. "${OOS_BOARD_FILE:-/etc/oos-board}"
+P=/dev/mmcblk0p2
+S=/sys/class/block/mmcblk0p2
+DIR=/data/oos/setups
+grep -q ' /data ' /proc/mounts && exit 0
+[ -b $P ] || { echo "oos-mount-user: no $P (blkdevparts without userdata?)"; exit 1; }
+[ "$(cat $S/start)" = "$OOS_USERDATA_LBA" ] || {
+	echo "oos-mount-user: $P does not start at LBA $OOS_USERDATA_LBA, not touching it"
+	exit 1
+}
+# ext2/3/4 superblock at +1024: magic 0xef53 at +56, the incompatible features at +96 (encryption: 0x10000)
+field() { dd if=$P bs=512 skip=2 count=1 2>/dev/null | od -An -tx1 -j$1 -N$2 | tr -d ' \n'; }
+magic=$(field 56 2)
+crypt=$(field 98 1)
+[ "$magic" = 53ef ] || { echo "oos-mount-user: $P is not ext4 (magic '$magic'), not touching it"; exit 1; }
+[ $((0x${crypt:-00} & 1)) = 0 ] || { echo "oos-mount-user: $P is encrypted, not touching it"; exit 1; }
+mkdir -p /data
+mount -t ext4 -o noatime,nodev,nosuid,noexec $P /data || { echo "oos-mount-user: mount failed"; exit 1; }
+mkdir -p $DIR /data/oos/files || exit 1
+moved=0
+for f in /oos/setups/* /oos/setups/.[!.]*; do
+	[ -f "$f" ] || continue
+	n=${f##*/}
+	# a file of the same name already here is newer: the old one keeps its name with .from-oos
+	[ -e "$DIR/$n" ] && n="$n.from-oos"
+	cp -p "$f" "$DIR/$n" && sync && rm -f "$f" && moved=$((moved + 1))
+done
+[ $moved = 0 ] || echo "oos-mount-user: moved $moved file(s) from /oos/setups to $DIR"
+echo "oos-mount-user: $P on /data ($(df -h /data | tail -1 | awk '{print $4}') free)"
