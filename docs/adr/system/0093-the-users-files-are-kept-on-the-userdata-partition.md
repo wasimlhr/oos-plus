@@ -1,6 +1,6 @@
 # ADR 0093: The user's files are kept on the userdata partition, /oos holds the system's files only
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-04
 - Category: system
 
