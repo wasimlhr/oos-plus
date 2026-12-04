@@ -296,7 +296,10 @@ impl Ui {
                 let p = self.out_path(arg);
                 if save {
                     let r = crate::store::write(&p, self.setup_text_full().as_bytes());
+                    // a client learns of a refused or failed save, not only the screen
+                    let failed = r.as_ref().err().map(|e| format!("-250,\"Mass storage error\" {e}"));
                     self.toast_saved(&p, r);
+                    if let Some(e) = failed { return Some(Err(e)); }
                     DONE
                 } else {
                     let text = match std::fs::read_to_string(&p) {
