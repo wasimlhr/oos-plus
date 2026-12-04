@@ -225,3 +225,29 @@ fn a_badge_of_a_part_of_the_record_keeps_saying_so_beside_two_others() {
     assert!(text.ends_with("24000 in 300 \u{b5}s"), "{text}");
     assert!(u.fonts().mb.width(&text) + 8 <= label.w, "{text:?} in {label:?}");
 }
+
+#[test]
+fn search_table_opens_the_event_list_of_the_search_it_names() {
+    let mut u = three();
+    let mut scpi = crate::scpi::Scpi::open(0);
+    let cv = Canvas::new(W, H);
+    let mut ask = |u: &mut Ui, cmd: &str| String::from_utf8(scpi.exec_line(u, &cv, cmd)).unwrap().trim().to_string();
+    assert_eq!(ask(&mut u, ":SEARch:TABLe?"), "0");
+    // a number selects the search, as a tap on its badge does, and the list is of it
+    ask(&mut u, ":SEARch1:TABLe ON");
+    assert_eq!(ask(&mut u, ":SEARch:TABLe?"), "1");
+    assert_eq!((u.table.kind, u.studio.search_sel, u.menu_open), (Some(tables::TableKind::Search), 0, false));
+    assert_eq!(u.table_rows(tables::TableKind::Search).len(), 64_000);
+    ask(&mut u, ":SEARch2:TABLe ON");
+    assert_eq!(u.studio.search_sel, 1);
+    assert_eq!(u.table_rows(tables::TableKind::Search).len(), 32_000);
+    ask(&mut u, ":SEARch:TABLe OFF");
+    assert_eq!((u.table.kind, u.studio.search_sel), (None, 1));
+    assert_eq!(ask(&mut u, ":SYSTem:ERRor?"), "0,\"No error\"");
+    // without a search there is no list to show
+    for _ in 0..3 { u.studio_search_remove(); }
+    u.search_on = false;
+    ask(&mut u, ":SEARch:TABLe ON");
+    assert_eq!(u.table.kind, None);
+    assert!(ask(&mut u, ":SYSTem:ERRor?").starts_with("-221"));
+}

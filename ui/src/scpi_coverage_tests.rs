@@ -245,6 +245,9 @@ fn history_search(t: &mut T) {
     }
     let _ = t.go(":SEAR:DATA?");
     t.go(":SEAR:SAVE");
+    // the event list on the screen, as the sheet's row Event list opens it
+    t.rt(":SEAR:TABL ON", ":SEAR:TABL?", "1");
+    t.rt(":SEAR:TABL OFF", ":SEAR:TABL?", "0");
     // a number names the search; without one it is Search 1
     t.rt(":SEAR2:EDGE:SOUR CHAN1", ":SEAR2:EDGE:SOUR?", "CHAN1");
     t.rt(":SEAR2:EDGE:SLOP POS", ":SEAR2:EDGE:SLOP?", "POS");
