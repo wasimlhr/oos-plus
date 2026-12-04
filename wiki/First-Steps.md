@@ -194,11 +194,12 @@ The keys stand in for the front panel: Space Run/Stop, S Single, A Auto, C Clear
 
 ## Saving
 
-Setups are kept on OOS's own persistent area `/oos` and survive a power cycle; `/oos` holds 16 MiB for calibration and
-settings. Screenshots and CSV files go to a USB stick in the front port (FAT32, exFAT or ext4), into the folder `OOS`,
-and the stick can be pulled whenever nothing is being saved. Without a stick they go to `/tmp/oos`, which is in RAM and
-lost at power-off, unless you set another directory with `--store-dir`. The web remote saves them to your computer
-too.
+Your files are kept on the card's `userdata` partition and survive a power cycle: setups, reference files, masks and
+named sessions in `/data/oos/setups`, screenshots, waveforms and tables in `/data/oos/files`. With a USB stick in the
+front port (FAT32, exFAT or ext4) screenshots and CSV files go to the stick instead, into the folder `OOS`, and the
+stick can be pulled whenever nothing is being saved. `--store-dir` sets another directory. The web remote saves them
+to your computer too. `/oos` (16 MiB) holds only the system's files (calibration, settings, keys, the update state);
+a save into it is refused.
 
 **Waveform files.** Storage saves CSV and a compact binary file `wave-NNN.bin` (`wave-<date>-<time>.bin` once the
 clock is set), little endian: `OOSW`, u32 version (1), u32 channels, u64 samples per channel, f64 dt, f64 t0, then per
