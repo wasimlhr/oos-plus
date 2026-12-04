@@ -143,6 +143,10 @@ pub fn check_target(path: &Path) -> std::io::Result<()> {
     if plain.starts_with("/rigol") {
         return refuse("the vendor's data is not written");
     }
+    // OOS's data partition is for the system's files: 16 MiB, and full it stops updates (ADR 0093)
+    if plain.starts_with("/oos") {
+        return refuse("the system's partition holds no user files");
+    }
     if path.starts_with("/mnt/usb") {
         for a in path.ancestors().skip(1).take_while(|a| a.starts_with("/mnt/usb") && *a != Path::new("/mnt/usb")) {
             if a.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
@@ -156,13 +160,16 @@ pub fn check_target(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Writes `data` to `path`, creating the directory first.
+/// Writes `data` to `path`, creating the directory first. A write that fails leaves no part of the file behind: a
+/// full card kept a 7.9 MB piece of a session that could not be read (2026-12-04).
 pub fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     check_target(path)?;
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::write(path, data)
+    std::fs::write(path, data).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 /// Highest numbered `<prefix>-NNN.<ext>` in `dir`, if any.

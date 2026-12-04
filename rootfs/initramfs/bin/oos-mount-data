@@ -1,8 +1,8 @@
 #!/bin/sh
 # Copyright (C) 2026 dekajoule
 # SPDX-License-Identifier: GPL-2.0-or-later
-# OOS's own data partition (own calibration, setups, pictures) at /oos: the last 16 MiB of the stock `backup`
-# partition (where exactly: /etc/oos-board). Android does not use
+# OOS's own data partition (calibration, settings, keys: the system's files only, ADR 0093) at /oos: the last 16 MiB
+# of the stock `backup` partition (where exactly: /etc/oos-board). Android does not use
 # `backup`; U-Boot's fallback only reads the image header at its start, where a stock fallback image may live. The
 # PARM table stays untouched: only the OOS kernel sees the area, as mmcblk0p1 from `blkdevparts=` in the DTB bootargs,
 # so the kernel keeps every write inside these 16 MiB.
@@ -29,5 +29,5 @@ rc=$?
 [ $rc -le 1 ] || echo "oos-mount-data: e2fsck returned $rc"
 mkdir -p /oos
 mount -t ext4 -o noatime $P /oos || { echo "oos-mount-data: mount failed"; exit 1; }
-mkdir -p /oos/cal /oos/setups /oos/shots
+mkdir -p /oos/cal /oos/setups
 echo "oos-mount-data: $P on /oos ($(df -h /oos | tail -1 | awk '{print $4}') free)"

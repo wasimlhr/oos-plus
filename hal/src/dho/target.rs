@@ -141,6 +141,7 @@ pub const DHO: Target = Target {
         image_sectors: 0x20000,
         oosdata_lba: 516096,
         oosdata_sectors: 0x8000,
+        userdata_lba: 6299648,
         // loader, vendor storage, `parameter`, `uboot`, `trust`, `misc`, `resource`
         head_sectors: 73728,
         boot_bytes: 32 << 20,

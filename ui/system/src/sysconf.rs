@@ -509,12 +509,22 @@ impl Flag {
     }
 }
 
-/// The setups of the slots on the data partition; `oos-mount-data` makes it when it mounts the partition.
-pub const SETUPS_DIR: &str = "/oos/setups";
+/// The sign that OOS's data partition is there: `oos-mount-data` makes the folder when it mounts the partition, and it
+/// stays empty. The partition holds the system's files only; the user's are in `SETUPS_DIR` (ADR 0093).
+const DATA_MARK: &str = "/oos/setups";
 
-/// OOS's data partition is there: `SETUPS_DIR` is a directory (the scripts of the image ask the same with
+/// The setups of the slots, the files of the reference slots and the sessions saved by name: a folder of the stock
+/// `userdata` partition, which `oos-mount-user` mounts at /data (ADR 0093).
+pub const SETUPS_DIR: &str = "/data/oos/setups";
+
+/// OOS's data partition is there: `DATA_MARK` is a directory (the scripts of the image ask the same with
 /// `[ -d /oos/setups ]`).
 pub fn data_partition() -> bool {
+    Path::new(DATA_MARK).is_dir()
+}
+
+/// The folder of the user's files on the card is there (`SETUPS_DIR`).
+pub fn user_partition() -> bool {
     Path::new(SETUPS_DIR).is_dir()
 }
 
