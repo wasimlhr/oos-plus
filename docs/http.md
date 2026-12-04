@@ -157,10 +157,16 @@ the body is why it failed (`Site::answer`), 202 for an MCP notification, else 20
   The wheel and the keys act as those of a mouse and a keyboard on the scope (`wheel`, `keysym`): the wheel pans,
   with Shift the V/div, with Ctrl the zoom, with Alt the trigger level; the keys stand for the front panel and
   type into the on-screen keyboard while it is open. The right button is the touch-hold context menu (`context`).
-  503 while two viewers are connected. A desktop VNC viewer gets the same protocol without the WebSocket on a port
-  of its own, 5900, while Remote services > VNC is on ([network.md](network.md) 4); it shares the two places.
-- Limits: two viewers, each on a thread of its own on the slow cores at nice 10 (`vnc.rs`); a viewer that sends
-  nothing for 60 s is dropped. Remote services > Web off ends them.
+  503 while four viewers are connected. A desktop VNC viewer gets the same protocol without the WebSocket on a port
+  of its own, 5900, while Remote services > VNC is on ([network.md](network.md) 4); it shares the four places, and a
+  fifth is refused in the protocol (the greeting, then no security type and the reason "Too many viewers ..."), not
+  just closed.
+- Limits: four viewers, each on a thread of its own on the slow cores at nice 10 (`vnc.rs`). An update request stays
+  open until the screen changes, however long that takes, and a viewer with ContinuousUpdates is sent every change
+  until it turns them off; a desktop viewer is sent nothing to see whether it is there. A viewer that is gone is seen
+  by the TCP connection (keep-alive probes after 30 s, every 10 s, 6 of them), by a ping every 20 s for the web
+  page, and where a system has no such probes (the desktop builds) by 10 minutes without a byte from it. Remote
+  services > Web off ends them.
 - net.allow: no (the screen, keys and knobs, ADR 0025).
 
 ### `GET /monitor.png`
