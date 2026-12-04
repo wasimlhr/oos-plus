@@ -91,7 +91,7 @@ Statistics count accepted observations. A stopped reference can have a valid cur
 
 ## Items
 
-The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`.
+The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `AMPLitude` = `VAMP`, `RMS` = `VRMS`, `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`. A word that is no item is refused with `-224` and its text names the nearest item (`MAX is not a measurement item, nearest VMAX`), or a few items when none is close.
 
 ### Standard measurement items
 

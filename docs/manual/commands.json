@@ -2,8 +2,8 @@
  "meta": {
   "software": "oos-ui 0.2.3",
   "version": "0.2.3",
-  "edition": "November 2026",
-  "date": "30 November 2026",
+  "edition": "December 2026",
+  "date": "3 December 2026",
   "dialect": "Rigol DHO800/DHO900 subset with OOS extensions",
   "commands_chapter": 3
  },
@@ -5543,7 +5543,7 @@
      "h": "Items"
     },
     {
-     "p": "The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`."
+     "p": "The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `AMPLitude` = `VAMP`, `RMS` = `VRMS`, `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`. A word that is no item is refused with `-224` and its text names the nearest item (`MAX is not a measurement item, nearest VMAX`), or a few items when none is close."
     },
     {
      "p": "### Standard measurement items"
