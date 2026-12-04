@@ -152,7 +152,7 @@ pub(super) const T1: &[&str] = &[
     "SEARch:WINDow:SOURce", "SEARch:WINDow:POSition", "SEARch:WINDow:WHEN", "SEARch:WINDow:TIME", "SEARch:WINDow:TUPPer", "SEARch:WINDow:ALEVel", "SEARch:WINDow:BLEVel", "SEARch:DISPlay",
     "SEARch:BUS:WHEN", "SEARch:BUS:VALue",
     "SEARch:RUNT:SOURce", "SEARch:RUNT:POLarity", "SEARch:RUNT:WHEN", "SEARch:RUNT:WUPPer", "SEARch:RUNT:WLOWer", "SEARch:RUNT:ALEVel", "SEARch:RUNT:BLEVel",
-    "SEARch:COPY:TO", "SEARch:COPY:FROM", "SEARch:COUNt", "SEARch:EVENt", "SEARch:DATA", "SEARch:SAVE", "SEARch:REMove",
+    "SEARch:COPY:TO", "SEARch:COPY:FROM", "SEARch:COUNt", "SEARch:EVENt", "SEARch:DATA", "SEARch:TABLe", "SEARch:SAVE", "SEARch:REMove",
 ];
 
 impl Ui {
@@ -331,14 +331,14 @@ impl Ui {
         })
     }
 
-    /// A search command for the search at `slot`: it is the selected one while the command runs. Going to an event
-    /// and adding a search leave it selected, as a tap would; everything else leaves the screen's choice alone.
+    /// A search command for the search at `slot`: it is the selected one while the command runs. Going to an event,
+    /// showing its event list and adding a search leave it selected, as a tap would; everything else leaves the screen's choice alone.
     fn search_cmd_of(&mut self, slot: usize, key: &str, q: bool, arg: &str) -> Reply {
         let before = self.studio.search_sel;
         let was_there = self.studio.search().is_some();
         self.studio.search_sel = slot;
         let r = self.search_cmd(key, q, arg);
-        let stays = !q && r.is_ok() && (key == "SEARch:EVENt" || !was_there);
+        let stays = !q && r.is_ok() && (key == "SEARch:EVENt" || (key == "SEARch:TABLe" && parse_bool(arg) == Some(true)) || !was_there);
         self.studio_search_select(if stays { slot } else { before });
         r
     }
@@ -388,6 +388,15 @@ impl Ui {
             "SEARch:DATA" => {
                 if !q { return Err(undefined(key)); }
                 t(self.table_rows(tables::TableKind::Search).iter().map(|r| format!("{:e},{},{},{}", r.t, r.who, r.text, if r.ok { "ok" } else { "error" })).collect::<Vec<_>>().join("\n"))
+            }
+            // the event list of the selected search, as the sheet's row Event table shows it
+            "SEARch:TABLe" => {
+                let shown = self.table.kind == Some(tables::TableKind::Search);
+                if q { return t(b01(shown)); }
+                let Some(on) = parse_bool(arg) else { return Err(bad(arg)) };
+                if on && self.studio.search().is_none() && !self.search_on { return Err(conflict("no search")); }
+                if on != shown { self.table_toggle(tables::TableKind::Search); }
+                DONE
             }
             "SEARch:SAVE" => { if q { return Err(undefined(key)); } self.activate(Item::SearchSave); DONE }
             // the marks of the search are drawn or not; the search and its events stay
