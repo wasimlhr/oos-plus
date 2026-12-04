@@ -5280,7 +5280,7 @@
       [
        "<value>",
        "Text",
-       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`).",
+       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule.",
        "10"
       ]
      ],
@@ -5299,7 +5299,7 @@
       [
        "<value>",
        "Text",
-       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`).",
+       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule.",
        "50"
       ]
      ],
@@ -5318,7 +5318,7 @@
       [
        "<value>",
        "Text",
-       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`).",
+       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule.",
        "90"
       ]
      ],
@@ -10651,13 +10651,47 @@
     {
      "header": ":SPECtrum:RBW:ACTual",
      "query": ":SPECtrum:RBW:ACTual?",
-     "desc": "The resolution bandwidth, Hz, of the spectrum of the record now: the one the page shows while it is on the screen, else computed for the query from the page's settings (without the transform); `9.9E37` without a record. The record on the screen limits how fine it can be, so it can be coarser than `:SPECtrum:RBW` asks for: make the time base slower for a finer one.",
+     "desc": "The resolution bandwidth, Hz, of the spectrum of the record now: the one the page shows while it is on the screen, else computed for the query from the page's settings (without the transform); `9.9E37` without a record. The record on the screen limits how fine it can be, so it can be coarser than `:SPECtrum:RBW` asks for: make the time base slower for a finer one: a longer record does not help once the window is 131072 samples, the longest it takes.",
      "remarks": [
       "- Menu equivalent: Spectrum > RBW in the title of the plot.",
       "- Origin: OOS extension"
      ],
      "ext": true,
      "example": ":SPECtrum:RBW:ACTual?    /*The query returns 1.000000E+03.*/"
+    },
+    {
+     "header": ":SPECtrum:CENTer:ACTual",
+     "query": ":SPECtrum:CENTer:ACTual?",
+     "desc": "Which centre frequency the spectrum is really drawn around, when the span was left automatic or the peak list seems to reach outside the span set.",
+     "related": [
+      ":SPECtrum:CENTer",
+      ":SPECtrum:SPAN:ACTual",
+      ":SPECtrum:PEAK:LIST"
+     ],
+     "remarks": [
+      "- Menu equivalent: Spectrum > the axis of the plot.",
+      "- The centre frequency, Hz, of the band the spectrum of the record now shows: the page's while it is on the screen, else computed for the query from the page's settings; `9.9E37` without a record.",
+      "- It differs from `:SPECtrum:CENTer` where the span is left to the signal or does not fit under half the sample rate.",
+      "- Read it with `:SPECtrum:SPAN:ACTual?` before trusting that `:SPECtrum:PEAK:LIST?` lines lie inside a span set.",
+      "- Origin: OOS extension"
+     ],
+     "ext": true
+    },
+    {
+     "header": ":SPECtrum:SPAN:ACTual",
+     "query": ":SPECtrum:SPAN:ACTual?",
+     "desc": "Which span the spectrum is really drawn over, as opposed to the span set (0 is automatic).",
+     "related": [
+      ":SPECtrum:SPAN",
+      ":SPECtrum:CENTer:ACTual",
+      ":SPECtrum:RBW:ACTual"
+     ],
+     "remarks": [
+      "- Menu equivalent: Spectrum > the axis of the plot.",
+      "- The span, Hz, of the band the spectrum of the record now shows (see `:SPECtrum:CENTer:ACTual`); `9.9E37` without a record.",
+      "- Origin: OOS extension"
+     ],
+     "ext": true
     },
     {
      "header": ":SPECtrum:WINDow",
@@ -10840,7 +10874,7 @@
      "h": "Examples"
     },
     {
-     "p": "Centre, span and resolution bandwidth. `:SPECtrum:RBW:ACTual?` answers the RBW the page computed with, which is coarser than the one asked for when the record on the screen is short."
+     "p": "Centre, span and resolution bandwidth. `:SPECtrum:RBW:ACTual?` answers the RBW the page computed with, which is coarser than the one asked for when the record on the screen is short. `:SPECtrum:CENTer:ACTual?` and `:SPECtrum:SPAN:ACTual?` answer the band it computed for, which is not what `:SPECtrum:SPAN` reads back while the span is 0 (left to the signal)."
     },
     {
      "pre": ":SPECtrum:SOURce CHAN1\n:SPECtrum:CENTer 1e6\n:SPECtrum:SPAN 2e6\n:SPECtrum:RBW 1e3\n:SPECtrum:CENTer?                      -> 1.000000E+06\n:SPECtrum:SPAN?                        -> 2.000000E+06\n:SPECtrum:RBW:ACTual?                  -> 1.000000E+03"
