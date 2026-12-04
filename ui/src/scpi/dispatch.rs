@@ -1009,6 +1009,9 @@ impl Scpi {
             if kw(nodes[1], "DATA") && query {
                 return Some(t(&ui.bode_text()));
             }
+            if kw(nodes[1], "ITEM") && query {
+                return Some(self.bode_item(ui, arg));
+            }
             // the mode of the settings table (settings/bode.rs)
             if let Some(row) = crate::settings::command(&crate::settings::bode::SLICES, &nodes[1..]) {
                 return Some(self.setting_cmd(ui, row, query, arg));

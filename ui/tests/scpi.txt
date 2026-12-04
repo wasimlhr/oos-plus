@@ -278,6 +278,7 @@ scpi $S/scpi-answers.txt :BODE:MODE?
 scpi $S/scpi-answers.txt :BODE:UNIT?
 scpi $S/scpi-answers.txt :BODE:AMPLitude?
 scpi $S/scpi-answers.txt :BODE:DATA?
+scpi $S/scpi-answers.txt :BODE:ITEM? FC
 scpi $S/scpi-answers.txt :BODE:GENerator?
 scpi $S/scpi-answers.txt :LA:STATe?
 scpi $S/scpi-answers.txt :LA:DIGital0:DISPlay?

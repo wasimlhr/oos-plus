@@ -216,6 +216,12 @@ frequency in Hz, gain in dB (or Vout/Vin) and phase in degrees, one line a point
 same points. With the menu closed, the **Multipurpose 2** knob moves the cursor from point to point, so the menu
 does not cover the plot while you read it.
 
+Over SCPI, `:BODE:ITEM? <item>` reads the numbers off the sweep on the page, in dB and Hz: `FC` is the frequency where
+the gain, after its peak, first falls 3.01 dB below the gain of the lowest frequency (`START`), found between two
+points of the sweep, so a few points are enough; `END` is the gain at the highest frequency, `PEAK` and `PEAKF` the
+highest gain above `START` and where it is (a bulge in a flat passband), and in Loop mode `PM`, `PMF`, `GM` and `GMF`
+the phase and gain margin and where they are. A figure the sweep does not have answers `9.9E37`.
+
 ### Bode with an external generator
 
 In **Analysers > Bode** pick the Generator preset by the commands the generator takes: **APPL** (Rigol DG, `:APPL`),

@@ -53,6 +53,12 @@ impl Scpi {
         }
     }
 
+    /// :BODE:ITEM? <figure> — the corner, the gain at both ends, the peak and the margins of the sweep on the page.
+    /// It reads the page's points, so it takes no source.
+    pub(super) fn bode_item(&mut self, ui: &Ui, arg: &str) -> Option<Vec<u8>> {
+        self.one_fact(ui.fact_bode(&arg_item(arg)))
+    }
+
     /// :EYE:ITEM? <figure> — height, width, unit interval, total jitter, and the other figures on the eye page.
     pub(super) fn eye_item(&mut self, ui: &Ui, arg: &str) -> Option<Vec<u8>> {
         let item = arg.split(',').next().unwrap_or("").trim();
