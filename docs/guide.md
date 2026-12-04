@@ -220,7 +220,8 @@ For how the hardware works, see the [hardware overview](https://dekajoule.github
   sweep start on a sync output
 - External generator page: model, connection, what the generator says it is, and a sine switched on from the scope
 - Identify: names a signal and sets up a trigger and decoder for it
-- Bandwidth test: rise time, overshoot and magnitude response from a fast edge
+- Bandwidth test (not in the menus; `:BANDwidth:STATe 1` over SCPI): rise time, overshoot and magnitude response
+  from a fast edge, see [bandwidth-test.md](bandwidth-test.md)
 
 **Logic analyser** (models with an LA port, PLA2216 probe)
 - D0..D15, hardware trigger on the digital lines, also in roll and scan mode. Thresholds are set as under stock, but on the unit tested so far neither system changes the level the lines switch at
@@ -870,7 +871,7 @@ move the insertion point, a tap into the entry puts it there; typing and Delete 
 **Generator.** Tap the frequency in the generator window for a keypad with units; the limits apply by themselves. The - and
 + buttons step it. Changes inside one amplitude range take effect at once and keep the output running.
 
-**Analysers.** Menu > Analysers holds Spectrum, Eye / jitter, Power analysis, Bode and the bandwidth test. Eye/Jitter
+**Analysers.** Menu > Analysers holds Spectrum, Eye / jitter, Power analysis and Bode. Eye/Jitter
 opens as a full analysis page with optional side or lower panes and has source/rate settings and Close in its pane header. Other analyser views
 use the button with three dots at the top right for Exit and Settings.
 

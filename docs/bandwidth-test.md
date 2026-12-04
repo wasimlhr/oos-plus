@@ -1,5 +1,10 @@
 # Bandwidth test of the front end (procedure)
 
+The Bandwidth page is not in the menus (2026-12-01): its numbers are the pulse source's unless a generator with an edge
+far faster than the scope's is on the input (the built-in one gives its own rise time, 8 ns, and a signal locked to the
+ADC clock gives nothing). It is still there for lab work: `:BANDwidth:STATe 1` (SCPI) opens it, a setup that holds it
+opens it, and `:BANDwidth:ITEM?` reads it.
+
 Goal: the real analog bandwidth of the DHO924S under OOS with the AFE filter open ("Full"). The rated bandwidth is
 250 MHz. The ADC (1.25 GSa/s, Nyquist 625 MHz) and the front end set the real limit. Tools in OOS:
 Analysers > Spectrum (average trace), Analysers > Bandwidth (step response, `ui/src/ui/bwtest.rs`,

@@ -195,7 +195,7 @@ see [[SCPI and VXI-11]].
 
 ## Analysers
 
-**Menu > Analysers** holds Spectrum, Eye / jitter, Power analysis, Bode, the bandwidth test, Magnetic, Inverter and
+**Menu > Analysers** holds Spectrum, Eye / jitter, Power analysis, Bode, Magnetic, Inverter and
 Double pulse. They replace the waveform. **Eye / jitter** opens as a full analysis page with optional side or lower
 panes; its source and rate settings and **Close** are in its pane header. The other analyser views have three dots
 at the top right, which lead to **Exit**, **Settings** and what fits the view.

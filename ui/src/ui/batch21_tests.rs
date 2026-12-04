@@ -81,7 +81,7 @@ fn the_gear_sheet_is_the_grouped_menu_with_every_group_and_entry() {
         ("Acquisition", vec![RunStop, SingleAct, AutosetAct, ClearDisp, DefaultAct, Open(M::Acquire)]),
         ("Trigger", vec![Open(M::Trigger), SlopeAct, ForceAct, Open(M::Zone)]),
         ("Analysis", vec![Open(M::Measure), Open(M::Cursor), Open(M::Math), Open(M::Ref), Open(M::Sim), Open(M::Decode), Open(M::Bus), Open(M::Mask)]),
-        ("Analysers", vec![Open(M::Spectrum), Open(M::Eye), Open(M::Power), Open(M::Bode), Open(M::BwTest), IdentifyAct, Open(M::Magnetic), Open(M::Inverter), Open(M::Dpt)]),
+        ("Analysers", vec![Open(M::Spectrum), Open(M::Eye), Open(M::Power), Open(M::Bode), IdentifyAct, Open(M::Magnetic), Open(M::Inverter), Open(M::Dpt)]),
         ("Instruments", vec![Open(M::Dvm), Open(M::Logger)]),
         ("Display", vec![Open(M::Display), Open(M::Horizontal), NavHist]),
         ("System", vec![Open(M::Utility), Open(M::Storage), Shot, QuickRun, LockAct, PowerAct]),
