@@ -517,6 +517,10 @@ const DATA_MARK: &str = "/oos/setups";
 /// `userdata` partition, which `oos-mount-user` mounts at /data (ADR 0093).
 pub const SETUPS_DIR: &str = "/data/oos/setups";
 
+/// The scope's save folder on the card (screenshots, waveforms, tables, sessions without a name), beside `SETUPS_DIR`:
+/// the folder in RAM (`/tmp/oos`) lost everything at a power-off (ADR 0093).
+pub const FILES_DIR: &str = "/data/oos/files";
+
 /// OOS's data partition is there: `DATA_MARK` is a directory (the scripts of the image ask the same with
 /// `[ -d /oos/setups ]`).
 pub fn data_partition() -> bool {

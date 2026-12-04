@@ -26,9 +26,10 @@ to replay (read on the unit, 2026-12-04). ADR 0009 does not protect it.
 ## Decision
 
 The OOS kernel gets `userdata` as a second window (`blkdevparts=...,-@3076M(userdata)`, to the end of the card), and
-`oos-mount-user` mounts it at `/data` when it is ext4 without encryption; the user's files are in `/data/oos/setups`.
-The files an older OOS kept in `/oos/setups` are moved there once. A save command never writes into `/oos`, and a
-write that fails removes its part.
+`oos-mount-user` mounts it at `/data` when it is ext4 without encryption; the user's files are in `/data/oos`: the
+setup slots and their neighbours in `setups`, the save folder (screenshots, waveforms, tables) in `files`, which was
+in RAM and lost at every power-off. The files an older OOS kept in `/oos/setups` are moved there once. A save
+command never writes into `/oos`, and a write that fails removes its part.
 
 ## Alternatives
 
@@ -46,8 +47,8 @@ write that fails removes its part.
   `/data/oos`. A factory reset of the stock firmware wipes `userdata` and the user's files with it.
 - `userdata` has a journal, unlike `/oos`: a power cut loses at most the file being written. `oos-data-close` makes
   `/data` read only before the power goes or another kernel starts, as it does `/oos`.
-- A card whose `userdata` is not ext4 or is encrypted is left alone: the setups are then in RAM, as on a scope without
-  OOS's data partition. Worth a second look if such a card turns up.
+- A card whose `userdata` is not ext4 or is encrypted is left alone: the setups and the save folder are then in RAM.
+  Worth a second look if such a card turns up.
 - The empty `/oos/setups` stays: the scripts of the image ask for it as the sign that `/oos` is mounted.
 
 ## References

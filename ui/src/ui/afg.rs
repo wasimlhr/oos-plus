@@ -260,7 +260,7 @@ impl Ui {
             return Err(format!("CH{} has no data", c + 1));
         }
         let text: String = v.iter().filter(|x| x.is_finite()).map(|x| format!("{}\n", x)).collect();
-        let _ = crate::store::write(&self.files.dir.join("arb.csv"), text.as_bytes());
+        let _ = crate::store::write(&self.local_dir().join("arb.csv"), text.as_bytes());
         Ok(v.len())
     }
 
@@ -272,7 +272,7 @@ impl Ui {
                 Err(e) => self.toast(&e),
             },
             Item::AfgArbFile => {
-                let p = self.files.dir.join("arb.csv");
+                let p = self.local_dir().join("arb.csv");
                 let v = std::fs::read_to_string(&p).map(|t| board().arb_parse(&t)).unwrap_or_default();
                 if self.afg_arb_load(&v) {
                     self.toast(&format!("Arb wave: {} points from arb.csv", v.len()));

@@ -23,7 +23,9 @@ close)
 	fi
 	timeout 3 sync
 	# the user's files first: a busy /data does not keep /oos writable
-	if mounted $USER; then timeout 3 mount -o remount,ro $USER 2>/dev/null || echo "oos-data-close: $USER still writable (busy)" >&2; fi
+	if mounted $USER; then
+		timeout 3 mount -o remount,ro $USER 2>/dev/null || echo "oos-data-close: $USER still writable (busy)" >&2
+	fi
 	data=absent
 	if mounted $DATA; then
 		if timeout 3 mount -o remount,ro $DATA 2>/dev/null; then data="read only"; else data="still writable (busy)"; fi
