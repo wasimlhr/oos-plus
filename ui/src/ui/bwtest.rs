@@ -338,7 +338,17 @@ impl Ui {
             prev = Some((x, y));
         }
         if let Some(f3) = r.f3db {
-            cv.vline(x_of(f3).clamp(rx, rx + rw), t, b, ACCENT);
+            let x3 = x_of(f3).clamp(rx, rx + rw);
+            cv.vline(x3, t, b, ACCENT);
+            // the reading where the curve crosses the -3 dB line: a dot and its frequency, on the side with room
+            let y3 = db_y(-3.0);
+            cv.circle(x3, y3, 4, ACCENT);
+            let label = format!("-3 dB  {}", si(f3, "Hz"));
+            let lw = f.s.width(&label) + 12;
+            let lx = if x3 + 8 + lw <= rx + rw { x3 + 8 } else { (x3 - 8 - lw).max(rx) };
+            let ly = (y3 - 28).max(t);
+            cv.round(Rect::new(lx, ly, lw, 22), 5, BAR, 235);
+            cv.text(&f.s, lx + 6, ly + 16, &label, ACCENT);
         }
         cv.text(&f.s, a.x + half + 8, a.y + 18, "Magnitude", DIM);
         // ---- results: the headline numbers on the first row, how the picture was made on the second
