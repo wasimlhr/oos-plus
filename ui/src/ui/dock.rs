@@ -350,6 +350,9 @@ pub(super) struct Dock {
     pub restore: Option<Saved>,
     /// the views that were on at the last frame: one that comes back is brought to the front of its tabs
     pub seen: Option<u16>,
+    /// the analyser view was closed back to the scope: the next one opens as a tab in front of the waveform, not in the
+    /// split beside it, which the close said was not wanted
+    pub view_closed: bool,
     /// the last tap on a strip: a second one on the same view is a double tap
     pub last_tap: Option<(f64, VKind)>,
     pub cache: std::cell::RefCell<Option<(DockKey, Rc<DockLayout>)>>,
@@ -899,7 +902,8 @@ impl Ui {
     }
 
     /// Every frame: the dock keeps itself sane. A view that all the others float over is brought back into the dock,
-    /// and a view that is on again comes to the front of its tabs.
+    /// and a view that is on again comes to the front of its tabs. An analyser closed back to the scope (its X,
+    /// `:VIEW SCOPE`, the menu) leaves the arrangement; the next one takes the waveform's place, one tab in front of it.
     fn dock_normalize(&mut self) {
         if !self.dock_on() { return; }
         let mut changed = false;
@@ -910,7 +914,21 @@ impl Ui {
         let mask = KINDS.iter().fold(0u16, |m, k| m | ((self.dock_shown(*k) as u16) << k.idx()));
         // the first frame of an arrangement only looks
         let new = self.studio.dock.seen.map_or(0, |seen| mask & !seen);
+        let gone = self.studio.dock.seen.map_or(0, |seen| seen & !mask);
         self.studio.dock.seen = Some(mask);
+        let view = 1 << VKind::View.idx();
+        if gone & view != 0 && self.m.view == AView::Scope {
+            self.studio.dock.view_closed = true;
+            if let Some(t) = self.studio.dock.tree.take() { self.studio.dock.tree = t.without(VKind::View); }
+            changed = true;
+        }
+        if new & view != 0 && std::mem::take(&mut self.studio.dock.view_closed) && !self.dock_floating(VKind::View) {
+            let tree = self.dock_effective(self.dock_region()).without(VKind::View);
+            if let Some(t) = tree.filter(|t| t.contains(VKind::Wave)) {
+                self.studio.dock.tree = Some(t.joined(VKind::Wave, VKind::View));
+                changed = true;
+            }
+        }
         if new != 0 {
             let region = self.dock_region();
             let mut tree = self.dock_effective(region);

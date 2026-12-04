@@ -200,6 +200,10 @@ Double pulse. They replace the waveform. **Eye / jitter** opens as a full analys
 panes; its source and rate settings and **Close** are in its pane header. The other analyser views have three dots
 at the top right, which lead to **Exit**, **Settings** and what fits the view.
 
+In Studio the first analyser opens as a window beside the waveform. Once you close it (its X, **Exit**, or
+`:VIEW SCOPE`), the next one opens in the waveform's place with the waveform as a tab behind it, so the screen is not
+split again; drag the tab out to put it beside the waveform once more.
+
 If the source of an analyser is switched off, choose another one in its Settings. From 0.1.1 on it takes the first channel that is on by itself.
 
 The Bode plot shows the gain above and the phase below over the frequency. **Sweep** (Lin or Log) spaces the

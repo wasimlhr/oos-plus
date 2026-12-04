@@ -316,3 +316,36 @@ fn default_and_minimal_layouts_keep_their_overlays() {
         frame(&mut u);
     }
 }
+
+#[test]
+fn an_analyser_opened_after_one_was_closed_takes_the_waveforms_place_as_a_tab() {
+    let mut u = studio();
+    let alone = leaf(&u, VKind::Wave);
+    // the first one tiles beside the waveform
+    u.set_analysis_view(AView::Bode);
+    frame(&mut u);
+    let (w, a) = (leaf(&u, VKind::Wave), leaf(&u, VKind::View));
+    assert!(w.right() <= a.x || a.right() <= w.x, "beside: {w:?} {a:?}");
+    // closed with its X: the waveform has the room again
+    let c = Ui::dock_close_rect(a);
+    drag(&mut u, (c.x + 24, c.y + 20), (c.x + 24, c.y + 20));
+    frame(&mut u);
+    assert_eq!((u.m.view, leaf(&u, VKind::Wave)), (AView::Scope, alone));
+    // the next one does not split the screen again: it is in front of the waveform, which is a tab behind it
+    u.set_analysis_view(AView::Spectrum);
+    frame(&mut u);
+    assert_eq!(leaf(&u, VKind::View), alone, "the analyser has the waveform's room");
+    assert!(u.dock_tabbed_out(VKind::Wave) && !u.dock_tabbed_out(VKind::View));
+    shot(&mut u, "reopened-analyser-tab");
+    // another analyser while one is open keeps its place, and :VIEW SCOPE closes it the same way as the X
+    u.set_analysis_view(AView::Power);
+    frame(&mut u);
+    assert_eq!(leaf(&u, VKind::View), alone);
+    u.set_analysis_view(AView::Scope);
+    frame(&mut u);
+    assert_eq!(leaf(&u, VKind::Wave), alone);
+    assert!(u.dock_leaf(VKind::View).is_none());
+    u.set_analysis_view(AView::Spectrum);
+    frame(&mut u);
+    assert_eq!(leaf(&u, VKind::View), alone);
+}
