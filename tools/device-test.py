@@ -2002,8 +2002,10 @@ def logger_writes(s, o):
     s.w(":SYST:LOG ON")
     time.sleep(6)
     s.w(":SYST:LOG OFF")
-    # the logger writes to a USB stick when one is in (its OOS folder), else to /tmp/oos or /oos
-    t = s.shell("ls -t /mnt/usb/OOS/log-*.csv /tmp/oos/log-*.csv /oos/log-*.csv 2>/dev/null | head -1 | xargs wc -l")
+    # the logger writes to the save folder: a USB stick when one is in (its OOS folder), else /data/oos/files on the
+    # card (ADR 0093), /tmp/oos without that partition
+    logs = "/mnt/usb/OOS/log-*.csv /data/oos/files/log-*.csv /tmp/oos/log-*.csv"
+    t = s.shell(f"ls -t {logs} 2>/dev/null | head -1 | xargs wc -l")
     assert re.search(r"\b[4-9]\b", t), t
 
 

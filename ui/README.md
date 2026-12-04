@@ -117,9 +117,10 @@ Before the 16-bit counts saturate (long / infinite persistence) the maps are hal
 - **Storage** (toolbar Storage, or Menu > Storage): save setup to `setup<slot>.txt` (slot 1-9), recall setup from it,
   save the waveform of the record shown as CSV (`wave-NNN.csv`: `Time (s)` relative to the trigger + one `CHn (V)`
   column per enabled channel, empty fields where there is no data), save a screenshot as PNG (`shot-NNN.png`, taken
-  without the dialog). NNN is the first free number; a toast shows the file name. Directory: `/tmp/oos` on the unit
-  (created when missing), `--store-dir DIR` or the command `storedir DIR`; host script runs use the script's
-  directory (`target/test-shots`). The setup file has one `key = value` line per Model field (enums by name, ladder
+  without the dialog). NNN is the first free number; a toast shows the file name. Directory: `/data/oos/files` on
+  the unit (the `userdata` partition, ADR 0093; `/tmp/oos` in RAM where that partition is missing), `--store-dir DIR`
+  or the command `storedir DIR`; host script runs use the script's directory (`target/test-shots`).
+  The setup file has one `key = value` line per Model field (enums by name, ladder
   positions as indices, floats exact; e.g. `ch2.vscale = 9`, `trig_type = Edge`, `meas = Freq:1 Vpp:1`); recall starts
   from the default set-up, ignores unknown keys, rejects bad values with the line number and keeps run/stop.
   The PNG encoder is our own (`src/gfx/png.rs`: zlib stored blocks, CRC32, Adler32).
@@ -291,8 +292,8 @@ panel, FIFO, `src/cmd.rs` text commands, `src/layout.rs` screen size, frame and 
 
 ## Next
 
-Live data from `oos-fpgad` (shared-memory ring), settings persistence across reboots and a storage directory on a
-writable partition (Storage writes to `/tmp/oos` for now), HDMI as a second output, LA (D0-D15) display. Display > Graphics = GPU (the default) puts the picture together on the Mali-T860
+Live data from `oos-fpgad` (shared-memory ring), settings persistence across reboots, HDMI as a second output, LA
+(D0-D15) display. Display > Graphics = GPU (the default) puts the picture together on the Mali-T860
 (gpu/README.md): the screen in two layers (`Ui::render_layers`), the traces as jobs, `gpu.rs` and the helper
 `oos-gpu`; on the panel no faster than the CPU path, which skips empty pixels.
 
