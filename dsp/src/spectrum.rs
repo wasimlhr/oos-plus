@@ -217,6 +217,17 @@ pub fn resolution(v: &[f32], dt: f64, s: &Settings) -> f64 {
     enbw(s.window) * p.fs / p.l as f64
 }
 
+/// The band `analyze` shows for `v` and `s` as (start, stop) in Hz, without the transform: the span asked for, cut
+/// to 0 and Nyquist, or the whole band where the span is 0 or does not fit. None where it computes no spectrum.
+pub fn band(v: &[f32], dt: f64, s: &Settings) -> Option<(f64, f64)> {
+    let n = v.iter().filter(|x| x.is_finite()).take(MAX_SAMPLES).count();
+    if n < 16 || !(dt > 0.0) || !dt.is_finite() {
+        return None;
+    }
+    let p = plan(n, dt, s);
+    Some((p.start, p.stop))
+}
+
 /// Spectrum of `v` for the display described by `s`. A band far below Nyquist is first decimated by halving steps (the
 /// record time and so the resolution stay, the FFT gets short; the steps' droop is taken out again). The window length is
 /// chosen so that the window's ENBW gives the requested RBW (limited by the record length and `MAX_WINDOW`;
