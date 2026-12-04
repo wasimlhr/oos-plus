@@ -335,7 +335,7 @@ Values are in base units, phase in degrees from -180 to 180, duty and overshoot 
 | `:INVerter:ITEM? <item>[,src...]` | the inverter page's results |
 | `:DPT:ITEM? <item>[,V,I[,G]]` | double pulse: `VPEAK`, `IPEAK`, `EON`, `EOFF`, `TDON`, `TR`, `TDOFF`, `TF`, `QRR` |
 | `:BANDwidth:ITEM? <item>[,src]` | `RISE`, `BW`, `OVER` |
-| `:BODE:MODE[?] LOOP\|PSRR\|IMPedance`, `:BODE:UNIT[?] DB\|RATio`, `:BODE:AMPLitude[?] <Vpp>`, `:BODE:RUN ON\|OFF`, `:BODE:DATA?`, `:BODE:GENerator[?] "ip:port"` | Bode plot; RUN drives the generator |
+| `:BODE:MODE[?] LOOP\|PSRR\|IMPedance`, `:BODE:UNIT[?] DB\|RATio`, `:BODE:AMPLitude[?] <Vpp>`, `:BODE:RUN ON\|OFF`, `:BODE:DATA?`, `:BODE:ITEM? <item>`, `:BODE:GENerator[?] "ip:port"` | Bode plot; RUN drives the generator; ITEM answers `START`, `END`, `PEAK`, `PEAKF`, `FC` (the -3 dB corner), `PM`, `PMF`, `GM`, `GMF` |
 | `:IDENtify?` | what Identify recognises in the signal |
 
 These are OOS functions, not stock Rigol commands. Their limits are in [reference analysis](https://github.com/dekajoule/oos/blob/main/docs/reference-analysis.md).

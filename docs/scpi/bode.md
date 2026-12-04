@@ -30,6 +30,12 @@ Part of the [SCPI reference](README.md).
 | `:BODE:DATA` | Query | The sweep result as text. | - | Bode > Read sweep data | OOS extension |
 | `:BODE:GENerator` | Set / Query | `"ip:port"` Generator address, one word without blanks, or `usb`. | `192.168.1.100:5555` | Ext generator > Connection and Address | OOS extension. The same settings as `:EXTGen:LINK` and `:EXTGen:ADDRess`. |
 
+### Bode figures
+
+| Command | Set/Query | Parameters and range | Default | Menu equivalent | Notes | What it does | See also |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `:BODE:ITEM` | Query | `<item>` `START`, `END`, `PEAK`, `PEAKF`, `FC`, `PM`, `PMF`, `GM`, `GMF`. Gains in dB (an impedance sweep's Vout/Vin in dB too) and frequencies in Hz, whatever `:BODE:UNIT` shows; they are read off the points on the page, so off those so far while a sweep runs. `START` and `END` are the gain at the lowest and the highest frequency. `PEAK` is the highest gain above `START` (0 when nothing rises above it) and `PEAKF` where it is. `FC` is the frequency at which the gain, after the peak, first falls 3.01 dB below `START`, interpolated on log frequency; a high-pass has none. `PM` (degrees) and `GM` (dB) are the phase and gain margin of an open loop, `PMF` and `GMF` where they are, in the Loop mode only. `9.9E37` when the sweep has no such figure (no points yet, the gain never falls by 3 dB, no crossing); an unknown item is error -224. | - | - | OOS extension | Reads a number off the Bode sweep on the page: the -3 dB corner frequency, the gain at both ends of the sweep, the peak above the start, and the phase and gain margin of a loop. | `:BODE:DATA`, `:BODE:RUN`, `:BODE:MODE` |
+
 ### Bandwidth test
 
 | Command | Set/Query | Parameters and range | Default | Menu equivalent | Notes |

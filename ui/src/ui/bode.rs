@@ -693,6 +693,35 @@ impl Ui {
             .join(";")
     }
 
+    /// `:BODE:ITEM?`: one figure of the points on the page (those so far while the sweep runs), gains in dB and
+    /// frequencies in Hz whatever the Gain unit shows. NaN where the sweep has no such figure; Err for a name that is
+    /// not one. An impedance sweep stores Vout/Vin, taken in dB here; the margins are those of an open loop, so only
+    /// the Loop mode has them.
+    pub(crate) fn fact_bode(&self, item: &str) -> Result<f64, ()> {
+        let mode = self.bode_mode();
+        let pts: Vec<(f64, f64, f64)> = self
+            .bode
+            .points
+            .iter()
+            .map(|&(f, g, p)| (f, if mode == oos_dsp::bode::Mode::Z { 20.0 * g.log10() } else { g }, p))
+            .collect();
+        let fg = bode::figures(&pts);
+        let mg = (mode == oos_dsp::bode::Mode::Loop).then(|| bode::margins(&pts)).unwrap_or_default();
+        let n = |x: Option<f64>| x.unwrap_or(f64::NAN);
+        Ok(match item {
+            "START" => n(fg.start),
+            "END" => n(fg.end),
+            "PEAK" => n(fg.peak.map(|p| p.0)),
+            "PEAKF" => n(fg.peak.map(|p| p.1)),
+            "FC" => n(fg.corner),
+            "PM" => n(mg.phase.map(|p| p.0)),
+            "PMF" => n(mg.phase.map(|p| p.1)),
+            "GM" => n(mg.gain.map(|p| p.0)),
+            "GMF" => n(mg.gain.map(|p| p.1)),
+            _ => return Err(()),
+        })
+    }
+
     /// The point under the cursor: frequency, gain in the unit of the plot, phase.
     fn bode_cursor_text(&self) -> String {
         let Some(&(hz, g, p)) = self.bode.points.get(self.bode.cursor) else { return "-".into() };
@@ -1274,6 +1303,46 @@ mod tests {
             std::fs::read_to_string(&files[0]).unwrap(),
             "Frequency (Hz),Gain (dB),Phase (deg)\n1000,-0.043,-5.71\n10000,-3.010,-45.00\n100000,-20.043,\n"
         );
+    }
+
+    /// `:BODE:ITEM?` reads the figures off the points of the page, in dB and Hz: none before a sweep, the corner and
+    /// the ends after it, the margins for a loop only, and an impedance sweep's Vout/Vin taken in dB.
+    #[test]
+    fn the_figures_of_the_sweep_are_read_from_its_points() {
+        let mut ui = crate::ui::testkit::demo_ui();
+        ui.m.bode_mode = oos_dsp::bode::Mode::Loop;
+        for item in ["START", "END", "PEAK", "PEAKF", "FC", "PM", "PMF", "GM", "GMF"] {
+            assert!(ui.fact_bode(item).unwrap().is_nan(), "{item}: no points yet");
+        }
+        assert_eq!(ui.fact_bode("NOPE"), Err(()));
+        // a first-order low-pass at 1 kHz
+        let rc = |f: f64| -10.0 * (1.0 + (f / 1e3).powi(2)).log10();
+        let sweep = oos_dsp::bode::log_sweep(100.0, 1e6, 60);
+        ui.bode.points = sweep.iter().map(|&f| (f, rc(f), -(f / 1e3).atan().to_degrees())).collect();
+        let near = |ui: &Ui, item: &str, want: f64, tol: f64| {
+            let got = ui.fact_bode(item).unwrap();
+            assert!((got - want).abs() <= tol, "{item}: {got} not {want}");
+        };
+        near(&ui, "FC", 1.0e3 * 1.005, 20.0);
+        near(&ui, "END", -60.0, 0.01);
+        near(&ui, "START", rc(100.0), 1e-9);
+        near(&ui, "PEAK", 0.0, 1e-12);
+        near(&ui, "PEAKF", 100.0, 1e-9);
+        // the gain never falls through 0 dB and the phase never reaches -180: no margins
+        assert!(ui.fact_bode("PM").unwrap().is_nan() && ui.fact_bode("GM").unwrap().is_nan());
+        // an open loop that falls through 0 dB at 1 kHz with 45 degrees of margin
+        ui.bode.points = sweep.iter().map(|&f| (f, -20.0 * (f / 1e3).log10(), -135.0)).collect();
+        near(&ui, "PM", 45.0, 1e-6);
+        near(&ui, "PMF", 1e3, 20.0);
+        // other modes store something else, and have no margins
+        ui.m.bode_mode = oos_dsp::bode::Mode::Z;
+        ui.bode.points = sweep.iter().map(|&f| (f, 10f64.powf(rc(f) / 20.0), -135.0)).collect();
+        near(&ui, "END", -60.0, 0.01);
+        assert!(ui.fact_bode("PM").unwrap().is_nan(), "no margins outside the loop mode");
+        ui.m.bode_mode = oos_dsp::bode::Mode::Psrr;
+        ui.bode.points = sweep.iter().map(|&f| (f, rc(f), -135.0)).collect();
+        near(&ui, "END", -60.0, 0.01);
+        assert!(ui.fact_bode("PMF").unwrap().is_nan());
     }
 
     /// A generator that measures in another mode drops the points of the last sweep, so neither the plot nor the CSV
