@@ -217,7 +217,16 @@ impl Ui {
 
     /// The native record of channel `c` (the acquisition's samples, no envelope), its dt and t0. None without one.
     fn native_view(&self, c: usize) -> Option<(&[f32], f64, f64)> {
-        let raw = self.memory_raw().filter(|r| !r.frame.envelope)?;
+        // upstream: the accepted capture of the STOP whatever its size (it is retained across views), else the newest
+        let raw = self
+            .stop
+            .raw
+            .as_ref()
+            .filter(|_| self.history.pos.is_none())
+            .or(self.last[0].as_ref())?
+            .raw
+            .as_ref()
+            .filter(|r| !r.frame.envelope)?;
         let v = raw.frame.ch.get(c)?;
         (!v.is_empty() && raw.frame.dt.is_finite() && raw.frame.dt > 0.0)
             .then(|| (v.as_slice(), raw.frame.dt, raw.t0 - raw.i0 as f64 * raw.frame.dt))

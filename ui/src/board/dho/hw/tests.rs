@@ -1209,19 +1209,19 @@ fn deep_raw_window_for_the_measurements() {
     // 2 channels at 10 M: quarter-screen margins made 37.5 MB; narrower margins fit the budget
     let (_, p2, d2) = plan(1e-3, 10_000_000, true);
     assert!(oos_hal::dho::seq::frame_bytes(&d2.expect("narrow window"), &p2) <= crate::board::policy::deep::MAX_BYTES);
-    // oos-plus: 100 ms of 2 channels is beyond the budget even so; a decoder (`wide`) gets the window of the budget
-    // around the centre
+    // oos-plus: 100 ms of 2 channels at 25 M (a screen of more points than a raw read of two lanes may take) is beyond
+    // the budget even so; a decoder (`wide`) gets the window of the budget around the centre
     {
         let mut m = Model {
             tscale: tscales().iter().position(|&t| (t as f64 - 1e-2).abs() < 1e-8).unwrap(),
-            mdepth: mdepths().iter().position(|d| d.1 == 10_000_000).unwrap(),
+            mdepth: mdepths().iter().position(|d| d.1 == 25_000_000).unwrap(),
             ..Default::default()
         };
         m.ch[1].on = true;
         let s = settings(&m, false);
         let p = hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, oos_hal::dho::seq::tdiv_fs(s.delay));
         let b = batch_plan(&s, &p);
-        assert!(deep_raw_settings(&b, &p, false).is_none(), "100 ms of 2 channels: over the budget");
+        assert!(deep_raw_settings(&b, &p, false).is_none(), "100 ms of 2 channels at 25 M: over the budget");
         let d = deep_raw_settings(&b, &p, true).expect("a decoder reads the largest window of the budget");
         let (n, start) = oos_hal::dho::seq::window(&d, &p);
         assert!(oos_hal::dho::seq::frame_bytes(&d, &p) <= crate::board::policy::deep::MAX_BYTES);

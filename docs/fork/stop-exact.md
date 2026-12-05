@@ -61,10 +61,9 @@ In the acquisition thread the STOP is `StopRun` in `ui/src/board/dho/hw/stop.rs`
   and read out (`:WAV:MODE RAW`). Before, the pairs replaced it one step after the STOP and Mean, RMS, Std dev and AC
   RMS turned to "----" (A3 of the 2026-11-16 review). Far zoomed in the thread reads every sample of the view; that
   window becomes the record shown and measured by the Screen gate. RAW export and the Full record gate retain the
-  accepted capture: the record of the STOP when that holds every sample of the acquisition (`Ui::memory_raw`;
-  verified on the unit 2026-11-17, 100 k and 1 M points), else the record shown; the raw record of the STOP comes
-  back with the next view read as pairs. Screen measures the part of the displayed raw record within the view; Full
-  record measures the accepted capture. A
+  accepted capture of the STOP (a whole record read so verified on the unit 2026-11-17, 100 k and 1 M points); the
+  raw record of the STOP comes back with the next view read as pairs. Screen measures the part of the displayed raw
+  record within the view; Full record measures the accepted capture. A
   view adds nothing to the statistics (`stop_reads_the_record_again_without_counting_it`); a time base or delay change
   clears them, as every setting does. RUN restores the accepted capture before releasing the STOP pair. Clear
   discards it; history uses its own record.

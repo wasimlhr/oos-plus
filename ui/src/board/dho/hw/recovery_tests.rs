@@ -457,6 +457,8 @@ fn a_failed_capture_counts_one_unknown_and_still_recovers() {
 // Break it catches (ADR 0088 decision 7): a batch the loop reads not timed as one READ and one INTK, its payload not
 // the frames and bytes it read, or a failed read or a wait cut by new settings timed or counted as a read. The loop's
 // own clocks, which no other test adds to.
+// oos-plus: the thread CPU clock is Unix only (`stages::thread_cpu_ns`); the Windows desktop build counts no CPU time
+#[cfg(unix)]
 #[test]
 fn a_batch_read_laps_read_and_intake_and_adds_its_payload() {
     use crate::stages::Stage;

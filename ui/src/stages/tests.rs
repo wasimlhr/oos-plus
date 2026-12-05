@@ -53,6 +53,8 @@ fn the_answer_names_every_stage_and_marks_unknown_times() {
     assert_eq!(parts[Stage::ALL.len()], "PAYL,0,0,0");
 }
 
+// oos-plus: the thread CPU clock is Unix only (`stages::thread_cpu_ns`); the Windows desktop build counts no CPU time
+#[cfg(unix)]
 #[test]
 fn a_lap_times_the_stage_since_the_mark() {
     let c = Clocks::new();
@@ -64,6 +66,8 @@ fn a_lap_times_the_stage_since_the_mark() {
     assert_eq!(c.wall(Stage::Step).count(), 0, "only the stage lapped");
 }
 
+// oos-plus: the thread CPU clock is Unix only (`stages::thread_cpu_ns`); the Windows desktop build counts no CPU time
+#[cfg(unix)]
 #[test]
 fn the_thread_cpu_clock_counts_only_its_own_threads_work() {
     // a worker waits, blocked, while this thread works: a thread clock moves for this thread by the work, for the
