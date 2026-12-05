@@ -296,14 +296,16 @@ pub fn analyze(v: &[f32], dt: f64, s: &Settings, state: &mut Option<Avg>) -> Spe
     }
 }
 
-/// The band `analyze` shows for `v` and `s` as (start, stop) in Hz, without the transform: the span asked for, cut
+/// The band `measure` shows for `v` and `s` as (start, stop) in Hz, without the transform: the span asked for, cut
 /// to 0 and Nyquist, or the whole band where the span is 0 or does not fit. None where it computes no spectrum.
 pub fn band(v: &[f32], dt: f64, s: &Settings) -> Option<(f64, f64)> {
-    let n = v.iter().filter(|x| x.is_finite()).take(MAX_SAMPLES).count();
-    if n < 16 || !(dt > 0.0) || !dt.is_finite() {
+    // the samples `measure` takes: the finite span, padding at the ends left out
+    let span = crate::math::finite_span(v).filter(|_| dt > 0.0 && dt.is_finite())?;
+    let n = span.len().min(MAX_SAMPLES);
+    if n < 16 {
         return None;
     }
-    let p = plan(n, dt, s);
+    let p = band_plan(n, dt, s);
     Some((p.start, p.stop))
 }
 
