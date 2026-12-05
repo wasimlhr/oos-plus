@@ -563,6 +563,7 @@ mod tests {
 
     /// Page and facts of raw, fallback, reference, empty, short and invalid-interval inputs, each number to the bit as
     /// the code gave it when it still copied the samples.
+    /// oos-plus: the messages are the fork's, with the advice on a line of its own.
     #[test]
     fn bandwidth_matches_the_copying_baseline() {
         const N: u64 = 0x7ff8_0000_0000_0000;
@@ -592,28 +593,32 @@ mod tests {
             (
                 "frame dt 0",
                 None,
-                "CH1: no periodic edge found (square wave from a pulse generator?)",
+                "CH1: no periodic edge found
+Feed a fast square wave from a pulse generator",
                 [N, N, N],
                 [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
             ),
             (
                 "short",
                 None,
-                "CH1: record too short (999 points)",
+                "CH1: record too short (999 points)
+Use a longer record",
                 [N, N, N],
                 [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
             ),
             (
                 "short frame",
                 None,
-                "CH1: record too short (999 points)",
+                "CH1: record too short (999 points)
+Use a longer record",
                 [N, N, N],
                 [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
             ),
             (
                 "dt 0",
                 None,
-                "CH1: no periodic edge found (square wave from a pulse generator?)",
+                "CH1: no periodic edge found
+Feed a fast square wave from a pulse generator",
                 [N, N, N],
                 [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
             ),

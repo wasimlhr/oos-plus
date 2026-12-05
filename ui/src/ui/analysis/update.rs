@@ -824,7 +824,8 @@ mod tests {
                 "Turn on 3.97 ms   turn off ---- s",
             ],
         );
-        check(&mut ui, Quality, &["R2 is empty: Switch on source in the menu"]);
+        // oos-plus: the empty source says only that (`magnetic.rs`)
+        check(&mut ui, Quality, &["R2 is empty"]);
 
         ui.refs[2] = None;
         ui.m.pw_clk = None;
@@ -842,6 +843,6 @@ mod tests {
         check(&mut ui, Rail, &["Overshoot 0 V   undershoot 6.00 V", "DC 1.00 V   turn-on max 4.00 V", "Reference top"]);
 
         ui.refs[0] = None;
-        check(&mut ui, Rail, &["R1 is empty: Switch on source in the menu"]);
+        check(&mut ui, Rail, &["R1 is empty"]);
     }
 }

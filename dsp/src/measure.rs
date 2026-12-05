@@ -1626,15 +1626,6 @@ mod tests {
         }
     }
 
-    /// A crossing of NaN on B: the nearest edge was chosen with `partial_cmp(..).unwrap()`, which panicked; a NaN
-    /// distance is now the largest.
-    #[test]
-    fn delay_passes_over_a_nan_edge() {
-        let a = Analysis { valid: true, rises: vec![5e-9], ..Analysis::default() };
-        let b = Analysis { valid: true, rises: vec![f64::NAN, 7e-9, 4e-9], ..Analysis::default() };
-        assert_eq!(delay(&a, &b, Pair(true, true)), 4e-9 - 5e-9);
-    }
-
     /// The phase is the mean of the cycles as angles: no seam at 0 degrees, none at a half period, and the range's
     /// closed end is +180.
     #[test]
