@@ -114,8 +114,8 @@ impl BatchRun {
             self.single_done = Some(stamp);
         }
         if prearm_on() && avg.is_none() && !b.single && prearm_keeps_replay(b, &p, deep_want) {
-            // oos-plus: the holdoff spread goes with the settings that are armed, which upstream's prearm now takes
-            // from `next` (#737); before, it armed `b`
+            // oos-plus: the holdoff spread is that of the batch about to be armed (`State::holdoff_steps`), which
+            // upstream's prearm now takes from `next` (#737); `admit` changes only its frames
             self.holdoff(state, bar, next);
             super::plan::prearm::<P>(Io { state, bar, c2h, clock, out, n: seq_n, stamp }, next, &p, armed);
         }
