@@ -60,6 +60,8 @@ class DataMountStartup(unittest.TestCase):
                 for name, body in {
                     "oos-oneshot": 'echo oneshot >> trace',
                     "oos-mount-data": 'echo data >> trace\necho stdout\necho stderr >&2\nexit "$MOUNT_STATUS"',
+                    # oos-plus: the user's files on userdata (ADR 0093), mounted after OOS's data partition
+                    "oos-mount-user": 'echo user >> trace',
                     "oos-update": 'echo "update $*" >> trace',
                     "oos-mount-rigol": 'echo rigol >> trace\necho stock',
                     "reboot": 'echo "unexpected reboot" >> trace\nexit 99',
@@ -71,7 +73,7 @@ class DataMountStartup(unittest.TestCase):
                 result = subprocess.run(["sh", "-c", source], cwd=root, env=env, capture_output=True,
                                         text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual((root / "trace").read_text().splitlines(), ["oneshot", "data", "update boot", "rigol"])
+                self.assertEqual((root / "trace").read_text().splitlines(), ["oneshot", "data", "user", "update boot", "rigol"])
                 self.assertEqual((root / "oos-data.log").read_text().splitlines(), ["stdout", "stderr", "stock"])
                 status = (root / "boot.status").read_text().splitlines()
                 warnings = [line.split("\t")[1:] for line in status if line.split("\t")[1] == "warn"]
