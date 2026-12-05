@@ -23,13 +23,15 @@ use std::sync::Arc;
 
 /// The batches between passes of the loop: the read buffer, the raw second read, when the last raw reads were, the
 /// settings of the last batch read and whether its record was left out as the first with new ones, the read-out
-/// buffers made so far, the LA reads failed in a row, the SINGLE stamp whose batch brought its frame, the batch read by
+/// buffers made so far, the SINGLE stamp whose batch brought its frame, the batch read by
 /// the previous pass, and this thread's share of the deposit work while it waits.
 pub(super) struct BatchRun {
     /// the read buffer of the batches, kept (bus::DmaBuf)
     pub(super) dma: DmaBuf,
     /// the raw second read of the newest frame of a compressed batch (compress.rs)
     pub(super) raw_dma: DmaBuf,
+    /// consecutive LA failures; stop optional reads after three until the next configuration
+    pub(super) la_fails: u32,
     /// the last raw read of a deep record's screen window for the measurements (deepmeas.rs)
     deep_last: Option<u64>,
     read_with: Option<Settings>,
@@ -38,7 +40,6 @@ pub(super) struct BatchRun {
     comp_last: Option<u64>,
     /// read-out buffers made so far: this one, and up to `POOL` in all lent to the deposit workers in batch mode
     pool_made: usize,
-    pub(super) la_fails: u32,
     /// the SINGLE stamp whose batch brought its frame (`single_wants_more`)
     pub(super) single_done: Option<u64>,
     /// the batch read by the previous pass and nothing since (settings, parameters, frames, newest frame read raw)
@@ -54,12 +55,12 @@ impl Default for BatchRun {
         BatchRun {
             dma: DmaBuf::new(),
             raw_dma: DmaBuf::new(),
+            la_fails: 0,
             deep_last: None,
             read_with: None,
             first_left: false,
             comp_last: None,
             pool_made: 1,
-            la_fails: 0,
             single_done: None,
             fresh: None,
             helper: Default::default(),
@@ -78,6 +79,8 @@ pub(super) struct Held<'a> {
     pub(super) guard: &'a mut UnitGuard,
 }
 
+type Reads = (Option<Vec<u16>>, Option<Frame>, crate::board::DeepWant);
+
 impl BatchRun {
     /// A holdoff of its own for the next batch where the settings ask for one (`Settings::holdoff_spread`).
     pub(super) fn holdoff<B: Bus>(&mut self, state: &mut seq::State, bar: &mut B, b: &Settings) {
@@ -92,6 +95,7 @@ impl BatchRun {
         io: Io<'_, P::Bus, P::Stream, P::Clock>,
         lines: &mut P::Lines,
         batch: (&Settings, &hz::Params, u32, f32),
+        next: &Settings,
         held: Held<'_>,
     ) {
         let Io { state, bar, c2h, clock, out, n: seq_n, stamp } = io;
@@ -110,11 +114,10 @@ impl BatchRun {
             self.single_done = Some(stamp);
         }
         if prearm_on() && avg.is_none() && !b.single && prearm_keeps_replay(b, &p, deep_want) {
-            self.holdoff(state, bar, b);
-            match seq::prearm(state, b, &p, bar, c2h, clock, |_| {}) {
-                Ok(()) => *armed = Some((b.clone(), stamp)),
-                Err(e) => report(out, format!("prearm: {}", e)),
-            }
+            // oos-plus: the holdoff spread is that of the batch about to be armed (`State::holdoff_steps`), which
+            // upstream's prearm now takes from `next` (#737); `admit` changes only its frames
+            self.holdoff(state, bar, next);
+            super::plan::prearm::<P>(Io { state, bar, c2h, clock, out, n: seq_n, stamp }, next, &p, armed);
         }
         let fb = seq::frame_bytes(b, &p);
         // decode before taking the lock: the UI must not wait for 100 k-point conversions;
@@ -248,7 +251,7 @@ impl BatchRun {
         out: &crate::board::HwShared,
         (b, p, count): (&Settings, &hz::Params, u32),
         cores: &mut crate::board::dho::cores::Cores,
-    ) -> (Option<Vec<u16>>, Option<Frame>, crate::board::DeepWant) {
+    ) -> Reads {
         let p = *p;
         // LA on: the second, raw read of the same record before anything else touches the FPGA
         // after a few failures in a row the LA read stops until the next set-up: every failed read waits for
@@ -261,7 +264,7 @@ impl BatchRun {
                 }
                 Err(e) => {
                     self.la_fails += 1;
-                    report(out, format!("LA read ({} of 3): {}", self.la_fails, e));
+                    optional_failed(out, format!("LA read ({} of 3)", self.la_fails), e);
                     None
                 }
             },
@@ -281,7 +284,7 @@ impl BatchRun {
                     Some(decode_with(self.raw_dma.data(), &seq::raw_settings(b), &p, 0, mc.then_some(&mut *cores)))
                 }
                 Err(e) => {
-                    report(out, format!("raw read of the newest frame: {}", e));
+                    optional_failed(out, "raw read of the newest frame".into(), e);
                     None
                 }
             }
@@ -303,7 +306,7 @@ impl BatchRun {
                 match seq::read_raw_again(state, &ds, &p, bar, c2h, &mut self.raw_dma, count - 1, |_| {}) {
                     Ok(()) => Some(decode_with(self.raw_dma.data(), &ds, &p, 0, mc.then_some(&mut *cores))),
                     Err(e) => {
-                        report(out, format!("raw read of the deep window: {}", e));
+                        optional_failed(out, "raw read of the deep window".into(), e);
                         None
                     }
                 }
@@ -411,6 +414,14 @@ impl BatchRun {
             0
         }
     }
+}
+
+/// Optional reads retain the analog batch; count timeouts without entering capture recovery.
+fn optional_failed(out: &crate::board::HwShared, context: String, error: seq::Error) {
+    if matches!(error, seq::Error::Dma { kind: std::io::ErrorKind::TimedOut, .. }) {
+        crate::board::pipe::Counters::add(&crate::board::pipe::counters().dma_timeouts, 1);
+    }
+    report(out, format!("{}: {}", context, error));
 }
 
 /// After a batch: the trigger status from the SCU's sticky bits, the mask unit's counters and the zone unit's status, for

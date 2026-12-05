@@ -96,6 +96,8 @@ pub(super) enum Item {
     MathScale,
     MathOffset,
     FftWin,
+    FftCenter,
+    FftSpan,
     MathFc,
     MathAuto,
     MathSel,

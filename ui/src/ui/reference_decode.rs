@@ -639,8 +639,18 @@ mod tests {
         let mut read = |pairs: bool, rec_peak: bool, now: AcqMode| {
             let ch: [Vec<f32>; NCH] = std::array::from_fn(|c| if c == 0 { peak.clone() } else { Vec::new() });
             let (t0, triggered) = (0.0, true);
-            ui.last[0] =
-                Some(Record { t0, dt, ch, triggered, partial: false, raw: None, la: None, pairs, peak: rec_peak });
+            ui.last[0] = Some(Record {
+                t0,
+                dt,
+                ch,
+                triggered,
+                partial: false,
+                raw: None,
+                la: None,
+                pairs,
+                peak: rec_peak,
+                input: Default::default(),
+            });
             ui.counts.wfm_total += 1;
             let mut m = m.clone();
             m.acq = now;
@@ -682,6 +692,7 @@ mod tests {
                 la: None,
                 pairs: false,
                 peak: rec_peak,
+                input: Default::default(),
             });
             ui.search_events().len()
         };
@@ -864,6 +875,7 @@ mod tests {
             la: None,
             pairs: false,
             peak: false,
+            input: Default::default(),
         };
         rec.ch[1] = clock.v.as_ref().clone();
         rec.dt = clock.dt;
@@ -927,6 +939,7 @@ mod tests {
             la: None,
             pairs: false,
             peak: false,
+            input: Default::default(),
         };
         ui.m.dec_src = 0;
         ui.last[0] = Some(record(None));
@@ -970,7 +983,7 @@ mod tests {
             acq: (1.0 / dt, n),
             ..crate::board::Frame::default()
         });
-        let record = |envelope: bool, frame: Arc<crate::board::Frame>| Record {
+        let record = |envelope: bool, frame: Arc<crate::board::Frame>| Record { input: Default::default(),
             ch: std::array::from_fn(|c| if c == 0 { vec![3.3; 40] } else { Vec::new() }),
             dt: dt * 1000.0,
             t0: 0.0,

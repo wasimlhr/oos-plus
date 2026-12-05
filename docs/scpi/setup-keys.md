@@ -224,6 +224,8 @@ Commands: [math.md](math.md).
 | `math_offset` | the selected math channel (`math_sel`, 0-based): operator, sources, scale index, corner, `<A> <B>` of A x + B, offset, FFT window, bandwidth | `0` | `:MATH<n>:OFFSet` |
 | `fft_win` | the selected math channel (`math_sel`, 0-based): operator, sources, scale index, corner, `<A> <B>` of A x + B, offset, FFT window, bandwidth | `Hann` | `:MATH<n>:FFT:WINDow` |
 | `math_bw` | the selected math channel (`math_sel`, 0-based): operator, sources, scale index, corner, `<A> <B>` of A x + B, offset, FFT window, bandwidth | `2000` | - |
+| `fft_center` | the selected math channel (`math_sel`, 0-based): the FFT's centre frequency (Hz), kept within 0 and 625 MHz; not used while the span is 0 | `0` | `:MATH<n>:FFT:HCENter` |
+| `fft_span` | the selected math channel (`math_sel`, 0-based): the FFT's span (Hz); 0 shows 0 to half the sample rate | `0` | `:MATH<n>:FFT:HSCale` |
 | `filt_resp` | the selected math channel (`math_sel`, 0-based): the designer's settings of a filter (response, order, Chebyshev ripple, symbol time, roll-off, delay) | `Simple` | `:MATH<n>:FILTer:RESPonse` |
 | `filt_order` | the selected math channel (`math_sel`, 0-based): the designer's settings of a filter (response, order, Chebyshev ripple, symbol time, roll-off, delay) | `4` | `:MATH<n>:FILTer:ORDer` |
 | `filt_ripple` | the selected math channel (`math_sel`, 0-based): the designer's settings of a filter (response, order, Chebyshev ripple, symbol time, roll-off, delay) | `1` | `:MATH<n>:FILTer:PRIPple` |
@@ -239,6 +241,8 @@ Commands: [math.md](math.md).
 | `m<n>.bw` | the same for math channels 2 to 8 (the selected one is written as `math*`) | `2000` | - |
 | `m<n>.offset` | the same for math channels 2 to 8 (the selected one is written as `math*`) | `0` | - |
 | `m<n>.win` | the same for math channels 2 to 8 (the selected one is written as `math*`) | `Hann` | - |
+| `m<n>.center` | the same for math channels 2 to 8 (the selected one is written as `fft_center`) | `0` | - |
+| `m<n>.span` | the same for math channels 2 to 8 (the selected one is written as `fft_span`) | `0` | - |
 | `m<n>.filt` | the same for math channels 2 to 8: the designer's settings as `<response> <order> <ripple> <symbol> <roll-off> <delay>` | `Simple 4 1 0.000001 0.35 0.000001` | - |
 | `m<n>.lin` | the same for math channels 2 to 8 (the selected one is written as `math*`) | `1 0` | - |
 | `math_expr<n>` | optional: the formula text of channel n | - | `:MATH<n>:EXPRession` |

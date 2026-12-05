@@ -170,7 +170,7 @@ fn levels_reach_the_measurements_of_a_reference() {
         v.extend((0..100).map(|i| 1.0 - i as f32 / 99.0));
         v.extend(vec![0.0; 80]);
     }
-    u.refs[0] = Some(RefWave { src: 0, color: 0, label: String::new(), t0: 0.0, dt: 1e-9, v: v.into(), vpd: 0.5, offset: 0.0, on: true });
+    u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: String::new(), t0: 0.0, dt: 1e-9, v: v.into(), vpd: 0.5, offset: 0.0, on: true });
     let src = WaveId::Ref(0);
     let ten = u.meas_at(src, Meas::Rise);
     assert!(ten.is_finite() && (ten - 80e-9).abs() < 5e-9, "{ten}");

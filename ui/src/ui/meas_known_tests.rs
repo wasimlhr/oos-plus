@@ -18,7 +18,7 @@ fn read(refs: &[(Vec<f32>, f64)], id: u16, prep: &dyn Fn(&mut Ui)) -> (f64, Stri
     u.m.meas_full_record = true;
     for (r, (v, dt)) in refs.iter().enumerate() {
         let t0 = -0.5 * v.len() as f64 * dt;
-        u.refs[r] = Some(RefWave { src: 0, color: r, label: String::new(), t0, dt: *dt, v: v.clone().into(), vpd: 1.0, offset: 0.0, on: true });
+        u.refs[r] = Some(RefWave { input: Default::default(), src: 0, color: r, label: String::new(), t0, dt: *dt, v: v.clone().into(), vpd: 1.0, offset: 0.0, on: true });
     }
     (u.sources.a, u.sources.b, u.cat.c, u.cat.d) = (WaveId::Ref(0), WaveId::Ref(1), WaveId::Ref(2), WaveId::Ref(3));
     prep(&mut u);
@@ -413,7 +413,7 @@ fn setup_and_hold_on_both_clock_edges_read_on_references() {
     let mut u = Ui::new(Source::Demo { t: 0.0 });
     u.m.run = RunState::Stop;
     for (r, (v, dt)) in [data, clk].into_iter().enumerate() {
-        u.refs[r] = Some(RefWave { src: 0, color: r, label: String::new(), t0: -0.5 * v.len() as f64 * dt, dt, v: v.into(), vpd: 1.0, offset: 0.0, on: true });
+        u.refs[r] = Some(RefWave { input: Default::default(), src: 0, color: r, label: String::new(), t0: -0.5 * v.len() as f64 * dt, dt, v: v.into(), vpd: 1.0, offset: 0.0, on: true });
     }
     u.m.meas_full_record = true;
     u.measure_refs();

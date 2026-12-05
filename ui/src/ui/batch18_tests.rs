@@ -265,7 +265,7 @@ fn a_danger_button_in_a_footer_asks_before_it_acts_and_stands_apart() {
     // the reference sheet: Store is the main button, Clear all is set apart and asks
     // (the factory reset changed the layout: a fresh Studio)
     let mut u = studio();
-    u.refs[0] = Some(RefWave { src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true });
+    u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true });
     u.open_menu(MenuId::Ref);
     for _ in 0..3 { frame(&mut u); }
     let g = u.sheet_geo().unwrap();

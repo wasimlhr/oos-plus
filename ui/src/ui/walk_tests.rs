@@ -1091,7 +1091,7 @@ fn known_value(def: &'static crate::measures::Def) -> (f64, String) {
     u.m.cat.clear();
     (u.m.meas_full_record, u.m.meas_out, u.m.meas_n) = (true, oos_dsp::measure::Outside::Above, 6);
     for (r, delay) in [(0, 0.0), (1, 100e-6)] {
-        u.refs[r] = Some(RefWave { src: 0, color: r, label: String::new(), t0: -5e-3, dt: 1e-6, v: known_pulses(delay).into(), vpd: 0.2, offset: 0.0, on: true });
+        u.refs[r] = Some(RefWave { input: Default::default(), src: 0, color: r, label: String::new(), t0: -5e-3, dt: 1e-6, v: known_pulses(delay).into(), vpd: 0.2, offset: 0.0, on: true });
     }
     u.sources.a = WaveId::Ref(0);
     u.sources.b = WaveId::Ref(1);
@@ -1268,7 +1268,7 @@ fn a_session_saves_and_loads_the_whole_bench() {
     u.m.ch[0].vscale = 5;
     u.m.meas = vec![(Meas::Freq, WaveId::Ch(0)), (Meas::Vpp, WaveId::Ref(2))];
     for _ in 0..10 { u.step(0.04); }
-    u.refs[2] = Some(RefWave { src: 1, color: 2, label: "golden".into(), t0: -1e-3, dt: 1e-6, v: known_pulses(0.0).into(), vpd: 0.5, offset: 0.25, on: true });
+    u.refs[2] = Some(RefWave { input: Default::default(), src: 1, color: 2, label: "golden".into(), t0: -1e-3, dt: 1e-6, v: known_pulses(0.0).into(), vpd: 0.5, offset: 0.25, on: true });
     u.m.run = RunState::Stop;
     for _ in 0..4 { u.step(0.04); }
     let record = u.last[0].clone().expect("a record on the screen");
@@ -1289,7 +1289,7 @@ fn a_session_saves_and_loads_the_whole_bench() {
     v.files.dir = dir.clone();
     v.m.tscale = 8;
     v.m.ch[1].on = false;
-    v.refs[0] = Some(RefWave { src: 0, color: 0, label: "left over".into(), t0: 0.0, dt: 1e-6, v: vec![0.5; 100].into(), vpd: 1.0, offset: 0.0, on: true });
+    v.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "left over".into(), t0: 0.0, dt: 1e-6, v: vec![0.5; 100].into(), vpd: 1.0, offset: 0.0, on: true });
     v.session_load("").unwrap();
     for _ in 0..4 { v.step(0.04); }
     assert_eq!(v.m.run, RunState::Stop, "a loaded session is stopped");
@@ -2072,7 +2072,7 @@ fn a_session_saved_in_the_offline_view_comes_back_in_it() {
     // a session saved with the live channels says nothing of a view and loads as before
     let mut live = fresh_live(Layout::Minimal);
     live.files.dir = dir.clone();
-    live.refs[1] = Some(RefWave { src: 0, color: 1, label: "kept".into(), t0: 0.0, dt: 1e-6, v: vec![0.25; 200].into(), vpd: 1.0, offset: 0.0, on: true });
+    live.refs[1] = Some(RefWave { input: Default::default(), src: 0, color: 1, label: "kept".into(), t0: 0.0, dt: 1e-6, v: vec![0.25; 200].into(), vpd: 1.0, offset: 0.0, on: true });
     let plain = dir.join("live.oss");
     live.session_save(plain.to_str().unwrap()).unwrap();
     let plain_bytes = std::fs::read(&plain).unwrap();
@@ -2216,7 +2216,7 @@ fn clear_sweep_and_the_footers_are_where_they_are_used() {
         assert!(u.studio.md.armed.is_none(), "{layout:?}: Clear does not ask twice");
         u.close_menu();
         // two references: Clear R1 leaves R2
-        let wave = |label: &str| RefWave { src: 0, color: 0, label: label.into(), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true };
+        let wave = |label: &str| RefWave { input: Default::default(), src: 0, color: 0, label: label.into(), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true };
         (u.refs[0], u.refs[1]) = (Some(wave("one")), Some(wave("two")));
         u.ref_page.sel = 0;
         assert!(u.refs[0].is_some() && u.refs[1].is_some(), "{layout:?}: two references stored");
@@ -2293,7 +2293,7 @@ fn traces_cursors_and_the_pill_switch_are_in_reach() {
     let mut u = fresh(Layout::Studio);
     for c in 0..4 { u.m.ch[c].on = true; }
     for i in 0..2 {
-        u.refs[i] = Some(RefWave { src: 0, color: 0, label: format!("r{i}"), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true });
+        u.refs[i] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: format!("r{i}"), t0: 0.0, dt: 1e-6, v: (0..100).map(|i| i as f32).collect::<Vec<_>>().into(), vpd: 1.0, offset: 0.0, on: true });
     }
     u.relayout();
     u.step(0.04);
@@ -2627,7 +2627,7 @@ fn the_classic_strip_has_a_line_for_each_of_four_channels() {
     u.studio_set_classic(true);
     for c in 0..n_ch() { u.m.ch[c].on = true; }
     for r in 0..3 {
-        u.refs[r] = Some(RefWave { src: 0, color: r, label: String::new(), t0: -5e-3, dt: 1e-6, v: known_pulses(0.0).into(), vpd: 0.2, offset: 0.0, on: true });
+        u.refs[r] = Some(RefWave { input: Default::default(), src: 0, color: r, label: String::new(), t0: -5e-3, dt: 1e-6, v: known_pulses(0.0).into(), vpd: 0.2, offset: 0.0, on: true });
     }
     let on = |ms: &[oos_dsp::measure::Meas], id: WaveId| ms.iter().map(|m| (*m, id)).collect::<Vec<_>>();
     u.m.meas = [on(&[Vamp, Vpp, Vbase, Vlower, Preshoot, Overshoot, Vmax, Vmin, Vtop, Vmid, Vavg, Area], WaveId::Ch(0)), on(&[Median, Mode, StdDev, VrmsAc], WaveId::Ch(1)),

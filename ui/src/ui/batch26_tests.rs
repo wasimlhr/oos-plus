@@ -287,7 +287,7 @@ fn auto_eye_keeps_the_source_the_sheet_shows_a_ref_included() {
     let mut u = studio();
     // R1: a 1 Gb/s square wave at 50 ps
     let v: Vec<f32> = (0..20_000).map(|i| if i / 20 % 2 == 0 { -1.0 } else { 1.0 }).collect();
-    u.refs[0] = Some(RefWave { src: 0, color: 0, label: "Eye test".into(), t0: -1e-6, dt: 50e-12, v: v.into(), vpd: 0.5, offset: 0.0, on: true });
+    u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "Eye test".into(), t0: -1e-6, dt: 50e-12, v: v.into(), vpd: 0.5, offset: 0.0, on: true });
     // CH2 is the selected lane, the sheet's source is R1
     u.select_workspace_source(WaveId::Ch(1));
     u.open_menu(MenuId::Eye);

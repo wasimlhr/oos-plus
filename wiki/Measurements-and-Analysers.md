@@ -279,6 +279,9 @@ GitHub issue.
 
 ### Spectrum
 
+The optional background spectrum worker is off by default and not yet verified on hardware. Enable it with
+`analysis.background = on` in `/oos/system.conf`; see [live cadence](../docs/reference-analysis.md#live-spectrum-cadence).
+
 ![Spectrum](https://raw.githubusercontent.com/dekajoule/oos/main/docs/images/spectrum.png)
 
 Harmonics in the Spectrum menu sets how far the view follows the signal, All shows the whole band. For exact amplitudes choose the Flattop window. The default Blackman window resolves more.
@@ -292,6 +295,18 @@ frequency (the energy times the frequency). Under the table the voltage is plott
 turn-on, red in a turn-off. A voltage under 0 V while the switch conducts (a zero offset of the probe, as a capture of
 another instrument can have) dissipates nothing and counts as 0 V, so the conduction energy and RDS(on) are never
 negative. `:POWer:ITEM?` answers the same figures (`EON`, `EOFF`, `ECOND`, `ETOT`, `PLOSS`, `FSW`).
+
+FFT and stepped Bode need uniformly timed samples. A min/max or Peak record shows why analysis is unavailable.
+The Spectrum and Results panes request raw data when visible and available. HiRes uses its averaged points; free-sweep min/max
+data provides amplitude only. A reference saved to a file and loaded again counts as samples: the file does not
+keep whether it held min/max values. On deep records in Run the spectrum stays that of the last raw read while
+min/max records come in between.
+See the [FFT definitions](../docs/reference-analysis.md#fft-amplitude-and-sample-validity).
+
+Channel power and occupied bandwidth use power density before Peak display detection. Average averages that power;
+holds keep current-record quantitative values. The floor reports mean noise outside DC, resolved line lobes and
+their side lobes.
+See [noise and power definitions](../docs/reference-analysis.md#spectrum-noise-and-integrated-power).
 
 ### Eye and jitter
 

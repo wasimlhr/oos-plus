@@ -8,7 +8,7 @@ use super::*;
 use crate::settings::Setting;
 
 /// The items the table answers for, by setup key.
-const ITEMS: [(Item, &str); 93] = [
+const ITEMS: [(Item, &str); 95] = [
     (Item::Persist, "persist"),
     (Item::Intensity, "intensity"),
     (Item::GridStyle, "grid"),
@@ -45,6 +45,8 @@ const ITEMS: [(Item, &str); 93] = [
     (Item::AcqAvgHw, "avg_hw"),
     (Item::AcqSegHw, "seg_hw"),
     (Item::FftWin, "fft_win"),
+    (Item::FftCenter, "fft_center"),
+    (Item::FftSpan, "fft_span"),
     (Item::MathFc, "math_fc"),
     (Item::MathBw, "math_bw"),
     (Item::MathFiltResp, "filt_resp"),
@@ -330,6 +332,8 @@ mod tests {
         }) {
             return true;
         }
+        // the FFT's centre with a span set
+        u.m.fft_span = 1e3;
         if crate::math::MATH_OPS.iter().any(|&op| {
             u.m.math = op;
             u.items(MenuId::Math).contains(&it)

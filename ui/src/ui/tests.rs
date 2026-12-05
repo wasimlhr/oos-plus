@@ -1056,7 +1056,7 @@ fn a_mask_from_a_reference_longer_than_the_screen_passes_its_own_signal() {
         let x = k as f64 / 4.0 - n as f64 / 2.0;
         if x < 0.0 || x >= n as f64 { 0.0 } else { rec.ch[0][x as usize] }
     }).collect();
-    ui.refs[0] = Some(RefWave { src: 0, color: 0, label: "R1".into(), t0: rec.t0 - n as f64 / 2.0 * rec.dt, dt: rec.dt / 4.0, v: fine.into(), vpd: 1.0, offset: 0.0, on: true });
+    ui.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "R1".into(), t0: rec.t0 - n as f64 / 2.0 * rec.dt, dt: rec.dt / 4.0, v: fine.into(), vpd: 1.0, offset: 0.0, on: true });
     (ui.m.mask_x, ui.m.mask_y) = (0.1, 0.5);
     ui.activate(Item::MaskFromRef);
     assert_eq!(ui.mask_sw.reference.as_ref().unwrap().len(), n, "the reference at the points of the screen");
@@ -1262,6 +1262,7 @@ fn level_50_with_ac_trigger_coupling_counts_from_the_mean() {
         la: None,
         pairs: false,
         peak: false,
+        input: Default::default(),
     };
     ui.last[0] = Some(rec);
     ui.measured.stats[0] = crate::wave::stats(&v, dt);

@@ -318,7 +318,7 @@ mod tests {
     /// A square wave of `n` samples, as a record file would have it.
     fn load(u: &mut Ui, name: &str, n: usize, slot: usize) {
         let v: Vec<f32> = (0..n).map(|i| if (i / 50) % 2 == 0 { 1.0 } else { -1.0 }).collect();
-        let traces = vec![crate::store::WaveTrace { label: name.into(), t0: 0.0, dt: 1e-9, v }];
+        let traces = vec![crate::store::WaveTrace { envelope: false, label: name.into(), t0: 0.0, dt: 1e-9, v }];
         u.commit_waveform_traces_at(traces, name, slot).unwrap();
     }
 

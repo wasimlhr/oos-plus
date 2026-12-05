@@ -439,6 +439,30 @@ pub(super) type Layout = (MenuId, &'static str, fn(&mut Ui), &'static [Item]);
 /// The longest states of the pages of `PAGES`, for the layout lint.
 #[cfg(test)]
 pub(super) const LAYOUTS: &[Layout] = &[
+    (
+        MenuId::Acquire,
+        "hidden trigger depth cap",
+        |u| {
+            for c in 0..NCH {
+                u.m.ch[c].on = c == 0;
+            }
+            u.m.trig_src = 1;
+            u.select_option(Item::AcqDepth, "125M");
+        },
+        &[],
+    ),
+    (
+        MenuId::Acquire,
+        "three channel depth cap",
+        |u| {
+            for c in 0..NCH {
+                u.m.ch[c].on = c < 2;
+            }
+            u.m.trig_src = 3;
+            u.select_option(Item::AcqDepth, "50M");
+        },
+        &[],
+    ),
     // Default's number pad (upstream's picker, numpad.rs) with the longest entry, its title the longest row name of a
     // channel
     (
@@ -526,6 +550,16 @@ pub(super) const LAYOUTS: &[Layout] = &[
         &[],
     ),
     (MenuId::Remote, "default name", |u| u.sys.net_name = "dho924s-123456".into(), &[]),
+    // the FFT with a span: its most rows, the longest centre and span
+    (
+        MenuId::Math,
+        "FFT band",
+        |u| {
+            u.m.math = MathOp::Fft;
+            (u.m.fft_center, u.m.fft_span) = (312.499995e6, 624.99999e6)
+        },
+        &[],
+    ),
     // the longest address list, the network beside it, and a change waiting for the next start
     (
         MenuId::Remote,

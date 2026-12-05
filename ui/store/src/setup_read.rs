@@ -171,6 +171,8 @@ fn set_numbered(m: &mut Model, k: &str, v: &str, r: &dyn Registries) -> Result<b
                 "offset" => c.offset = p_f32(v)?,
                 "win" => c.win = p_enum(v, &WINDOWS)?,
                 "filt" => c.filt = read_filt(v)?,
+                "center" => c.fft_put_center(p_f64(v)?),
+                "span" => c.fft_put_span(p_f64(v)?),
                 "lin" => {
                     let (a, b) = v.split_once(' ').ok_or("lin: two numbers")?;
                     c.lin = (p_f32(a)?, p_f32(b)?);

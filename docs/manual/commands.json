@@ -17652,6 +17652,18 @@
        "-"
       ],
       [
+       "`fft_center`",
+       "the selected math channel (`math_sel`, 0-based): the FFT's centre frequency (Hz), kept within 0 and 625 MHz; not used while the span is 0",
+       "`0`",
+       "`:MATH<n>:FFT:HCENter`"
+      ],
+      [
+       "`fft_span`",
+       "the selected math channel (`math_sel`, 0-based): the FFT's span (Hz); 0 shows 0 to half the sample rate",
+       "`0`",
+       "`:MATH<n>:FFT:HSCale`"
+      ],
+      [
        "`filt_resp`",
        "the selected math channel (`math_sel`, 0-based): the designer's settings of a filter (response, order, Chebyshev ripple, symbol time, roll-off, delay)",
        "`Simple`",
@@ -17739,6 +17751,18 @@
        "`m<n>.win`",
        "as above",
        "`Hann`",
+       "-"
+      ],
+      [
+       "`m<n>.center`",
+       "the same for math channels 2 to 8 (the selected one is written as `fft_center`)",
+       "`0`",
+       "-"
+      ],
+      [
+       "`m<n>.span`",
+       "the same for math channels 2 to 8 (the selected one is written as `fft_span`)",
+       "`0`",
        "-"
       ],
       [

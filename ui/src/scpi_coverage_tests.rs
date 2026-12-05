@@ -377,7 +377,7 @@ fn measure_channel_math(t: &mut T) {
 }
 
 fn reference_mask_sim(t: &mut T) {
-    t.ui.refs[0] = Some(RefWave { src: 0, color: 0, label: "r".into(), t0: 0.0, dt: 1e-9, v: (0..200).map(|i| if i % 20 < 10 { -1.0 } else { 1.0 }).collect::<Vec<f32>>().into(), vpd: 1.0, offset: 0.0, on: true });
+    t.ui.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "r".into(), t0: 0.0, dt: 1e-9, v: (0..200).map(|i| if i % 20 < 10 { -1.0 } else { 1.0 }).collect::<Vec<f32>>().into(), vpd: 1.0, offset: 0.0, on: true });
     t.ui.ref_page.sel = 0;
     // export: to a named file and to the slot's own file
     let dir = t.ui.files.dir.clone();
@@ -452,7 +452,7 @@ fn reference_mask_sim(t: &mut T) {
     t.go(":REF:CLE 4");
     assert!(t.ui.refs[3].is_none());
     t.no(":REF:CLE R11", "-224");
-    t.ui.refs[5] = t.ui.refs[2].clone().or_else(|| Some(RefWave { src: 0, color: 0, label: String::new(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 16].into(), vpd: 1.0, offset: 0.0, on: true }));
+    t.ui.refs[5] = t.ui.refs[2].clone().or_else(|| Some(RefWave { input: Default::default(), src: 0, color: 0, label: String::new(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 16].into(), vpd: 1.0, offset: 0.0, on: true }));
     t.go(":REF:CLE");
     assert!(t.ui.refs.iter().all(|r| r.is_none()), "Clear all");
 }
@@ -1182,7 +1182,7 @@ fn every_menu_item_of_the_map_follows_its_scpi_header_and_the_header_its_item() 
         u.files.dir = std::env::temp_dir().join(format!("oos-scpimap-{}", std::process::id()));
         // the scope of a bench: every input on, a reference in R1
         for c in 0..n_ch() { u.m.ch[c].on = true; }
-        u.refs[0] = Some(RefWave { src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 128].into(), vpd: 0.5, offset: 0.0, on: true });
+        u.refs[0] = Some(RefWave { input: Default::default(), src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 128].into(), vpd: 0.5, offset: 0.0, on: true });
         for _ in 0..6 { u.step(0.05); }
         (r.pre)(&mut u);
         for _ in 0..2 { u.step(0.05); }

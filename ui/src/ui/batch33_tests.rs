@@ -39,7 +39,7 @@ fn fresh(layout: Layout) -> Ui {
 }
 
 fn a_reference() -> RefWave {
-    RefWave { src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 128].into(), vpd: 0.5, offset: 0.0, on: true }
+    RefWave { input: Default::default(), src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 128].into(), vpd: 0.5, offset: 0.0, on: true }
 }
 
 fn one(k: Meas, c: usize) -> (Meas, WaveId) { (k, WaveId::Ch(c)) }

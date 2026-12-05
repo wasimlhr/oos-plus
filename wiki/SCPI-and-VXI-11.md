@@ -6,6 +6,9 @@ How to control OOS from a computer: the ways in (raw socket, VXI-11/VISA, MCP), 
 
 The complete reference with every detail is [docs/scpi.md](https://github.com/dekajoule/oos/blob/main/docs/scpi.md); the code is [ui/src/scpi.rs](https://github.com/dekajoule/oos/blob/main/ui/src/scpi.rs) with one file per subsystem in [ui/src/scpi/](https://github.com/dekajoule/oos/tree/main/ui/src/scpi). This page is the guide; where they differ, the code holds.
 
+RUN and Single also release a memory-recovery stop after RSS stabilizes; a refused request shows a toast.
+See [process memory containment](https://github.com/dekajoule/oos/blob/main/docs/memory.md).
+
 ## Contents
 
 - [Ways in](#ways-in)
@@ -288,7 +291,7 @@ Without SCPI: `http://<scope>:8080/screen.png` (or `.bmp`) gives the same pictur
 | `:MEASure:SLOT<n>?`, `:MEASure:SLOT<n>:ITEM?` | reads that slot back by its number: the value, or what it measures. An empty slot is an error, not 9.9E37 |
 | `:MEASure:SLOT<n>:CLEar`, `:MEASure:SLOT:LIST?` | empties a slot and removes its row; lists the slots in use |
 | `:MEASure:SOURce[?] <A>[,<B>]` | default sources |
-| `:MEASure:CLEar` | removes all measurements and resets statistics |
+| `:MEASure:CLEar [ALL\|ITEM<n>]` | removes all measurements (empty argument or `ALL`), or one numbered row (starting at 1, in strip, pair, then catalog order), and resets statistics |
 | `:MEASure:GATing[?]` | `SCREEN` (what is shown) or `NONE` (the whole record). OOS |
 | `:MEASure:REFS[?]` | `10/90` or `20/80` edge thresholds |
 | `:MEASure:SETup:MIN[?]`, `:MAX[?]` | low/high thresholds in percent |
@@ -360,7 +363,7 @@ These are OOS functions, not stock Rigol commands. Their limits are in [referenc
 
 ## Math, decoders and protocol triggers
 
-**Math** (`<n>` = slot): `:MATH<n>:DISPlay[?]`, `:OPERator[?]`, `:SOURce1[?]`, `:SOURce2[?]`, `:SCALe[?]`, `:OFFSet[?]`, `:LABel:CONTent[?]` (the name on its handle), `:EXPRession[?]` (a formula, e.g. `CHAN1 - CHAN2` or `R1 - R2`), `:FFT:SOURce[?]`, `:FFT:WINDow[?]`, `:FFT:SCALe[?]`, `:FILTer:TYPE[?]`, `:FILTer:W1[?]`, `:FILTer:W2[?]`, and the designer's `:FILTer:RESPonse[?]`, `:ORDer[?]`, `:PRIPple[?]`, `:SDURation[?]`, `:ROFactor[?]`, `:DELay[?]` (SIMPle, BUTTerworth, CHEBychev, BESSel, GAUSsian, RCOSine, RRCosine, DELay or CUSTom: the taps of a filter file in a reference, set with `:SOURce2`). A Math source can be a channel, a reference or an earlier Math slot.
+**Math** (`<n>` = slot): `:MATH<n>:DISPlay[?]`, `:OPERator[?]`, `:SOURce1[?]`, `:SOURce2[?]`, `:SCALe[?]`, `:OFFSet[?]`, `:LABel:CONTent[?]` (the name on its handle), `:EXPRession[?]` (a formula, e.g. `CHAN1 - CHAN2` or `R1 - R2`), `:FFT:SOURce[?]`, `:FFT:WINDow[?]`, `:FFT:SCALe[?]`, `:FFT:HSCale[?]` and `:FFT:HCENter[?]` (span and centre), `:FFT:FREQuency:STARt[?]` and `:END[?]`, `:FILTer:TYPE[?]`, `:FILTer:W1[?]`, `:FILTer:W2[?]`, and the designer's `:FILTer:RESPonse[?]`, `:ORDer[?]`, `:PRIPple[?]`, `:SDURation[?]`, `:ROFactor[?]`, `:DELay[?]` (SIMPle, BUTTerworth, CHEBychev, BESSel, GAUSsian, RCOSine, RRCosine, DELay or CUSTom: the taps of a filter file in a reference, set with `:SOURce2`). A Math source can be a channel, a reference or an earlier Math slot.
 
 **Decoders, stock names** (`<n>` = slot): `:BUS<n>:MODE[?]` (protocol), `:DISPlay[?]`, `:FORMat[?] HEX|ASCii`, `:LABel:CONTent[?]` (the name on its band), `:POSition[?] <div>|BOTTom` (the band's place), `:EVENt[?]`, `:THReshold[?]`, `:DATA?` (events as an IEEE block, `BUSY` while decoding), `:BUS<n>:RS232:TX[?]`, `:RX[?]`, `:BAUD[?]`, `:PARity[?]`, `:DBITs[?]`, `:BUS<n>:IIC:SCLK:SOURce[?]`, `:SDA:SOURce[?]`, `:BUS<n>:SPI:SCLK:SOURce[?]`, `:MOSI:SOURce[?]`, `:SS:SOURce[?]`, `:DBITs[?]`.
 
@@ -505,3 +508,6 @@ After configuring, read back the settings and check `:SYST:ERR?`: an OOS value c
 | `*OPC?` never answers | a `:SINGle` without a trigger: `:TFORce`, or a timeout |
 
 Logs: `/tmp/oos-ui.log` on the scope (over SSH). Report problems with the command, the answer and `:SYST:ERR?` in an [issue](https://github.com/dekajoule/oos/issues).
+
+After a process memory (RSS) exit, `:RUN` resumes acquisition once RSS recovers. Setup recall alone cannot release
+the restart latch. See [[Troubleshooting]].

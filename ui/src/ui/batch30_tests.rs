@@ -53,7 +53,7 @@ fn toast(u: &Ui) -> String { u.toast.as_ref().map(|t| t.0.clone()).unwrap_or_def
 fn clear_toast(u: &mut Ui) { u.toast = None; }
 
 fn a_reference() -> RefWave {
-    RefWave { src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 128].into(), vpd: 0.5, offset: 0.0, on: true }
+    RefWave { input: Default::default(), src: 0, color: 0, label: "R1".into(), t0: 0.0, dt: 1e-9, v: vec![0.0f32; 128].into(), vpd: 0.5, offset: 0.0, on: true }
 }
 
 /// The control of the row of `it` in the open menu: the classic dialog, or the Studio sheet (its tabs are tried).

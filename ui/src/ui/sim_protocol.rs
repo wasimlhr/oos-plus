@@ -134,6 +134,7 @@ impl Ui {
             let middle = 4.0 - (at as f32 + 0.5) * band;
             let label = format!("{} {}", p.name(), roles[k].unwrap_or("line"));
             self.refs[slot] = Some(RefWave {
+                input: Default::default(),
                 src: 0,
                 color: slot,
                 label,
