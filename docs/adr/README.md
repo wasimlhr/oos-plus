@@ -122,6 +122,7 @@ A decision that touches two categories goes where its consequences are largest a
 | [0090](hardware/0090-the-start-identifies-the-fpga-image-before-it-writes-to-it.md) | hardware | The start identifies the FPGA image before it writes to it, and falls back to the stock image once | accepted |
 | [0092](system/0092-the-image-busybox-has-the-applets-host-tools-run-over-ssh.md) | system | The image's busybox has the applets the host tools run over SSH, flock among them | proposed |
 | [0093](process/0093-the-bench-unit-is-power-cycled-through-its-own-restart.md) | process | The bench unit is power-cycled through its own Restart while it answers | proposed |
+| [0093](system/0093-the-users-files-are-kept-on-the-userdata-partition.md) | system | The user's files are kept on the userdata partition, /oos holds the system's files only | accepted |
 | [0094](system/0094-stage-kexec-candidates-in-the-rollback-slot.md) | system | Stage a signed kexec candidate in the rollback slot | proposed |
 | [0095](system/0095-memory-pressure-stops-acquisition-before-exit.md) | system | High process memory (RSS) stops acquisition before a leak exit | proposed |
 | [0098](code/0098-every-draw-adapter-shares-one-batch-contract.md) | code | Every draw adapter shares one batch and ownership contract | proposed |

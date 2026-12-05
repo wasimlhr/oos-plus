@@ -550,6 +550,36 @@ fn the_rbw_in_use_and_the_peak_table_are_answered_as_the_page_shows_them() {
     }
 }
 
+// Break it catches: with a span set, `:SPECtrum:CENTer?` and `:SPECtrum:SPAN?` read back the setting, and nothing said
+// which band the peak list came from (a report of 2026-12-04: lines from 22 Hz to 156 kHz at a span of 5 kHz).
+#[test]
+fn the_band_in_use_is_answered_as_the_page_shows_it() {
+    let mut u = spectrum_scope(Layout::Default);
+    u.analyzer_update();
+    // span left to the signal: the setting reads 0, the band in use is not
+    assert_eq!(scpi_q(&mut u, ":SPECtrum:SPAN?").parse::<f64>().unwrap(), 0.0);
+    let span: f64 = scpi_q(&mut u, ":SPECtrum:SPAN:ACTual?").parse().unwrap();
+    assert!(span > 0.0 && span < 9e37, "{span}");
+    let (f0, top) = u.azr.spec.as_ref().map(|sp| (sp.f0, sp.freq(sp.dbv.len() - 1))).expect("a spectrum");
+    assert!((span - (top - f0)).abs() <= 1e-6 * span, "{span} {f0} {top}");
+    let centre: f64 = scpi_q(&mut u, ":SPEC:CENT:ACT?").parse().unwrap();
+    assert!((centre - (f0 + top) / 2.0).abs() <= 1e-6 * centre, "{centre}");
+    // a span that is set: the band in use is that span, on the page and with the page closed
+    let c = (f0 + top) / 2.0;
+    u.m.spec_center = c;
+    u.m.spec_span = span / 4.0;
+    u.analyzer_update();
+    for _ in 0..2 {
+        let got: f64 = scpi_q(&mut u, ":SPECtrum:SPAN:ACTual?").parse().unwrap();
+        assert!((got - span / 4.0).abs() <= 1e-3 * span, "{got} {span}");
+        let got: f64 = scpi_q(&mut u, ":SPECtrum:CENTer:ACTual?").parse().unwrap();
+        assert!((got - c).abs() <= 1e-3 * c.max(1.0), "{got} {c}");
+        u.m.view = AView::Scope;
+        u.m.pane = 0;
+        assert!(!u.spectrum_runs(), "the page is closed the second time");
+    }
+}
+
 /// A measurement on a math channel is read from a hidden copy of the trace. Its row stays in the readouts while the
 /// math channel is shown (Studio), goes with the channel, and shows no R<n> or SIM button.
 #[test]

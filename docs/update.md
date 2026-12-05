@@ -154,7 +154,7 @@ restart: it shows that the running kernel takes the image for a kexec start.
 | 188416 | 64 MiB | `recovery`: running OOS image | yes |
 | 319488 | 32 MiB | `backup` start: stock boot copy (the loader's last fallback) | never |
 | 385024 | 64 MiB | `backup` + 32 MiB: **rollback slot**, the previous OOS image | yes |
-| 516096 | 16 MiB | `backup` end: /oos data partition | never (state file through the file system) |
+| 516096 | 16 MiB | `backup` end: /oos data partition, the system's files only (ADR 0093) | never (state file through the file system) |
 
 The slot is all zero on an original card (the whole `backup` is, see `boot.md`). Before the first write the tool
 checks that the slot is either empty or holds an Android boot image; anything else stops the install. Every image

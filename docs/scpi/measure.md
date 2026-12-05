@@ -67,9 +67,9 @@ Low, mid and high are percent or volts depending on `:MEASure:LEVel:TYPE`.
 | --- | --- | --- | --- | --- | --- |
 | `:MEASure:LEVel:TYPE` | Set / Query | Reference levels as `PERCent` of the waveform or `VOLTs`. Query answers `PERC` or `VOLT`. | `PERC` | Measure levels > Level type | OOS extension |
 | `:MEASure:LEVel:PRESet` | Set / Query | `10/90`, `20/80` or `CUSTom` (the Reference preset row). | `10/90` | Measure levels > Refs | OOS extension |
-| `:MEASure:LEVel:LOW` | Set / Query | Reference level, percent or volts (by `:MEASure:LEVel:TYPE`). | `10` | Measure levels > Low | OOS extension |
-| `:MEASure:LEVel:MID` | Set / Query | Reference level, percent or volts (by `:MEASure:LEVel:TYPE`). | `50` | Measure levels > Mid | OOS extension |
-| `:MEASure:LEVel:HIGH` | Set / Query | Reference level, percent or volts (by `:MEASure:LEVel:TYPE`). | `90` | Measure levels > High | OOS extension |
+| `:MEASure:LEVel:LOW` | Set / Query | Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule. | `10` | Measure levels > Low | OOS extension |
+| `:MEASure:LEVel:MID` | Set / Query | Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule. | `50` | Measure levels > Mid | OOS extension |
+| `:MEASure:LEVel:HIGH` | Set / Query | Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule. | `90` | Measure levels > High | OOS extension |
 | `:MEASure:LEVel:HYSTeresis` | Set / Query | Hysteresis of the edge detection, percent or volts. | `5` | Measure levels > Hysteresis | OOS extension |
 | `:MEASure:LEVel:BASEtop` | Set / Query | Base/top method: `AUTO`, `MINMax`, `MEAN`, `MODE`. | `AUTO` | Measure levels > Base / top | OOS extension |
 | `:MEASure:LEVel:FALL:SEParate` | Set / Query | `ON` gives the falling edge its own levels. | `0` | Fall levels > Fall levels | OOS extension |
@@ -91,7 +91,7 @@ Statistics count accepted observations. A stopped reference can have a valid cur
 
 ## Items
 
-The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`.
+The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `AMPLitude` = `VAMP`, `RMS` = `VRMS`, `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`. A word that is no item is refused with `-224` and its text names the nearest item (`MAX is not a measurement item, nearest VMAX`), or a few items when none is close.
 
 ### Standard measurement items
 

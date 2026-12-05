@@ -248,16 +248,26 @@ impl Ui {
         self.stick.mounted && self.files.dir == std::path::Path::new(crate::store::DEFAULT_DIR)
     }
 
+    /// The scope's own save folder: on the card in `/data/oos/files` when the folder of the user's files is there (ADR
+    /// 0093), so nothing saved is lost at a power-off; the storage directory in RAM without it, or the one set by hand.
+    pub fn local_dir(&self) -> std::path::PathBuf {
+        if self.files.dir == std::path::Path::new(crate::store::DEFAULT_DIR) && crate::sysconf::user_partition() {
+            std::path::PathBuf::from(crate::sysconf::FILES_DIR)
+        } else {
+            self.files.dir.clone()
+        }
+    }
+
     /// Where screenshots, CSV, mask copies and fast-frame files go now.
     pub fn save_dir(&self) -> std::path::PathBuf {
         match self.files.dest {
             crate::store::StoreDest::Stick => std::path::PathBuf::from(crate::store::USB_DIR),
-            crate::store::StoreDest::Local => self.files.dir.clone(),
+            crate::store::StoreDest::Local => self.local_dir(),
             crate::store::StoreDest::Auto => {
                 if self.usb_used() {
                     std::path::PathBuf::from(crate::store::USB_DIR)
                 } else {
-                    self.files.dir.clone()
+                    self.local_dir()
                 }
             }
         }
@@ -300,11 +310,12 @@ impl Ui {
         }
     }
 
-    /// File of the current setup slot: a setup is small and has to survive a power cycle, so the default storage directory
-    /// in RAM is not used for it when OOS's data partition is there.
+    /// File of the current setup slot: a setup has to survive a power cycle, so the default storage directory in RAM is
+    /// not used for it when the folder of the user's files on the card is there (`/data/oos/setups`, ADR 0093). The
+    /// reference slot files and the sessions saved by name go beside it.
     pub(super) fn setup_path(&self) -> std::path::PathBuf {
         let dir =
-            if self.files.dir == std::path::Path::new(crate::store::DEFAULT_DIR) && crate::sysconf::data_partition() {
+            if self.files.dir == std::path::Path::new(crate::store::DEFAULT_DIR) && crate::sysconf::user_partition() {
                 std::path::Path::new(crate::sysconf::SETUPS_DIR)
             } else {
                 self.files.dir.as_path()

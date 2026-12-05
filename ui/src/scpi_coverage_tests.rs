@@ -245,6 +245,9 @@ fn history_search(t: &mut T) {
     }
     let _ = t.go(":SEAR:DATA?");
     t.go(":SEAR:SAVE");
+    // the event list on the screen, as the sheet's row Event list opens it
+    t.rt(":SEAR:TABL ON", ":SEAR:TABL?", "1");
+    t.rt(":SEAR:TABL OFF", ":SEAR:TABL?", "0");
     // a number names the search; without one it is Search 1
     t.rt(":SEAR2:EDGE:SOUR CHAN1", ":SEAR2:EDGE:SOUR?", "CHAN1");
     t.rt(":SEAR2:EDGE:SLOP POS", ":SEAR2:EDGE:SLOP?", "POS");
@@ -481,6 +484,10 @@ fn storage_zoom(t: &mut T) {
     t.go(&format!(":LOAD:SET \"{}\"", sp.display()));
     assert_eq!(t.go(":TIM:SCAL?").parse::<f64>().unwrap(), 1e-4);
     t.no(":LOAD:SET \"/no/such/setup.txt\"", "-256");
+    // OOS's system partition takes no file of a save, and the client is told (ADR 0093; an absolute path on Unix only)
+    if cfg!(unix) {
+        t.no(":SAVE:SET \"/oos/setups/x.txt\"", "-250");
+    }
     // the whole setup as a block, and back
     let block = t.raw(":SYST:SETup?");
     assert!(block.starts_with("#9"), "{}", &block[..block.len().min(20)]);

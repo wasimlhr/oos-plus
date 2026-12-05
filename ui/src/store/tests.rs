@@ -65,6 +65,18 @@ fn no_save_writes_the_vendors_data() {
     assert!(check_target(Path::new("/tmp/oos/rigol.bin")).is_ok());
 }
 
+// Break it catches: sessions and reference files saved to OOS's 16 MiB system partition filled it, and the next update
+// failed writing its state (2026-12-04, ADR 0093).
+#[test]
+fn no_save_writes_the_systems_partition() {
+    for p in ["/oos/setups/x.oss", "/oos/x.csv", "/tmp/../oos/ref1.csv", "/oos"] {
+        assert!(check_target(Path::new(p)).is_err(), "{p}");
+    }
+    for p in ["/data/oos/setups/x.oss", "/tmp/oos/x.csv", "/oosx/y"] {
+        assert!(check_target(Path::new(p)).is_ok(), "{p}");
+    }
+}
+
 // Break it catches: an importer that indexes past the end of a damaged file and panics (the UI thread with it)
 // instead of refusing it. Random bodies behind each recognised header, some with small numbers where counts and
 // offsets are read.

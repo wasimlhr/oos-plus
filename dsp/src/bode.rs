@@ -194,6 +194,35 @@ pub fn margins(points: &[(f64, f64, f64)]) -> Margins {
     m
 }
 
+/// What a finished sweep says about its gain: dB and Hz.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Figures {
+    /// The gain of the lowest frequency, the reference of the other figures.
+    pub start: Option<f64>,
+    /// The gain of the highest frequency.
+    pub end: Option<f64>,
+    /// The highest gain above `start` and where it is: 0 dB at the first point when nothing rises above it.
+    pub peak: Option<(f64, f64)>,
+    /// The frequency at which the gain, after the peak, first falls 3.01 dB below `start`. None when it never does
+    /// (a flat response, or a high-pass, which rises).
+    pub corner: Option<f64>,
+}
+
+/// The figures of a sweep measured as (Hz, dB, degrees), rising in frequency; points without a finite gain are left
+/// out. The corner is interpolated on log frequency between the two points that enclose it, so a sweep with few
+/// points still finds it to within the curve's own bend.
+pub fn figures(points: &[(f64, f64, f64)]) -> Figures {
+    let g: Vec<(f64, f64)> = points.iter().filter(|p| p.0 > 0.0 && p.1.is_finite()).map(|p| (p.0, p.1)).collect();
+    let (Some(first), Some(last)) = (g.first(), g.last()) else { return Figures::default() };
+    let at = g.iter().enumerate().fold(0, |best, (i, p)| if p.1 > g[best].1 { i } else { best });
+    let floor = first.1 - 10.0 * 2f64.log10();
+    let corner = g[at..].windows(2).find(|w| w[0].1 >= floor && w[1].1 < floor).map(|w| {
+        let r = (floor - w[0].1) / (w[1].1 - w[0].1);
+        (w[0].0.ln() + r * (w[1].0.ln() - w[0].0.ln())).exp()
+    });
+    Figures { start: Some(first.1), end: Some(last.1), peak: Some((g[at].1 - first.1, g[at].0)), corner }
+}
+
 // ---------------------------------------------------------------------------------------------- free sweep
 
 /// A sweep that an external generator runs on its own (the scope does not set it): start and stop frequency (Hz),
@@ -480,6 +509,37 @@ mod tests {
         assert!((pm - (180.0 - 3.0 * (fp / 1e3).atan().to_degrees())).abs() < 2.0, "{}", pm);
         assert_eq!(margins(&[(1.0, -3.0, 0.0), (10.0, -6.0, -10.0)]), Margins::default());
         assert_eq!(margins(&[]), Margins::default());
+    }
+
+    #[test]
+    fn figures_of_a_low_pass_with_a_bulge() {
+        // a first-order low-pass at 1 kHz: -3.01 dB at the corner, -60 dB at 1 MHz, and the corner found from
+        // 20 points as from 200
+        let rc = |f: f64| -10.0 * (1.0 + (f / 1e3).powi(2)).log10();
+        for n in [20, 200] {
+            let pts: Vec<_> = log_sweep(100.0, 1e6, n).into_iter().map(|f| (f, rc(f), 0.0)).collect();
+            let fg = figures(&pts);
+            assert!((fg.corner.unwrap() / 1e3 - 1.0).abs() < 0.05, "{} points: {:?}", n, fg);
+            assert!((fg.end.unwrap() + 60.0).abs() < 0.1, "{:?}", fg);
+            assert_eq!((fg.peak.unwrap().0, fg.peak.unwrap().1), (0.0, 100.0));
+            assert!((fg.start.unwrap() - rc(100.0)).abs() < 1e-12);
+        }
+        // a bulge of 0.2 dB near 40 kHz on a flat passband that falls at 10 MHz: the reference is the first point,
+        // the peak is the bulge, the corner is 3.01 dB under the first point and after the peak
+        let bulge = |f: f64| 0.2 * (-((f / 4e4).ln()).powi(2)).exp() - 10.0 * (1.0 + (f / 1e7).powi(2)).log10();
+        let pts: Vec<_> = log_sweep(1e3, 6e7, 80).into_iter().map(|f| (f, bulge(f), f64::NAN)).collect();
+        let fg = figures(&pts);
+        let (pk, pf) = fg.peak.unwrap();
+        assert!((pk - 0.2).abs() < 0.02 && (pf / 4e4 - 1.0).abs() < 0.1, "{:?}", fg);
+        assert!((fg.corner.unwrap() / 1e7 - 1.0).abs() < 0.05, "{:?}", fg);
+        // no fall, a high-pass, no points, a point with no gain
+        let flat: Vec<_> = log_sweep(10.0, 1e3, 10).into_iter().map(|f| (f, -1.0, 0.0)).collect();
+        assert_eq!(figures(&flat).corner, None);
+        let hp: Vec<_> = log_sweep(10.0, 1e5, 40).into_iter().map(|f| (f, -10.0 * (1.0 + (1e3 / f).powi(2)).log10(), 0.0)).collect();
+        assert_eq!(figures(&hp).corner, None);
+        assert_eq!(figures(&[]), Figures::default());
+        assert_eq!(figures(&[(5.0, f64::NAN, 0.0)]), Figures::default());
+        assert_eq!(figures(&[(5.0, -2.0, 0.0)]).peak, Some((0.0, 5.0)));
     }
 
     fn sine(f: f64, amp: f64, ph: f64, off: f64, dt: f64, n: usize) -> Vec<f32> {

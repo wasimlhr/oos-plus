@@ -24,17 +24,23 @@
 //! touch-hold context menu (`context`).
 //!
 //! Desktop viewers connect to a port of its own (`PORT`; Remote services > VNC, off by default): the same protocol
-//! without the WebSocket around it.
+//! without the WebSocket around it. A viewer beyond `MAX_VIEWERS` is told so in the protocol (`refuse`), not just
+//! closed.
+//!
+//! An open request stays open until the screen changes, however long that takes: nothing is sent to a desktop viewer
+//! to see whether it is there (an update of nothing would end its request). A viewer that is gone is seen by the TCP
+//! connection (`net::keep_alive`), by a ping for the web page, and by a long silence only where there are no probes.
 
 use crate::gfx::Canvas;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// Viewers at once (more are answered 503).
-pub const MAX_VIEWERS: usize = 2;
+/// Viewers at once (more are answered 503, or on the desktop port told so in the protocol). Each holds a thread and a
+/// shadow of the screen (2.4 MB at 1024x600), so four is a few MB and four slow cores' threads at nice 10.
+pub const MAX_VIEWERS: usize = 4;
 /// The fastest a screen is handed over: 50 a second (the frame loop draws 25 to 30).
 const MIN_GAP: Duration = Duration::from_millis(20);
 /// While the screen stands still, it is looked at again only this often.
@@ -52,9 +58,15 @@ const MAX_IN: usize = 1 << 20;
 const WAIT: Duration = Duration::from_millis(10);
 /// The same while screens are made for the viewer.
 const WAIT_ACTIVE: Duration = Duration::from_millis(3);
-/// A ping this often; a viewer that sent nothing for `SILENT` is gone.
+/// The web page is pinged this often (a desktop viewer is not: the protocol has no ping).
 const PING: Duration = Duration::from_secs(20);
-const SILENT: Duration = Duration::from_secs(60);
+/// A viewer that sent nothing for this long is gone, but only when its connection has no keep-alive probes (`Session::kept`):
+/// a still screen is a viewer that says nothing.
+const SILENT: Duration = Duration::from_secs(600);
+/// What a viewer refused for `MAX_VIEWERS` is given to read its reason, and the refusals under way at once.
+const REFUSE_WAIT: Duration = Duration::from_secs(2);
+const MAX_REFUSALS: usize = 4;
+static REFUSING: AtomicUsize = AtomicUsize::new(0);
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Commands waiting for the frame loop at most (`queue`).
 const MAX_CMDS: usize = 64;
@@ -178,9 +190,11 @@ impl Vnc {
         }
         drop(st);
         for s in new {
-            // the server speaks first: nothing is read here. A viewer too many is dropped, which closes it
+            // the server speaks first: nothing is read here
             let _ = s.set_nonblocking(false);
-            self.start(s, None, &[], (cv.w as usize, cv.h as usize));
+            if let Err(Some(s)) = self.start_or_back(s, None, &[], (cv.w as usize, cv.h as usize)) {
+                refuse_in_background(s);
+            }
         }
     }
 
@@ -251,35 +265,33 @@ impl Vnc {
     /// WebSocket frames from there on; none for a desktop viewer, whose connection carries the protocol as it is.
     /// False when there are `MAX_VIEWERS` already or no thread could be started (nothing was answered).
     fn start(&self, s: TcpStream, head: Option<String>, early: &[u8], size: (usize, usize)) -> bool {
+        self.start_or_back(s, head, early, size).is_ok()
+    }
+
+    /// `start`, giving the connection back when there are `MAX_VIEWERS` already (`Err(Some)`, to be refused); `Err(None)`
+    /// when no thread could be started (the connection went with it).
+    fn start_or_back(
+        &self,
+        s: TcpStream,
+        head: Option<String>,
+        early: &[u8],
+        size: (usize, usize),
+    ) -> Result<(), Option<TcpStream>> {
         let mut st = self.sh.lock();
         if st.viewers >= MAX_VIEWERS {
-            return false;
+            return Err(Some(s));
         }
         st.viewers += 1;
-        let now = Instant::now();
         let ws = head.is_some();
-        let sess = Session {
-            sh: self.sh.clone(),
-            s,
-            epoch: st.epoch[ws as usize],
-            ws,
-            ws_in: early.to_vec(),
-            rfb: Rfb::new(size),
-            shadow: None,
-            seen: 0,
-            scratch: Vec::new(),
-            zlib: false,
-            last_rx: now,
-            last_ping: now,
-            updates: 0,
-            bytes: 0,
-            work: Duration::ZERO,
-            started: false,
-        };
+        let kept = crate::net::keep_alive(&s);
+        let sess = Session::new(self.sh.clone(), s, st.epoch[ws as usize], ws, early, size, kept);
         eprintln!("oos-ui: VNC viewer {} of {}", st.viewers, MAX_VIEWERS);
         drop(st);
         // a thread that could not be started drops the session, which takes the viewer off the count again
-        std::thread::Builder::new().name("web-vnc".into()).spawn(move || sess.run(head.unwrap_or_default())).is_ok()
+        match std::thread::Builder::new().name("web-vnc".into()).spawn(move || sess.run(head.unwrap_or_default())) {
+            Ok(_) => Ok(()),
+            Err(_) => Err(None),
+        }
     }
 
     /// Remote services > VNC: the port desktop viewers connect to, open on `port` or closed, which ends its viewers.
@@ -991,10 +1003,76 @@ fn encode_update(
     o
 }
 
+/// Why a viewer beyond `MAX_VIEWERS` is not served.
+const REFUSAL: &str = "Too many viewers: the scope serves 4 at once. Close one and connect again.";
+
+/// A viewer of the port beyond `MAX_VIEWERS` is told in the protocol, from a thread of its own (the frame loop does
+/// not wait for it); at most `MAX_REFUSALS` at once, the others are closed as they were.
+fn refuse_in_background(s: TcpStream) {
+    if REFUSING.fetch_add(1, Ordering::AcqRel) >= MAX_REFUSALS {
+        REFUSING.fetch_sub(1, Ordering::AcqRel);
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("web-vnc-no".into()).spawn(move || {
+        refuse(s);
+        REFUSING.fetch_sub(1, Ordering::AcqRel);
+    });
+    if spawned.is_err() {
+        REFUSING.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// The greeting, the viewer's version, then "no security type" with the reason (RFB 3.7 and 3.8: a count of 0 and a
+/// string; 3.3: a type of 0 and a string). The viewer is given `REFUSE_WAIT` to read it: a connection closed with
+/// input unread is reset, and the reason would be lost.
+fn refuse(mut s: TcpStream) {
+    let end = Instant::now() + REFUSE_WAIT;
+    let _ = s.set_write_timeout(Some(REFUSE_WAIT));
+    if s.write_all(Rfb::HELLO).is_err() {
+        return;
+    }
+    let mut ver = [0u8; 12];
+    let mut got = 0;
+    while got < ver.len() {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() || s.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        match s.read(&mut ver[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
+        }
+    }
+    let mut m = Vec::new();
+    if ver[..got] == *b"RFB 003.003\n" {
+        m.extend_from_slice(&[0, 0, 0, 0]);
+    } else {
+        m.push(0);
+    }
+    m.extend_from_slice(&(REFUSAL.len() as u32).to_be_bytes());
+    m.extend_from_slice(REFUSAL.as_bytes());
+    if s.write_all(&m).is_err() {
+        return;
+    }
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let mut sink = [0u8; 512];
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() || s.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        if matches!(s.read(&mut sink), Ok(0) | Err(_)) {
+            return;
+        }
+    }
+}
+
 /// One viewer: its connection and its thread.
 struct Session {
     sh: Arc<Shared>,
     s: TcpStream,
+    /// the connection has keep-alive probes (`net::keep_alive`): the TCP connection says that the viewer is gone
+    kept: bool,
     epoch: u64,
     /// the protocol comes in WebSocket frames (the web page); else the connection carries it as it is (the port)
     ws: bool,
@@ -1044,6 +1122,58 @@ impl Drop for Session {
 }
 
 impl Session {
+    fn new(
+        sh: Arc<Shared>,
+        s: TcpStream,
+        epoch: u64,
+        ws: bool,
+        early: &[u8],
+        size: (usize, usize),
+        kept: bool,
+    ) -> Session {
+        let now = Instant::now();
+        Session {
+            sh,
+            s,
+            kept,
+            epoch,
+            ws,
+            ws_in: early.to_vec(),
+            rfb: Rfb::new(size),
+            shadow: None,
+            seen: 0,
+            scratch: Vec::new(),
+            zlib: false,
+            last_rx: now,
+            last_ping: now,
+            updates: 0,
+            bytes: 0,
+            work: Duration::ZERO,
+            started: false,
+        }
+    }
+
+    /// The viewer is gone for its silence: only a connection without keep-alive probes is judged by it, and a still
+    /// screen is a viewer that says nothing, so not soon.
+    fn gone(&self) -> bool {
+        !self.kept && self.last_rx.elapsed() > SILENT
+    }
+
+    /// A ping when one is due: the web page answers it. A desktop viewer is sent nothing: the protocol has no ping, and
+    /// an update of nothing would end the request it has open, so the screen's next change would wait for its next
+    /// request (a viewer that asks rarely, or one that named ContinuousUpdates, got changes in bursts).
+    fn ping(&mut self) -> std::io::Result<()> {
+        if self.last_ping.elapsed() <= PING {
+            return Ok(());
+        }
+        self.last_ping = Instant::now();
+        if self.ws {
+            self.s.write_all(&ws_head(9, 0))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Bytes of the protocol to the viewer: one binary WebSocket message, or as they are.
     fn send(&mut self, payload: &[u8]) -> std::io::Result<()> {
         if !self.ws {
@@ -1171,23 +1301,8 @@ impl Session {
                     Err(_) => return,
                 }
             }
-            if !self.pump() || self.last_rx.elapsed() > SILENT {
+            if !self.pump() || self.gone() || self.ping().is_err() {
                 return;
-            }
-            if self.last_ping.elapsed() > PING {
-                self.last_ping = Instant::now();
-                // is the viewer still there? The web page answers a ping. The protocol itself has none: a desktop
-                // viewer whose request is open gets an update of nothing, which it answers with its next request
-                let sent = if self.ws {
-                    self.s.write_all(&ws_head(9, 0))
-                } else if std::mem::take(&mut self.rfb.requested) {
-                    self.send(&[0, 0, 0, 0])
-                } else {
-                    Ok(())
-                };
-                if sent.is_err() {
-                    return;
-                }
             }
             let mut st = self.sh.lock();
             if st.epoch[self.ws as usize] != self.epoch {
@@ -1896,5 +2011,127 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(10), "viewers stay after close");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// A session on one end of a loopback connection, and the other end.
+    fn pair(ws: bool, kept: bool) -> (Session, TcpStream) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        (Session::new(Vnc::new().sh.clone(), s, 0, ws, &[], (96, 64), kept), c)
+    }
+
+    fn nothing_to_read(c: &mut TcpStream) -> bool {
+        c.set_nonblocking(true).unwrap();
+        let r = c.read(&mut [0u8; 1]);
+        c.set_nonblocking(false).unwrap();
+        matches!(r, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+    }
+
+    #[test]
+    fn a_ping_leaves_the_open_request_of_a_desktop_viewer_alone() {
+        let (mut s, mut c) = pair(false, true);
+        s.rfb.requested = true;
+        s.rfb.continuous = true;
+        s.last_ping = Instant::now() - PING - Duration::from_secs(1);
+        s.ping().unwrap();
+        assert!(s.rfb.requested && s.rfb.continuous, "the request stays open");
+        assert!(nothing_to_read(&mut c), "nothing is sent to a desktop viewer");
+        // not due yet: nothing either way
+        let (mut w, mut cw) = pair(true, true);
+        w.ping().unwrap();
+        assert!(nothing_to_read(&mut cw));
+        // the web page gets a ping frame when one is due
+        w.last_ping = Instant::now() - PING - Duration::from_secs(1);
+        w.ping().unwrap();
+        let mut f = [0u8; 2];
+        cw.read_exact(&mut f).unwrap();
+        assert_eq!(f, [0x89, 0]);
+    }
+
+    #[test]
+    fn only_a_connection_without_probes_is_given_up_for_its_silence() {
+        let (mut kept, _c1) = pair(false, true);
+        let (mut bare, _c2) = pair(false, false);
+        assert!(!kept.gone() && !bare.gone());
+        let long_ago = Instant::now() - SILENT - Duration::from_secs(1);
+        (kept.last_rx, bare.last_rx) = (long_ago, long_ago);
+        assert!(!kept.gone(), "a quiet viewer on a probed connection stays");
+        assert!(bare.gone());
+        bare.last_rx = Instant::now() - Duration::from_secs(120);
+        assert!(!bare.gone(), "two minutes of a still screen are no reason");
+    }
+
+    #[test]
+    fn keep_alive_is_set_where_the_system_has_probes() {
+        let (s, _c) = pair(false, false);
+        // the scope's Linux takes all four options; the desktop builds set none and keep the silence limit
+        assert_eq!(crate::net::keep_alive(&s.s), cfg!(any(target_os = "linux", target_os = "android")));
+    }
+
+    /// What a refused viewer reads: the greeting, then (answering with `ver`) the reason in the form of that version.
+    fn refused(ver: &[u8; 12]) -> Vec<u8> {
+        let (s, mut c) = pair(false, false);
+        let t = std::thread::spawn(move || refuse(s.s.try_clone().unwrap()));
+        let mut hello = [0u8; 12];
+        c.read_exact(&mut hello).unwrap();
+        assert_eq!(&hello, Rfb::HELLO);
+        c.write_all(ver).unwrap();
+        let mut all = Vec::new();
+        c.read_to_end(&mut all).unwrap();
+        t.join().unwrap();
+        all
+    }
+
+    #[test]
+    fn a_refused_viewer_is_told_why() {
+        let a = refused(b"RFB 003.008\n");
+        assert_eq!(a[0], 0, "no security types");
+        assert_eq!(u32::from_be_bytes(a[1..5].try_into().unwrap()) as usize, REFUSAL.len());
+        assert_eq!(&a[5..], REFUSAL.as_bytes());
+        let a = refused(b"RFB 003.003\n");
+        assert_eq!(a[..4], [0, 0, 0, 0], "connection failed");
+        assert_eq!(&a[8..], REFUSAL.as_bytes());
+    }
+
+    #[test]
+    fn a_viewer_beyond_the_limit_on_the_port_is_refused_not_dropped() {
+        let vnc = Vnc::new();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let addr = l.local_addr().unwrap();
+        vnc.sh.lock().listener = Some(l);
+        let cv = Canvas::new(96, 64);
+        let mut viewers = Vec::new();
+        for _ in 0..MAX_VIEWERS {
+            viewers.push(TcpStream::connect(addr).unwrap());
+            let t = Instant::now();
+            while vnc.viewers() < viewers.len() {
+                assert!(t.elapsed() < Duration::from_secs(10), "no viewer");
+                vnc.tick(&cv);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let mut late = TcpStream::connect(addr).unwrap();
+        late.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let t = Instant::now();
+        let mut hello = [0u8; 12];
+        late.set_nonblocking(true).unwrap();
+        loop {
+            vnc.tick(&cv);
+            if late.peek(&mut hello).is_ok_and(|n| n == 12) {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(10), "no greeting");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        late.set_nonblocking(false).unwrap();
+        late.read_exact(&mut hello).unwrap();
+        assert_eq!(&hello, Rfb::HELLO);
+        late.write_all(Rfb::HELLO).unwrap();
+        let mut all = Vec::new();
+        late.read_to_end(&mut all).unwrap();
+        assert_eq!(&all[5..], REFUSAL.as_bytes());
+        assert_eq!(vnc.viewers(), MAX_VIEWERS, "the refused one is no viewer");
     }
 }

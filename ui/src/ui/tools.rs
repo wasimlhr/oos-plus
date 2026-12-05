@@ -612,20 +612,29 @@ impl Ui {
     }
 
     /// Sets a shared level (percent 1..99 or volts). False when the value would break low < mid < high.
-    pub(super) fn meas_level_set(&mut self, it: Item, v: f64) -> bool {
-        if !v.is_finite() { return false; }
+    /// Sets one reference level; the error names the rule the value broke (LOW below MID below HIGH, and the range).
+    pub(super) fn meas_level_set(&mut self, it: Item, v: f64) -> Result<(), String> {
+        if !v.is_finite() { return Err("not a number".into()); }
         let absolute = self.m.meas_lv.absolute;
         if it == Item::MeasHyst {
-            if absolute { if v <= 0.0 { return false; } self.m.meas_lv.vhyst = v; }
-            else { if !(1.0..=50.0).contains(&v) { return false; } self.m.meas_lv.hyst = v / 100.0; }
+            if absolute { if v <= 0.0 { return Err("the hysteresis in volts is above 0".into()); } self.m.meas_lv.vhyst = v; }
+            else { if !(1.0..=50.0).contains(&v) { return Err("the hysteresis is 1 to 50 percent".into()); } self.m.meas_lv.hyst = v / 100.0; }
             self.measure_last();
-            return true;
+            return Ok(());
         }
         let (fall, i) = level_slot(it);
         let mut t = if absolute { if fall { self.m.meas_lv.fall_volts } else { self.m.meas_lv.volts } }
             else if fall { self.m.meas_lv.fall } else { [self.m.meas_lpct, self.m.meas_lv.mid, self.m.meas_hpct] };
+        let old = t;
         t[i] = if absolute { v } else { v / 100.0 };
-        if !(t[0] < t[1] && t[1] < t[2] && (absolute || (t[0] >= 0.01 && t[2] <= 0.99))) { return false; }
+        if !(t[0] < t[1] && t[1] < t[2]) {
+            // the levels keep their order: name the neighbour the new value ran into, with its value
+            let (name, unit, scale) = (["LOW", "MID", "HIGH"], if absolute { " V" } else { " %" }, if absolute { 1.0 } else { 100.0 });
+            let (rule, by) = if i > 0 && !(t[i - 1] < t[i]) { (format!("{} must be above {}", name[i], name[i - 1]), i - 1) }
+                else { (format!("{} must be below {}", name[i], name[i + 1]), i + 1) };
+            return Err(format!("{rule} (now {}{unit})", (old[by] * scale * 1e6).round() / 1e6));
+        }
+        if !absolute && !(t[0] >= 0.01 && t[2] <= 0.99) { return Err("the percent levels are 1 to 99".into()); }
         if absolute {
             if fall { self.m.meas_lv.fall_volts = t } else { self.m.meas_lv.volts = t }
         } else if fall {
@@ -635,7 +644,7 @@ impl Ui {
             if i != 1 { self.m.meas_lv.custom = true; }
         }
         self.measure_last();
-        true
+        Ok(())
     }
 
     /// `:MEASure:LEVel:...`: the shared reference levels of the measurements. TYPE PERCent|VOLTs, PRESet 10/90|20/80|CUSTom,
@@ -668,7 +677,9 @@ impl Ui {
         if let Some(it) = level {
             if query { return t(&format!("{}", self.meas_level_get(it))); }
             let Some(v) = a.parse::<f64>().ok() else { return bad() };
-            if !self.meas_level_set(it, v) { return bad(); }
+            if let Err(why) = self.meas_level_set(it, v) {
+                return Err(format!("-224,\"Illegal parameter value\" {}: {}", arg.trim(), why));
+            }
             self.mark_changed();
             return Ok(None);
         }

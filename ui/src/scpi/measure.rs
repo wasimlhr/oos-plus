@@ -21,7 +21,9 @@ const MEAS_ITEMS: &[(&str, &str, Meas)] = &[
     ("VMIN", "VMIN", Meas::Vmin),
     ("VAVG", "VAVG", Meas::Vavg),
     ("VRMS", "VRMS", Meas::Vrms),
+    ("RMS", "VRMS", Meas::Vrms),
     ("VAMP", "VAMP", Meas::Vamp),
+    ("AMPLitude", "VAMP", Meas::Vamp),
     ("FREQuency", "FREQUENCY", Meas::Freq),
     ("PERiod", "PERIOD", Meas::Period),
     ("RTIMe", "RTIME", Meas::Rise),
@@ -92,6 +94,55 @@ const MEAS_ITEMS: &[(&str, &str, Meas)] = &[
     ("UIWTD", "UIWTD", Meas::UiWtd),
     ("FOLD", "FOLD", Meas::FoldRms),
 ];
+
+/// Words that name a measurement without being one of its spellings, and the item meant: the hint of the error.
+const ITEM_WORDS: &[(&str, &str)] = &[
+    ("PKPK", "VPP"),
+    ("PEAK", "VPP"),
+    ("MEAN", "VAVG"),
+    ("AVERAGE", "VAVG"),
+    ("RISE", "RTIME"),
+    ("FALL", "FTIME"),
+    ("DUTY", "PDUTY"),
+    ("WIDTH", "PWIDTH"),
+    ("SLEW", "PSLEW"),
+    ("STDDEV", "SDEVIATION"),
+];
+
+/// The error of an item that is none: it names the item meant when one is close, so a caller need not guess again.
+fn unknown_item(item: &str) -> String {
+    let word = item.to_ascii_uppercase();
+    let tokens: Vec<&str> = measurement_items().into_iter().map(|(t, _)| t).collect();
+    let near = ITEM_WORDS
+        .iter()
+        .find(|(w, _)| *w == word)
+        .map(|(_, t)| *t)
+        .or_else(|| tokens.iter().copied().find(|t| word.len() >= 3 && (t.contains(&*word) || word.contains(t))))
+        .or_else(|| {
+            let best = tokens.iter().map(|t| (distance(&word, t), *t)).min_by_key(|(d, _)| *d)?;
+            (best.0 <= 2).then_some(best.1)
+        });
+    match near {
+        Some(t) => format!("-224,\"Illegal parameter value; {item} is not a measurement item, nearest {t}\""),
+        None => format!("-224,\"Illegal parameter value; {item} is not a measurement item (VPP, VAMP, VRMS, ...)\""),
+    }
+}
+
+/// The edit distance of two words: how many letters to insert, remove or change.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let here = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(here + 1);
+            prev = here;
+        }
+    }
+    row[b.len()]
+}
 
 /// Channel-pair rows, in the same order as the Measure menu (`PAIRS`).
 const PAIR_ITEMS: &[(&str, &str, usize)] = &[
@@ -672,7 +723,7 @@ impl Scpi {
             let Some(b) = source(self, ui, parts.next(), ui.meas_source_b()) else { return t("9.9E37") };
             (ui.pair_has_row(k, a, b), ui.pair_remote_stat(k, a, b))
         } else {
-            self.push_err(format!("-224,\"Illegal parameter value\" {}", item));
+            self.push_err(unknown_item(item));
             return t("9.9E37");
         };
         if !row && kind != 2 && kind != 5 {
@@ -736,7 +787,7 @@ impl Scpi {
             }
             return Some(RowKey::Pair(k, a, b));
         }
-        self.push_err(format!("-224,\"Illegal parameter value\" {}", item));
+        self.push_err(unknown_item(item));
         None
     }
 
@@ -830,7 +881,7 @@ impl Scpi {
             // a math channel is not a measurement source of the screen: the item is taken over its whole record
             return match meas_kind(item) {
                 Some(kind) => t(&shown(ui.fact_meas_math(kind, k))),
-                None => { self.push_err("-224,\"Illegal parameter value\"".into()); t("9.9E37") }
+                None => { self.push_err(unknown_item(item)); t("9.9E37") }
             };
         }
         let src = match word {
@@ -851,7 +902,7 @@ impl Scpi {
             let Some(b) = self.named_source(word) else { return t("9.9E37") };
             return t(&e(ui.pair_at(k, src, b)));
         }
-        self.push_err("-224,\"Illegal parameter value\"".into());
+        self.push_err(unknown_item(item));
         t("9.9E37")
     }
 

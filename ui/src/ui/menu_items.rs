@@ -452,7 +452,8 @@ impl Ui {
         // System > Features: what is left out is not offered
         let ana: Vec<Item> = analysers::ANALYSERS
             .iter()
-            .flat_map(|a| a.start())
+            // a page that is not listed keeps its other entries (Identify beside the Bandwidth test) but not its own
+            .flat_map(|a| a.start().into_iter().filter(move |it| a.listed() || *it != Open(a.menu())))
             .filter(|it| !matches!(it, Open(m) if self.menu_left_out(*m)))
             .collect();
         // the generator page only on models with one (S models), the LA only with the port

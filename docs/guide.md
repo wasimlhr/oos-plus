@@ -220,7 +220,8 @@ For how the hardware works, see the [hardware overview](https://dekajoule.github
   sweep start on a sync output
 - External generator page: model, connection, what the generator says it is, and a sine switched on from the scope
 - Identify: names a signal and sets up a trigger and decoder for it
-- Bandwidth test: rise time, overshoot and magnitude response from a fast edge
+- Bandwidth test (not in the menus; `:BANDwidth:STATe 1` over SCPI): rise time, overshoot and magnitude response
+  from a fast edge, see [bandwidth-test.md](bandwidth-test.md)
 
 **Logic analyser** (models with an LA port, PLA2216 probe)
 - D0..D15, hardware trigger on the digital lines, also in roll and scan mode. Thresholds are set as under stock, but on the unit tested so far neither system changes the level the lines switch at
@@ -825,8 +826,9 @@ no channel's colour, so two searches of one channel are told apart), and the pla
 Every search has a badge in the top bar, in its colour, between a previous and a next button. One search is the
 selected one: its badge is the bright one and names its type and its count (`2 Pulse · 31999`), the others say their
 number and count (`1 · 64000`); previous and next walk the events of the selected search. A tap on a badge selects its
-search and opens the Search sheet for it, a tap on the badge of the selected search closes the sheet again. The badges
-share the room the one count had: the selected badge says less (the count as a number, then no type) before the bar
+search and opens the Search sheet for it, a tap on the badge of the selected search closes the sheet again. While the
+event list is open a tap on another badge only selects its search: the list shows its events and no sheet covers it.
+The badges share the room the one count had: the selected badge says less (the count as a number, then no type) before the bar
 shortens the names of its buttons, and a count of a part of the record keeps saying so.
 The row **Marks** on the sheet's second tab hides the marks of a search and shows them again: a hidden search keeps
 its events, its count, its badge (dim) and its list, and previous and next go on. The sheet's row **Search** selects a search too; under it are the type, the source,
@@ -870,7 +872,7 @@ move the insertion point, a tap into the entry puts it there; typing and Delete 
 **Generator.** Tap the frequency in the generator window for a keypad with units; the limits apply by themselves. The - and
 + buttons step it. Changes inside one amplitude range take effect at once and keep the output running.
 
-**Analysers.** Menu > Analysers holds Spectrum, Eye / jitter, Power analysis, Bode and the bandwidth test. Eye/Jitter
+**Analysers.** Menu > Analysers holds Spectrum, Eye / jitter, Power analysis and Bode. Eye/Jitter
 opens as a full analysis page with optional side or lower panes and has source/rate settings and Close in its pane header. Other analyser views
 use the button with three dots at the top right for Exit and Settings.
 
@@ -960,12 +962,14 @@ scope's frame loop, only of a changed screen, up to 20 a second (about 13 reach 
 each new picture as soon as it is made, and while the screen stands still it gets "not modified" instead. The scope's
 own screen does not slow down for it. Pause stops the pictures, and a tab in the background stops them too. The Update link leads to the update page.
 
-**Files.** Setups are kept on OOS's own persistent area `/oos` and survive a power cycle. Screenshots and CSV files go to
-a USB stick in the front port (FAT32, exFAT or ext4), into the folder `OOS`, and can be pulled whenever nothing is being
-saved. Reference > Load file lists the waveform files of the stick wherever they lie, three folders deep; the scope has
-no file manager. Without a stick they go to `/tmp/oos`, which is in RAM and lost at power-off, unless you set another
-directory
-with `--store-dir`. The web remote saves them to your computer too. `/oos` holds 16 MiB for calibration and settings.
+**Files.** Your files are kept on the card's `userdata` partition, in `/data/oos`, and survive a power cycle: setups,
+reference files, masks and named sessions in `/data/oos/setups`, and screenshots, waveforms and tables in
+`/data/oos/files` ([ADR 0093](adr/system/0093-the-users-files-are-kept-on-the-userdata-partition.md)). With a USB stick
+in the front port (FAT32, exFAT or ext4) screenshots and CSV files go to the stick instead, into the folder `OOS`, and
+it can be pulled whenever nothing is being saved. Reference > Load file lists the waveform files of the stick wherever
+they lie, three folders deep; the scope has no file manager. `--store-dir` sets another directory. The web remote saves
+them to your computer too. `/oos` (16 MiB) holds only the system's files: calibration, settings, keys and the update
+state; a save into it is refused.
 
 **File names.** A row of the Storage menu that saves (a session, a waveform, a screenshot, the fast-frame history, a
 setup to a file, the setup as SCPI) opens the keyboard with the next free name in it: OK takes it, or type your own,

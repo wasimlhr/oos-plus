@@ -3,7 +3,7 @@
   "software": "oos-ui 0.2.3",
   "version": "0.2.3",
   "edition": "December 2026",
-  "date": "1 December 2026",
+  "date": "4 December 2026",
   "dialect": "Rigol DHO800/DHO900 subset with OOS extensions",
   "commands_chapter": 3
  },
@@ -1439,6 +1439,7 @@
      ],
      "remarks": [
       "- Comma-separated seconds: the trigger time of each recorded hardware segment since the first one, `9.9E37` for a segment without a time stamp; empty before segments are recorded.",
+      "- Only hardware segments carry times (`:ACQuire:SEGMents:HARDware ON` before `:RUN`): with segments of the software history the answer stays empty.",
       "- Not verified on a unit.",
       "- Origin: OOS extension"
      ],
@@ -1831,7 +1832,7 @@
      ],
      "remarks": [
       "- Menu equivalent: the red Clipping note in the plot.",
-      "- `1` while the record on screen reaches the end of the ADC range on this channel (4.35 divisions above or below the middle of the screen), else `0`.",
+      "- `1` while the record on screen reaches the end of the ADC range on this channel (4.37 divisions above or below the middle of the screen), else `0`.",
       "- `0` for a channel that is off.",
       "- Origin: OOS extension"
      ],
@@ -5280,7 +5281,7 @@
       [
        "<value>",
        "Text",
-       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`).",
+       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule.",
        "10"
       ]
      ],
@@ -5299,7 +5300,7 @@
       [
        "<value>",
        "Text",
-       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`).",
+       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule.",
        "50"
       ]
      ],
@@ -5318,7 +5319,7 @@
       [
        "<value>",
        "Text",
-       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`).",
+       "Reference level, percent or volts (by `:MEASure:LEVel:TYPE`); LOW stays below MID and MID below HIGH, and a value that breaks that is refused with `-224` naming the rule.",
        "90"
       ]
      ],
@@ -5543,7 +5544,7 @@
      "h": "Items"
     },
     {
-     "p": "The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`."
+     "p": "The canonical long spellings are accepted case-insensitively, as is the short form of the mixed-case spelling (for example `FREQ`, `RTIM`, `PWID`). The strip and readout print the canonical spelling. Aliases: `AMPLitude` = `VAMP`, `RMS` = `VRMS`, `CYCAmp` = `CAMP`, `CYCPP` = `CPP`, `UI` = `ESTUI`, `LINSLOPE` = `LSLO`, `LININT` = `LINT`, `L0` to `L3` = `PAM0` to `PAM3`, `ONES` = `BITS`. A word that is no item is refused with `-224` and its text names the nearest item (`MAX is not a measurement item, nearest VMAX`), or a few items when none is close."
     },
     {
      "p": "### Standard measurement items"
@@ -7430,7 +7431,7 @@
    "title": "Search (mark events)",
    "intro": [
     {
-     "p": "Mark the events of a trigger-like condition and walk through them. The first set of a source, level or slope adds Search 1 like the Add rail does. Studio has up to three searches: `:SEARch<n>:...` with `<n>` 1 to 3 is Search n, and without a number the command is of Search 1 (`STATe` and `MODE` are the same with any number; `VALue` takes none). The first set of `:SEARch2:EDGE:SOURce` adds Search 2; `:SEARch2:EVENt` goes to an event of Search 2 and makes it the selected search of the screen, the other commands leave the screen's choice alone. A search of Studio is of one of seven types, `EDGE`, `PULSe`, `SLOPe`, `TIMeout`, `RUNT`, `WINDow` and `BUS`, with the settings the trigger has for that type under the same names (`:SEARch:PULSe:WHEN` as `:TRIGger:PULSe:WHEN`). A `BUS` search has no source and no levels: it marks the packets of the active decoder (the one the Decode menu edits, which must be on) that the bus trigger's condition accepts, at the end of each packet, found by the decoder's own `ModuleInfo::trigger_match` (a frame, an ID or address, data, an error); `:SEARch:BUS:WHEN` and `:SEARch:BUS:VALue` are `:TRIGger:BUS:WHEN` and `:TRIGger:BUS:VALue`. A search has one set of settings, as the trigger has: a set under a type makes the search of that type, a query answers the setting whatever the type is, and `:SEARch:MODE` changes the type alone. The events are found in the samples by the software trigger, with a hysteresis of a tenth of a division. The events of the decoders have their own commands in decode."
+     "p": "Mark the events of a trigger-like condition and walk through them. The first set of a source, level or slope adds Search 1 like the Add rail does. Studio has up to three searches: `:SEARch<n>:...` with `<n>` 1 to 3 is Search n, and without a number the command is of Search 1 (`STATe` and `MODE` are the same with any number; `VALue` takes none). The first set of `:SEARch2:EDGE:SOURce` adds Search 2; `:SEARch2:EVENt` goes to an event of Search 2 and `:SEARch2:TABLe ON` shows its event list, and both make it the selected search of the screen; the other commands leave the screen's choice alone. A search of Studio is of one of seven types, `EDGE`, `PULSe`, `SLOPe`, `TIMeout`, `RUNT`, `WINDow` and `BUS`, with the settings the trigger has for that type under the same names (`:SEARch:PULSe:WHEN` as `:TRIGger:PULSe:WHEN`). A `BUS` search has no source and no levels: it marks the packets of the active decoder (the one the Decode menu edits, which must be on) that the bus trigger's condition accepts, at the end of each packet, found by the decoder's own `ModuleInfo::trigger_match` (a frame, an ID or address, data, an error); `:SEARch:BUS:WHEN` and `:SEARch:BUS:VALue` are `:TRIGger:BUS:WHEN` and `:TRIGger:BUS:VALue`. A search has one set of settings, as the trigger has: a set under a type makes the search of that type, a query answers the setting whatever the type is, and `:SEARch:MODE` changes the type alone. The events are found in the samples by the software trigger, with a hysteresis of a tenth of a division. The events of the decoders have their own commands in decode."
     },
     {
      "p": "Menu location: Decode and bus > Mark events, Search (type, source, slope or polarity, levels, 50 %, time condition, from / to trigger, event, event list, save events, remove)."
@@ -8220,6 +8221,30 @@
       "- Menu equivalent: Decode and bus > Event list.",
       "- Origin: name not verified against the DHO guide"
      ]
+    },
+    {
+     "header": ":SEARch:TABLe",
+     "set": ":SEARch:TABLe <value>",
+     "query": ":SEARch:TABLe?",
+     "desc": "Opens or closes the list of the events a search found (the event table) on the screen, beside the waveform.",
+     "related": [
+      ":SEARch:DATA",
+      ":TABLe:DATA",
+      ":DOCK:MOVE"
+     ],
+     "params": [
+      [
+       "<value>",
+       "Text",
+       "`ON` / `1` shows the event list of the search on the screen (docked in Studio as `TABL`, see `:DOCK`), `OFF` / `0` closes it; the list is of the selected search. Without a search `ON` is refused",
+       "0"
+      ]
+     ],
+     "remarks": [
+      "- Menu equivalent: Search > Event list.",
+      "- Origin: fork command; name not verified against the DHO guide"
+     ],
+     "returns": "On a freshly started default model the query returns `0`."
     },
     {
      "header": ":SEARch:SAVE",
@@ -10627,13 +10652,47 @@
     {
      "header": ":SPECtrum:RBW:ACTual",
      "query": ":SPECtrum:RBW:ACTual?",
-     "desc": "The resolution bandwidth, Hz, of the spectrum of the record now: the one the page shows while it is on the screen, else computed for the query from the page's settings (without the transform); `9.9E37` without a record. The record on the screen limits how fine it can be, so it can be coarser than `:SPECtrum:RBW` asks for: make the time base slower for a finer one.",
+     "desc": "The resolution bandwidth, Hz, of the spectrum of the record now: the one the page shows while it is on the screen, else computed for the query from the page's settings (without the transform); `9.9E37` without a record. The record on the screen limits how fine it can be, so it can be coarser than `:SPECtrum:RBW` asks for: make the time base slower for a finer one: a longer record does not help once the window is 131072 samples, the longest it takes.",
      "remarks": [
       "- Menu equivalent: Spectrum > RBW in the title of the plot.",
       "- Origin: OOS extension"
      ],
      "ext": true,
      "example": ":SPECtrum:RBW:ACTual?    /*The query returns 1.000000E+03.*/"
+    },
+    {
+     "header": ":SPECtrum:CENTer:ACTual",
+     "query": ":SPECtrum:CENTer:ACTual?",
+     "desc": "Which centre frequency the spectrum is really drawn around, when the span was left automatic or the peak list seems to reach outside the span set.",
+     "related": [
+      ":SPECtrum:CENTer",
+      ":SPECtrum:SPAN:ACTual",
+      ":SPECtrum:PEAK:LIST"
+     ],
+     "remarks": [
+      "- Menu equivalent: Spectrum > the axis of the plot.",
+      "- The centre frequency, Hz, of the band the spectrum of the record now shows: the page's while it is on the screen, else computed for the query from the page's settings; `9.9E37` without a record.",
+      "- It differs from `:SPECtrum:CENTer` where the span is left to the signal or does not fit under half the sample rate.",
+      "- Read it with `:SPECtrum:SPAN:ACTual?` before trusting that `:SPECtrum:PEAK:LIST?` lines lie inside a span set.",
+      "- Origin: OOS extension"
+     ],
+     "ext": true
+    },
+    {
+     "header": ":SPECtrum:SPAN:ACTual",
+     "query": ":SPECtrum:SPAN:ACTual?",
+     "desc": "Which span the spectrum is really drawn over, as opposed to the span set (0 is automatic).",
+     "related": [
+      ":SPECtrum:SPAN",
+      ":SPECtrum:CENTer:ACTual",
+      ":SPECtrum:RBW:ACTual"
+     ],
+     "remarks": [
+      "- Menu equivalent: Spectrum > the axis of the plot.",
+      "- The span, Hz, of the band the spectrum of the record now shows (see `:SPECtrum:CENTer:ACTual`); `9.9E37` without a record.",
+      "- Origin: OOS extension"
+     ],
+     "ext": true
     },
     {
      "header": ":SPECtrum:WINDow",
@@ -10816,7 +10875,7 @@
      "h": "Examples"
     },
     {
-     "p": "Centre, span and resolution bandwidth. `:SPECtrum:RBW:ACTual?` answers the RBW the page computed with, which is coarser than the one asked for when the record on the screen is short."
+     "p": "Centre, span and resolution bandwidth. `:SPECtrum:RBW:ACTual?` answers the RBW the page computed with, which is coarser than the one asked for when the record on the screen is short. `:SPECtrum:CENTer:ACTual?` and `:SPECtrum:SPAN:ACTual?` answer the band it computed for, which is not what `:SPECtrum:SPAN` reads back while the span is 0 (left to the signal)."
     },
     {
      "pre": ":SPECtrum:SOURce CHAN1\n:SPECtrum:CENTer 1e6\n:SPECtrum:SPAN 2e6\n:SPECtrum:RBW 1e3\n:SPECtrum:CENTer?                      -> 1.000000E+06\n:SPECtrum:SPAN?                        -> 2.000000E+06\n:SPECtrum:RBW:ACTual?                  -> 1.000000E+03"
@@ -12534,6 +12593,36 @@
       "- Origin: OOS extension. The same settings as `:EXTGen:LINK` and `:EXTGen:ADDRess`."
      ],
      "returns": "On a freshly started default model the query returns `192.168.1.100:5555`.",
+     "ext": true
+    }
+   ],
+   "after": []
+  },
+  {
+   "title": "Bode and bandwidth test: Bode figures",
+   "intro": [],
+   "commands": [
+    {
+     "header": ":BODE:ITEM",
+     "query": ":BODE:ITEM? <item>",
+     "desc": "Reads a number off the Bode sweep on the page: the -3 dB corner frequency, the gain at both ends of the sweep, the peak above the start, and the phase and gain margin of a loop.",
+     "related": [
+      ":BODE:DATA",
+      ":BODE:RUN",
+      ":BODE:MODE"
+     ],
+     "params": [
+      [
+       "<item>",
+       "Text",
+       "`START`, `END`, `PEAK`, `PEAKF`, `FC`, `PM`, `PMF`, `GM`, `GMF`. Gains in dB (an impedance sweep's Vout/Vin in dB too) and frequencies in Hz, whatever `:BODE:UNIT` shows; they are read off the points on the page, so off those so far while a sweep runs. `START` and `END` are the gain at the lowest and the highest frequency. `PEAK` is the highest gain above `START` (0 when nothing rises above it) and `PEAKF` where it is. `FC` is the frequency at which the gain, after the peak, first falls 3.01 dB below `START`, interpolated on log frequency; a high-pass has none. `PM` (degrees) and `GM` (dB) are the phase and gain margin of an open loop, `PMF` and `GMF` where they are, in the Loop mode only. `9.9E37` when the sweep has no such figure (no points yet, the gain never falls by 3 dB, no crossing); an unknown item is error -224.",
+       "—"
+      ]
+     ],
+     "remarks": [
+      "- The items are listed in Appendix D.",
+      "- Origin: OOS extension"
+     ],
      "ext": true
     }
    ],
@@ -15109,7 +15198,7 @@
    "title": "Save and load",
    "intro": [
     {
-     "p": "Save and load setups, waveforms, screenshots and the fast-frame history, and fetch what was saved. A relative path of a save is taken in the save folder. The save folder is the USB stick when one is in (`:SAVE:DESTination`), else the scope's local folder, which is in memory and empty again after a power cycle: fetch a file with `:MMEMory:DATA?` or save to a stick to keep it. Setup slots are kept on the card. `*SAV` and `*RCL` (see common) and the setup block `:SYSTem:SETup` (see system) are the same setup files."
+     "p": "Save and load setups, waveforms, screenshots and the fast-frame history, and fetch what was saved. A relative path of a save is taken in the save folder. The save folder is the USB stick when one is in (`:SAVE:DESTination`), else the scope's local folder, `/data/oos/files` on the card, which keeps its files over a power cycle (in memory, and empty again after one, on a card without the `userdata` partition). Setup slots, the files of the reference slots and masks, and a session saved under a name without a folder are kept on the card, in `/data/oos/setups` on the stock `userdata` partition (ADR 0093); OOS's own partition `/oos` takes no file of a save command (the save is refused and says why). `*SAV` and `*RCL` (see common) and the setup block `:SYSTem:SETup` (see system) are the same setup files."
     },
     {
      "p": "Menu location: Storage (Save to, Setup slot, Save setup, Recall setup, Save setup to file, Load setup from file, Save waveform, Fast-frame save / load, Save session, Load session, Save screenshot, Save setup as SCPI, SCPI recorder, Run SCPI file). Save setup as SCPI writes the lines of `:SYSTem:SETup:SCPI?` to a file. SCPI recorder writes what is set at the scope as commands while it is on and saves them as a file when it is switched off (`:SYSTem:RECorder:STATe`). Run SCPI file runs a file of commands on this scope: a recording, a setup saved as commands, or lines written by hand. The scope lists the `.scpi` files where Storage saves, the newest first; the desktop app asks with its Open dialog. The lines are run like a client's, one command a frame; a line that waits for an operation (`*OPC?`) is waited for, for at most 30 s; comment lines (`#`) are no commands. While a file runs the row reads Stop SCPI file. At the end the screen says how many commands were run, and the first one that was refused if any was; those errors do not reach a client: its error queue, event status and last error are as they were. A file sets the scope up, runs it and saves into the save folder, and no more (ADR 0033): refused from a file, and said as refused with -203, are a command with `CONFIRM` (the word would be the author's and not yours), every `:UI:` command that is not a query (a file does not press the screen), every `:SYSTem:` command that is not a query except `:SYSTem:SET`, `:SYSTem:SETup` and the ones a setup is written with (`:SYSTem:LOCK`, `:SYSTem:AOUTput`, `:SYSTem:PIPeline`, `:SYSTem:LOG:INTerval`), `:CALibrate:STARt`, `:MMEMory:DELete`, and a save or load whose file name is an absolute path or steps up with `..`: a file names files of the save folder. The rest of the file runs. A file saved by an editor with a byte order mark, or with CR LF or CR line ends, runs; a link or anything else that is not a regular file is not read. There is no command for this row: a client sends the lines itself."
@@ -15170,7 +15259,7 @@
       [
        "[\"path\"]",
        "Text",
-       "Save the current slot, or `\"path\"`.",
+       "Save the current slot, or `\"path\"`; a write that fails or is refused (a path in `/oos`) is -250 with the reason.",
        "—"
       ]
      ],

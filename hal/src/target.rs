@@ -31,6 +31,8 @@ pub struct Layout {
     /// the OOS data partition
     pub oosdata_lba: u64,
     pub oosdata_sectors: u64,
+    /// the stock `userdata` partition to the end of the card: OOS keeps the user's files in a folder of it (ADR 0093)
+    pub userdata_lba: u64,
     /// everything in front of the partitions the first install saves on its own
     pub head_sectors: u64,
     /// the part of `boot` the loader needs, also the size of the stock copy
@@ -188,6 +190,7 @@ mod tests {
             ("OOS_IMAGE_SECTORS", l.image_sectors),
             ("OOS_OOSDATA_LBA", l.oosdata_lba),
             ("OOS_OOSDATA_SECTORS", l.oosdata_sectors),
+            ("OOS_USERDATA_LBA", l.userdata_lba),
             ("OOS_BOOT_SECTORS", l.boot_bytes as u64 / 512),
         ] {
             assert_eq!(n(k), v, "{}: {}", t.name, k);
@@ -200,8 +203,13 @@ mod tests {
         file.sort_unstable();
         code.sort_unstable();
         assert_eq!(file, code, "{}: OOS_PARM_MARKS and Target::parm_marks", t.name);
-        // the kernel gets the data partition from the command line
-        let part = format!("blkdevparts=mmcblk0:{}M@{}M(oosdata)", l.oosdata_sectors / 2048, l.oosdata_lba / 2048);
+        // the kernel gets the data partition and `userdata` (to the end of the card) from the command line
+        let part = format!(
+            "blkdevparts=mmcblk0:{}M@{}M(oosdata),-@{}M(userdata)",
+            l.oosdata_sectors / 2048,
+            l.oosdata_lba / 2048,
+            l.userdata_lba / 2048
+        );
         assert!(f["OOS_BOOTARGS"].contains(&part), "{}", f["OOS_BOOTARGS"]);
     }
 

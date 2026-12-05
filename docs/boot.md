@@ -41,7 +41,7 @@ the unit against a card image: the IDB, vendor storage, `uboot` through `backup`
 | 5038144 | 0x2000 | 4 MiB | `baseparamer` |
 | 5046336 | 0x400 | 512 KiB | `frp` |
 | 5047360 | 0xFA000 | 500 MiB | `rigol` (ext4, `/rigol`: app files, FPGA images, calibration in `/rigol/data`) |
-| 6299648 | rest | ~26.8 GiB on 32 GB | `userdata` (ext4, `/data`) |
+| 6299648 | rest | ~26.8 GiB on 32 GB | `userdata` (ext4, `/data`); OOS mounts it at `/data` and keeps the user's files in `/data/oos` (ADR 0093) |
 
 Kernel command line words added by the stock loader: `storagemedia=sd androidboot.oem_unlocked=0
 uboot_logo=0x02000000@0xf5c00000 loader.timestamp=<build time> SecureBootCheckOk=0`;

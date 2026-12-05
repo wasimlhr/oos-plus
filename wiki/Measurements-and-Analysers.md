@@ -195,10 +195,14 @@ see [[SCPI and VXI-11]].
 
 ## Analysers
 
-**Menu > Analysers** holds Spectrum, Eye / jitter, Power analysis, Bode, the bandwidth test, Magnetic, Inverter and
+**Menu > Analysers** holds Spectrum, Eye / jitter, Power analysis, Bode, Magnetic, Inverter and
 Double pulse. They replace the waveform. **Eye / jitter** opens as a full analysis page with optional side or lower
 panes; its source and rate settings and **Close** are in its pane header. The other analyser views have three dots
 at the top right, which lead to **Exit**, **Settings** and what fits the view.
+
+In Studio the first analyser opens as a window beside the waveform. Once you close it (its X, **Exit**, or
+`:VIEW SCOPE`), the next one opens in the waveform's place with the waveform as a tab behind it, so the screen is not
+split again; drag the tab out to put it beside the waveform once more.
 
 If the source of an analyser is switched off, choose another one in its Settings. From 0.1.1 on it takes the first channel that is on by itself.
 
@@ -211,6 +215,12 @@ sweep has points, **Save CSV** in the Bode menu writes them where **Storage > Sa
 frequency in Hz, gain in dB (or Vout/Vin) and phase in degrees, one line a point. Over SCPI `:BODE:DATA?` returns the
 same points. With the menu closed, the **Multipurpose 2** knob moves the cursor from point to point, so the menu
 does not cover the plot while you read it.
+
+Over SCPI, `:BODE:ITEM? <item>` reads the numbers off the sweep on the page, in dB and Hz: `FC` is the frequency where
+the gain, after its peak, first falls 3.01 dB below the gain of the lowest frequency (`START`), found between two
+points of the sweep, so a few points are enough; `END` is the gain at the highest frequency, `PEAK` and `PEAKF` the
+highest gain above `START` and where it is (a bulge in a flat passband), and in Loop mode `PM`, `PMF`, `GM` and `GMF`
+the phase and gain margin and where they are. A figure the sweep does not have answers `9.9E37`.
 
 ### Bode with an external generator
 

@@ -246,7 +246,7 @@ impl Ui {
             // ---- generator: arbitrary wave from a file
             "SOURce:ARB:LOAD" | "SOURce<n>:ARB:LOAD" => {
                 if q { return Some(Err(undefined(key))); }
-                let p = if arg.trim().is_empty() { self.files.dir.join("arb.csv") } else { std::path::PathBuf::from(text_arg(arg)) };
+                let p = if arg.trim().is_empty() { self.local_dir().join("arb.csv") } else { std::path::PathBuf::from(text_arg(arg)) };
                 let v = std::fs::read_to_string(&p).map(|t| board().arb_parse(&t)).unwrap_or_default();
                 if self.afg_arb_load(&v) { DONE } else { Err(conflict(&format!("no wave in {}", p.display()))) }
             }

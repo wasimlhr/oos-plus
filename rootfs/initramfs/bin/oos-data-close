@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # oos-data-close - the card in a clean state before the power goes or another kernel starts (docs/protocols/board.md
 # 8.3, docs/update.md):
-#   oos-data-close close    the USB stick unmounted, everything synced, /oos read only
-#   oos-data-close reopen   /oos writable again (the power-off or the kexec did not come)
+#   oos-data-close close    the USB stick unmounted, everything synced, /oos and /data (the user's files) read only
+#   oos-data-close reopen   /oos and /data writable again (the power-off or the kexec did not come)
 # Callers: oos-ui's power-off and restart, oos-update before a kexec start, init at shutdown. Every step has a time
 # limit, so a card or a stick that hangs does not hold the power-off up. One line on stdout; exit 1 when /oos stays
 # writable (close) or was not made writable (reopen). A stick unmounted here is mounted again when it is put in again.
 DATA=/oos
+USER=/data
 USB=/mnt/usb
 
 mounted() { grep -q " $1 " /proc/mounts; }
@@ -21,6 +22,10 @@ close)
 		if timeout 1 umount $USB 2>/dev/null; then usb=unmounted; else umount -l $USB 2>/dev/null; usb=detached; fi
 	fi
 	timeout 3 sync
+	# the user's files first: a busy /data does not keep /oos writable
+	if mounted $USER; then
+		timeout 3 mount -o remount,ro $USER 2>/dev/null || echo "oos-data-close: $USER still writable (busy)" >&2
+	fi
 	data=absent
 	if mounted $DATA; then
 		if timeout 3 mount -o remount,ro $DATA 2>/dev/null; then data="read only"; else data="still writable (busy)"; fi
@@ -29,6 +34,7 @@ close)
 	case "$data" in "still writable"*) exit 1 ;; esac
 	;;
 reopen)
+	mounted $USER && timeout 3 mount -o remount,rw $USER 2>/dev/null
 	if mounted $DATA && timeout 3 mount -o remount,rw $DATA 2>/dev/null; then
 		echo "oos-data-close: $DATA writable again"
 	else

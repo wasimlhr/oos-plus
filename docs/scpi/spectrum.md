@@ -18,7 +18,9 @@ Part of the [SCPI reference](README.md).
 | `:SPECtrum:CENTer` | Set / Query | Centre frequency, Hz. Range 0.0 to 1e12. | `0.000000E+00` | Spectrum > Centre | name not verified against the DHO guide |
 | `:SPECtrum:SPAN` | Set / Query | Span, Hz; 0 is full / automatic. Range 0.0 to 1e12. | `0.000000E+00` | Spectrum > Span | name not verified against the DHO guide |
 | `:SPECtrum:RBW` | Set / Query | Resolution bandwidth, Hz. Range 0.0 to 1e12. | `0.000000E+00` | Spectrum > RBW | name not verified against the DHO guide |
-| `:SPECtrum:RBW:ACTual` | Query | The resolution bandwidth, Hz, of the spectrum of the record now: the one the page shows while it is on the screen, else computed for the query from the page's settings (without the transform); `9.9E37` without a record. The record on the screen limits how fine it can be, so it can be coarser than `:SPECtrum:RBW` asks for: make the time base slower for a finer one. | - | Spectrum > RBW in the title of the plot | OOS extension |
+| `:SPECtrum:RBW:ACTual` | Query | The resolution bandwidth, Hz, of the spectrum of the record now: the one the page shows while it is on the screen, else computed for the query from the page's settings (without the transform); `9.9E37` without a record. The record on the screen limits how fine it can be, so it can be coarser than `:SPECtrum:RBW` asks for: make the time base slower for a finer one: a longer record does not help once the window is 131072 samples, the longest it takes. | - | Spectrum > RBW in the title of the plot | OOS extension |
+| `:SPECtrum:CENTer:ACTual` | Query | The centre frequency, Hz, of the band the spectrum of the record now shows: the page's while it is on the screen, else computed for the query from the page's settings; `9.9E37` without a record. It differs from `:SPECtrum:CENTer` where the span is left to the signal or does not fit under half the sample rate. Read it with `:SPECtrum:SPAN:ACTual?` before trusting that `:SPECtrum:PEAK:LIST?` lines lie inside a span set. | - | Spectrum > the axis of the plot | OOS extension | Which centre frequency the spectrum is really drawn around, when the span was left automatic or the peak list seems to reach outside the span set. | `:SPECtrum:CENTer`, `:SPECtrum:SPAN:ACTual`, `:SPECtrum:PEAK:LIST` |
+| `:SPECtrum:SPAN:ACTual` | Query | The span, Hz, of the band the spectrum of the record now shows (see `:SPECtrum:CENTer:ACTual`); `9.9E37` without a record. | - | Spectrum > the axis of the plot | OOS extension | Which span the spectrum is really drawn over, as opposed to the span set (0 is automatic). | `:SPECtrum:SPAN`, `:SPECtrum:CENTer:ACTual`, `:SPECtrum:RBW:ACTual` |
 | `:SPECtrum:WINDow` | Set / Query | Option text of the menu row (the query answers it in capitals). | `BLACKMAN` | Spectrum > Window | name not verified against the DHO guide |
 | `:SPECtrum:TRACe` | Set / Query | Option text of the menu row (the query answers it in capitals). | `NORMAL` | Spectrum > Trace | name not verified against the DHO guide |
 | `:SPECtrum:RLEVel` | Set / Query | DBV Range -300.0 to 300.0. | `1.000000E+01` | Spectrum > Ref level | name not verified against the DHO guide |
@@ -33,7 +35,9 @@ Part of the [SCPI reference](README.md).
 ## Examples
 
 Centre, span and resolution bandwidth. `:SPECtrum:RBW:ACTual?` answers the RBW the page computed with, which is
-coarser than the one asked for when the record on the screen is short.
+coarser than the one asked for when the record on the screen is short. `:SPECtrum:CENTer:ACTual?` and
+`:SPECtrum:SPAN:ACTual?` answer the band it computed for, which is not what `:SPECtrum:SPAN` reads back while the span
+is 0 (left to the signal).
 
 ```text
 :SPECtrum:SOURce CHAN1

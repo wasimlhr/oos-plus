@@ -447,9 +447,10 @@ impl Ui {
     }
 
     /// The ADC converts 7500 codes per division around the middle of the screen, so its 16-bit range ends 4.37
-    /// divisions above and below it. A channel whose record reaches either end is clipping: what it shows there is
-    /// the limit of the converter, not the signal, and every amplitude measured from it is too small.
-    pub const CLIP_DIVS: f32 = 4.35;
+    /// divisions above and below it (32767 codes, 4.3689 divisions). A channel whose record reaches either end, within
+    /// half a code, is clipping: what it shows there is the limit of the converter, not the signal, and every
+    /// amplitude measured from it is too small. The same limit as upstream's `Clip::of` with `Frame::range`.
+    pub const CLIP_DIVS: f32 = (32767.0 - 0.5) / 7500.0;
 
     /// Channel `c` is on and its record reaches the end of the ADC range.
     pub fn channel_clipping(&self, c: usize) -> bool {

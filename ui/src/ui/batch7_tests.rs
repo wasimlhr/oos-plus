@@ -241,10 +241,21 @@ fn scpi_sets_and_reads_the_levels() {
     let before = u.m.meas_lv;
     q(&mut s, &mut u, ":MEAS:LEV:LOW 5");
     assert_eq!(u.m.meas_lv, before);
-    assert!(q(&mut s, &mut u, ":SYSTem:ERRor?").contains("-224"));
+    let why = q(&mut s, &mut u, ":SYSTem:ERRor?");
+    assert!(why.contains("-224") && why.contains("LOW must be below MID (now 0 V)"), "{why}");
+    // HIGH 2.8 above MID is fine while LOW 0.3 above MID 0 V is not: the answer says which rule (a report of 2026-12-04)
+    q(&mut s, &mut u, ":MEAS:LEV:HIGH 2.8");
+    assert_eq!(u.m.meas_lv.volts, [-1.0, 0.0, 2.8]);
+    q(&mut s, &mut u, ":MEAS:LEV:LOW 0.3");
+    assert!(q(&mut s, &mut u, ":SYSTem:ERRor?").contains("LOW must be below MID"));
+    q(&mut s, &mut u, ":MEAS:LEV:HIGH -2");
+    assert!(q(&mut s, &mut u, ":SYSTem:ERRor?").contains("HIGH must be above MID (now 0 V)"));
     q(&mut s, &mut u, ":MEAS:LEV:TYPE PERC");
     q(&mut s, &mut u, ":MEAS:LEV:LOW 60");
-    assert!(q(&mut s, &mut u, ":SYSTem:ERRor?").contains("-224"));
+    let why = q(&mut s, &mut u, ":SYSTem:ERRor?");
+    assert!(why.contains("-224") && why.contains("LOW must be below MID (now 40 %)"), "{why}");
+    q(&mut s, &mut u, ":MEAS:LEV:LOW 0");
+    assert!(q(&mut s, &mut u, ":SYSTem:ERRor?").contains("1 to 99"));
     q(&mut s, &mut u, ":MEAS:LEV:BASE NOPE");
     assert!(q(&mut s, &mut u, ":SYSTem:ERRor?").contains("-224"));
 }

@@ -734,6 +734,11 @@ impl Scpi {
         if kw(n0, "SPECtrum") && nodes.len() == 3 && kw(nodes[1], "RBW") && kw(nodes[2], "ACTual") && query {
             return Some(t(&ui.spectrum_rbw_now().filter(|r| *r > 0.0).map_or_else(|| "9.9E37".to_string(), e)));
         }
+        // the centre and span of the band shown (the span left to the signal is 0 in `:SPECtrum:SPAN?`)
+        if kw(n0, "SPECtrum") && nodes.len() == 3 && (kw(nodes[1], "CENTer") || kw(nodes[1], "SPAN")) && kw(nodes[2], "ACTual") && query {
+            let pick = |(c, s): (f64, f64)| if kw(nodes[1], "CENTer") { c } else { s };
+            return Some(t(&ui.spectrum_band_now().map(pick).filter(|v| *v > 0.0).map_or_else(|| "9.9E37".to_string(), e)));
+        }
         // the lines of the spectrum in the order of the peak table, up to the Harmonics setting: frequency,level;...
         if kw(n0, "SPECtrum") && nodes.len() == 3 && kw(nodes[1], "PEAK") && kw(nodes[2], "LIST") && query {
             let p = ui.spectrum_lines_now().unwrap_or_default();
@@ -1020,6 +1025,9 @@ impl Scpi {
             }
             if kw(nodes[1], "DATA") && query {
                 return Some(t(&ui.bode_text()));
+            }
+            if kw(nodes[1], "ITEM") && query {
+                return Some(self.bode_item(ui, arg));
             }
             // the mode of the settings table (settings/bode.rs)
             if let Some(row) = crate::settings::command(&crate::settings::bode::SLICES, &nodes[1..]) {

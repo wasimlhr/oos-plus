@@ -349,12 +349,12 @@ Additional OOS families accept item names defined by their analysis page/source 
 | --- | --- |
 | Power | `:POWer:ITEM? <item>[,V,I]`: `VRMS`, `IRMS`, `REAL`, `APP`, `REAC`, `PF`, `PHAS`, `FREQ`, `EON`, `EOFF`, `ECOND` (not negative: a voltage under 0 V while the switch conducts counts as 0 V), `ETOT`, `PLOSS` (total energy times the switching frequency), `FSW`, `RDSON`. Single-source ripple items also exist. |
 | Harmonics | `:POWer:HARMonics? [source]`: semicolon-separated harmonic-index/amplitude pairs. |
-| Spectrum | `:SPECtrum:ITEM? <item>[,source]`: `F1`, `THD`, `THDPCT`, `THDN`, `SNR`, `SINAD`, `SFDR`, `ENOB`, `ACPR`, `ACPRLO`, `ACPRHI`, `FLOOR`; `F1` to `ENOB` are `9.9E37` without a fundamental (noise alone: no line stands 20 dB above the median of the bins around it). `:SPECtrum:RBW:ACTual?` is the RBW in use, `:SPECtrum:PEAK:LIST?` the peak table as `frequency,level;...`. |
+| Spectrum | `:SPECtrum:ITEM? <item>[,source]`: `F1`, `THD`, `THDPCT`, `THDN`, `SNR`, `SINAD`, `SFDR`, `ENOB`, `ACPR`, `ACPRLO`, `ACPRHI`, `FLOOR`; `F1` to `ENOB` are `9.9E37` without a fundamental (noise alone: no line stands 20 dB above the median of the bins around it). `:SPECtrum:RBW:ACTual?` is the RBW in use, `:SPECtrum:CENTer:ACTual?` and `:SPECtrum:SPAN:ACTual?` the band, `:SPECtrum:PEAK:LIST?` the peak table as `frequency,level;...`. |
 | Magnetic | `:MAGnetic:ITEM? <item>[,V,I]`: `L`, `B`, `H`, `MUR`, `LOSS`. Requires the configured geometry/calibration. |
 | Inverter | `:INVerter:ITEM? <item>[,sources...]`: configured inverter result, numeric or text. |
 | Double pulse | `:DPT:ITEM? <item>[,V,I[,G]]`: e.g. `VPEAK`, `IPEAK`, `EON`, `EOFF`, `TDON`, `TR`, `TDOFF`, `TF`, `QRR`. |
 | Bandwidth | `:BANDwidth:ITEM? <item>[,source]`: `RISE`, `BW`, `OVER`. Estimator limits apply. |
-| Bode | `:BODE:MODE[?] LOOP|PSRR|IMPedance`, `:BODE:UNIT[?] DB|RATio`, `:BODE:AMPLitude[?] <Vpp>`, `:BODE:RUN ON|OFF`, `:BODE:DATA?`, `:BODE:GENerator[?] "ip:port"`. RUN can control the configured generator/acquisition. |
+| Bode | `:BODE:MODE[?] LOOP|PSRR|IMPedance`, `:BODE:UNIT[?] DB|RATio`, `:BODE:AMPLitude[?] <Vpp>`, `:BODE:RUN ON|OFF`, `:BODE:DATA?`, `:BODE:ITEM? <item>`: `START`, `END`, `PEAK`, `PEAKF`, `FC`, `PM`, `PMF`, `GM`, `GMF` (dB and Hz; `9.9E37` when the sweep has no such figure), `:BODE:GENerator[?] "ip:port"`. RUN can control the configured generator/acquisition. |
 
 See [reference analysis](reference-analysis.md) for sampling, model-derived jitter, physical alignment and C-PHY limits. These extensions are not stock Rigol/DPOJET compatibility claims.
 

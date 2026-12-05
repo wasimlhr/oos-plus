@@ -32,6 +32,13 @@ pub(super) trait Analyser: Sync {
         None
     }
 
+    /// Whether the start menu offers its own entry. A page that is not (the Bandwidth test, 2026-12-01: it needs a
+    /// pulse generator far faster than the scope, and the built-in one gives its own rise time) is still there for
+    /// SCPI, setups and System > Features, and is not shown to users.
+    fn listed(&self) -> bool {
+        true
+    }
+
     /// Its entries in the start menu (Analysers group).
     fn start(&self) -> Vec<Item> {
         vec![Item::Open(self.menu())]

@@ -100,6 +100,18 @@ impl Ui {
         self.spectrum_input(|s, f1, harms| spectrum::resolution(&s.v, s.dt, &self.spectrum_settings(s, f1, harms)))
     }
 
+    /// For `:SPECtrum:CENTer:ACTual?` and `:SPECtrum:SPAN:ACTual?`: the (centre, span) of the band the spectrum of the
+    /// record now shows. Where the span is left to the signal, or does not fit under Nyquist, this is not what
+    /// `:SPECtrum:CENTer` and `:SPECtrum:SPAN` read back. While the page is on the screen, of the spectrum it shows;
+    /// else from its settings without the transform. None without a record or a source.
+    pub(crate) fn spectrum_band_now(&self) -> Option<(f64, f64)> {
+        let (start, stop) = match self.spectrum_shown_now() {
+            Some(sp) if !sp.dbv.is_empty() => (sp.f0, sp.freq(sp.dbv.len() - 1)),
+            _ => self.spectrum_input(|s, f1, harms| spectrum::band(&s.v, s.dt, &self.spectrum_settings(s, f1, harms)))??,
+        };
+        Some(((start + stop) / 2.0, stop - start))
+    }
+
     /// For `:SPECtrum:PEAK:LIST?`: the lines of the spectrum of the record now, in the order of the peak table, as many
     /// as the Harmonics setting asks (All: every line the search keeps). While the page is on the screen, of the
     /// spectrum it shows; else computed here with its settings (on a unit, 2026-11-20, the page's old result answered

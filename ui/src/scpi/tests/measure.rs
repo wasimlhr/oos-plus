@@ -925,3 +925,28 @@ fn measurement_clear_all_accepts_empty_and_case_insensitive_all() {
         assert_eq!(line(&mut s, &mut ui, &cv, ":SYST:ERR?"), "0,\"No error\"");
     }
 }
+
+#[test]
+fn amplitude_and_rms_are_spellings_of_vamp_and_vrms_and_a_wrong_item_names_the_one_meant() {
+    let (mut s, mut ui, cv) = session();
+    let ask = |s: &mut Scpi, ui: &mut Ui, cmd: &str| line(s, ui, &cv, cmd);
+    assert_eq!(ask(&mut s, &mut ui, ":MEAS:ITEM? AMPLitude"), ask(&mut s, &mut ui, ":MEAS:ITEM? VAMP"));
+    assert_eq!(ask(&mut s, &mut ui, ":MEAS:ITEM? AMPL"), ask(&mut s, &mut ui, ":MEAS:ITEM? VAMP"));
+    assert_eq!(ask(&mut s, &mut ui, ":MEAS:ITEM? RMS"), ask(&mut s, &mut ui, ":MEAS:ITEM? VRMS"));
+    assert_eq!(ask(&mut s, &mut ui, ":SYST:ERR?"), "0,\"No error\"");
+    // the strip prints the stock name whichever spelling added the row
+    ask(&mut s, &mut ui, ":MEAS:CLE;:MEAS:ITEM AMPLITUDE,CHAN1;:MEAS:ITEM RMS,CHAN1");
+    let strip = ask(&mut s, &mut ui, ":MEAS:STRIP?");
+    assert!(strip.starts_with("VAMP,CHAN1,") && strip.contains(";VRMS,CHAN1,"), "{strip}");
+
+    for (word, meant) in
+        [("PKPK", "VPP"), ("MAX", "VMAX"), ("VPPP", "VPP"), ("FREKUENCY", "FREQUENCY"), ("RISE", "RTIME")]
+    {
+        assert_eq!(ask(&mut s, &mut ui, &format!(":MEAS:ITEM? {word}")), "9.9E37");
+        let err = ask(&mut s, &mut ui, ":SYST:ERR?");
+        assert_eq!(err, format!("-224,\"Illegal parameter value; {word} is not a measurement item, nearest {meant}\""));
+    }
+    ask(&mut s, &mut ui, ":MEAS:ITEM XYZZY,CHAN1");
+    let err = ask(&mut s, &mut ui, ":SYST:ERR?");
+    assert!(err.starts_with("-224,\"Illegal parameter value; XYZZY is not a measurement item (VPP"), "{err}");
+}
