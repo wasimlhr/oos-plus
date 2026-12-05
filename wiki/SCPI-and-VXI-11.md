@@ -458,7 +458,7 @@ A reference can be a trigger, measurement, cursor, Math or decoder source like a
 - `*OPC` sets bit 0 of the event register when they are finished; `*ESR?` reads and clears it. Bits: 0 operation complete, 2 query error, 3 device error, 4 execution error, 5 command error.
 - A `:SINGle` that never triggers makes `*OPC?` wait forever: set a timeout in the client, or `:TFORce`.
 - While a client waits, the scope keeps running and serves other clients.
-- Use `*OPC?` over the raw socket. Over VXI-11 a read can end at once with timeout error 15 while the answer is still pending: the client has to read again. Through `/mcp` a waiting `*OPC?` is refused (-221).
+- `*OPC?` waits for the operation over the raw socket, HiSLIP and VXI-11 (there up to the VISA timeout). Through `/mcp` a waiting `*OPC?` is refused (-221).
 
 ```text
 :SING

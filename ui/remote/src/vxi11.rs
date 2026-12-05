@@ -237,6 +237,21 @@ pub fn core_async<P: crate::Program>(
     o
 }
 
+/// How long a device_read waits before it is answered: while its link holds no answer yet but a program that will give
+/// one (a `*OPC?` behind an operation), up to the call's io_timeout, as an instrument waits. Answered at once with
+/// I/O timeout, VISA reported a timeout after milliseconds and read the late answer as the one of the next query
+/// (seen on a unit, 2026-12-05: `:STOP`, then `*OPC?`). None: the call is answered now.
+fn read_waits<P>(c: &Call, links: &[Option<Link<P>>]) -> Option<std::time::Duration> {
+    if c.prog != CORE_PROG || c.vers != 1 || c.proc_ != 12 {
+        return None;
+    }
+    let mut x = Xdr::new(c.args);
+    let (lid, _request, io_timeout) = (x.u32()? as usize, x.u32()?, x.u32()?);
+    let link = links.get(lid)?.as_ref()?;
+    (link.out.is_empty() && !link.programs.is_empty() && io_timeout > 0)
+        .then(|| std::time::Duration::from_millis(io_timeout.min(3_600_000) as u64))
+}
+
 fn pump_link<P: crate::Program>(link: &mut Link<P>, exec: &mut dyn FnMut(&mut P) -> Option<Vec<u8>>) {
     while let Some(mut program) = link.programs.pop_front() {
         if link.out.len() >= oos_system::net::RESP_MAX {
@@ -331,12 +346,21 @@ struct Conn {
     out: oos_system::net::Outbox,
     /// the client closed its side: the connection goes once its replies are out
     closing: bool,
+    /// a device_read that waits for its answer (`read_waits`) and until when; the calls after it wait with it
+    held: Option<(Vec<u8>, std::time::Instant)>,
 }
 
 impl Conn {
     /// Writes what the socket takes now of the replies not yet written.
     fn flush(&mut self) -> oos_system::net::Sent {
         self.out.flush(&self.s)
+    }
+    /// One reply as a record (the last-fragment mark and its length), written as far as the socket takes it.
+    fn send(&mut self, reply: &[u8]) -> oos_system::net::Sent {
+        let mut out = ((reply.len() as u32) | 1 << 31).to_be_bytes().to_vec();
+        out.extend_from_slice(reply);
+        self.out.push(&out);
+        self.flush()
     }
 }
 
@@ -429,6 +453,7 @@ impl<P: crate::Program> Server<P> {
                             links: Vec::new(),
                             out: Default::default(),
                             closing: false,
+                            held: None,
                         });
                     }
                 });
@@ -444,10 +469,15 @@ impl<P: crate::Program> Server<P> {
             let (eof, mut closed) = (end.eof, end.closed);
             // RPC record marking: 4-byte header (bit31 = last fragment, length), fragments joined; the next call once the
             // replies before it are out, also the calls a client sent before it closed its side
-            while !closed && self.conns[i].out.is_empty() {
+            while !closed && self.conns[i].out.is_empty() && self.conns[i].held.is_none() {
                 let Some(msg) = take_record(&mut self.conns[i].buf) else {
                     break;
                 };
+                let core = self.conns[i].core;
+                if let Some(wait) = parse_call(&msg).filter(|_| core).and_then(|c| read_waits(&c, &self.links)) {
+                    self.conns[i].held = Some((msg, std::time::Instant::now() + wait));
+                    break;
+                }
                 let r = match parse_call(&msg) {
                     Some(c) if self.conns[i].core => {
                         let response = core_async(&c, &mut self.links, exec);
@@ -465,10 +495,7 @@ impl<P: crate::Program> Server<P> {
                     Some(c) => portmap(&c),
                     None => continue,
                 };
-                let mut out = ((r.len() as u32) | 1 << 31).to_be_bytes().to_vec();
-                out.extend_from_slice(&r);
-                self.conns[i].out.push(&out);
-                if self.conns[i].flush() == oos_system::net::Sent::Gone {
+                if self.conns[i].send(&r) == oos_system::net::Sent::Gone {
                     closed = true;
                     break;
                 }
@@ -477,6 +504,16 @@ impl<P: crate::Program> Server<P> {
                 for &id in &self.conns[i].links {
                     if let Some(Some(link)) = self.links.get_mut(id) {
                         pump_link(link, exec);
+                    }
+                }
+                // the device_read held back: answered once its link has the answer, or with I/O timeout at its time
+                if let Some((msg, until)) = self.conns[i].held.take() {
+                    match parse_call(&msg) {
+                        Some(c) if read_waits(&c, &self.links).is_none() || std::time::Instant::now() >= until => {
+                            let r = core_async(&c, &mut self.links, exec);
+                            closed = self.conns[i].send(&r) == oos_system::net::Sent::Gone;
+                        }
+                        _ => self.conns[i].held = Some((msg, until)),
                     }
                 }
             }
@@ -562,6 +599,7 @@ mod tests {
             links: vec![0, 1],
             out: Default::default(),
             closing: false,
+            held: None,
         });
 
         server.set_open(false);
@@ -656,6 +694,89 @@ mod tests {
         let mut rec = (0x8000_0000 | m.len() as u32).to_be_bytes().to_vec();
         rec.extend(m);
         rec
+    }
+
+    /// The replies the client got: each record's call number and the words after the RPC header.
+    fn replies(client: &mut TcpStream) -> Vec<(u32, Vec<u8>)> {
+        use std::io::Read;
+        let mut got = Vec::new();
+        let mut b = [0u8; 4096];
+        while let Ok(n) = client.read(&mut b) {
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&b[..n]);
+        }
+        let mut out = Vec::new();
+        while let Some(r) = take_record(&mut got) {
+            out.push((u32::from_be_bytes([r[0], r[1], r[2], r[3]]), r[24..].to_vec()));
+        }
+        out
+    }
+
+    // Break it catches: a device_read answered at once with I/O timeout while a `*OPC?` waited for its operation (seen
+    // on a unit, 2026-12-05: `:STOP`, `*OPC?` timed out after 40 ms of a 5 s timeout, and the late `1` was read as the
+    // answer of the next query).
+    #[test]
+    fn a_device_read_waits_for_an_answer_up_to_its_io_timeout() {
+        use std::io::Write;
+        let mut server = Server::<crate::Line>::closed();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.set_read_timeout(Some(std::time::Duration::from_millis(50))).unwrap();
+        server.core_tcp = Some(listener);
+        // the operation is done when `done` says so: until then the program waits, as `*OPC?` behind a `:STOP`
+        let done = std::cell::Cell::new(false);
+        let mut exec = |p: &mut crate::Line| {
+            done.get().then(|| p.immediate(&mut |c| if c.ends_with('?') { b"1".to_vec() } else { Vec::new() }))
+        };
+        let poll = |server: &mut Server<crate::Line>, exec: &mut dyn FnMut(&mut crate::Line) -> Option<Vec<u8>>| {
+            for _ in 0..5 {
+                server.poll_async(exec);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let calls = [
+            rpc(1, CORE_PROG, 10, &[77, 0, 1000], b"inst0"),
+            rpc(2, CORE_PROG, 11, &[0, 1000, 1000, 8], b"*OPC?
+"),
+            rpc(3, CORE_PROG, 12, &[0, 1024, 5000, 1000, 0, 10], b""),
+            rpc(4, CORE_PROG, 11, &[0, 1000, 1000, 8], b":RUN
+"),
+        ];
+        client.write_all(&calls.concat()).unwrap();
+        poll(&mut server, &mut exec);
+        let got = replies(&mut client);
+        assert_eq!(got.iter().map(|r| r.0).collect::<Vec<_>>(), [1, 2], "the read and the call after it wait");
+        done.set(true);
+        poll(&mut server, &mut exec);
+        let got = replies(&mut client);
+        assert_eq!(got.iter().map(|r| r.0).collect::<Vec<_>>(), [3, 4]);
+        let mut x = Xdr::new(&got[0].1);
+        assert_eq!((x.u32(), x.u32(), x.opaque()), (Some(0), Some(4), Some(&b"1
+"[..])), "the answer, END");
+        // an answer that does not come: I/O timeout once the call's io_timeout (300 ms) is over, not before (that half
+        // only when the polls took less, so a slow computer does not fail it)
+        done.set(false);
+        let calls = [
+            rpc(5, CORE_PROG, 11, &[0, 1000, 1000, 8], b"*OPC?
+"),
+            rpc(6, CORE_PROG, 12, &[0, 1024, 300, 1000, 0, 10], b""),
+        ];
+        let sent = std::time::Instant::now();
+        client.write_all(&calls.concat()).unwrap();
+        poll(&mut server, &mut exec);
+        let first: Vec<u32> = replies(&mut client).iter().map(|r| r.0).collect();
+        if sent.elapsed() < std::time::Duration::from_millis(250) {
+            assert_eq!(first, [5], "the read waits");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        poll(&mut server, &mut exec);
+        let mut got = replies(&mut client);
+        got.retain(|r| r.0 == 6);
+        assert_eq!(got.len(), 1, "answered once");
+        assert_eq!(Xdr::new(&got[0].1).u32(), Some(15), "I/O timeout");
     }
 
     /// `take_record`, `parse_call`, `portmap` and `core` (VXI-11 on TCP 111 and its core port): return for any bytes;
