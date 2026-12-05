@@ -2497,6 +2497,29 @@
      "returns": "On a freshly started default model the query returns `STOP`."
     },
     {
+     "header": ":TRIGger:COUNt",
+     "query": ":TRIGger:COUNt? <frames>,<seconds>",
+     "desc": "Counts the triggers since Clear and the time they took, so the rate of a rare event the trigger is set to is the count divided by the seconds.",
+     "related": [
+      ":CLEar",
+      ":TRIGger:SWEep",
+      ":TRIGger:STATus"
+     ],
+     "params": [
+      [
+       "<frames>,<seconds>",
+       "Text",
+       ": the frames acquired since the last Clear (`:CLEar`), the ones the screen dropped unseen included, and the seconds the acquisition ran since (time in STOP left out). In NORMAL sweep every frame is one trigger; in AUTO the frames taken without a trigger count too. An event that comes while the previous frame is still read out is missed, so a short record counts best",
+       "—"
+      ]
+     ],
+     "remarks": [
+      "- Menu equivalent: System info > Waveforms.",
+      "- Origin: fork command; name not verified against the DHO guide"
+     ],
+     "returns": "On a freshly started default model the query returns `0,0.000`."
+    },
+    {
      "header": ":TRIGger:HOLDoff",
      "set": ":TRIGger:HOLDoff <value>",
      "query": ":TRIGger:HOLDoff?",

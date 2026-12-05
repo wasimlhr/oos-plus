@@ -161,6 +161,7 @@ print(scope.query('*IDN?'))
 | `:TRIGger:MODE[?]` (= `:TYPe[?]`) | `EDGE`, `PULSE`, `SLOPE`, `VIDEO`, `PATTERN`, `DURATION`, `TIMEOUT`, `RUNT`, `WINDOW`, `DELAY`, `SETUPHOLD`, `NTHEDGE`, `BUS`. MODE answers the short token (`EDGE`, `PULS`, `SLOP`, ...), TYPE the menu's name |
 | `:TRIGger:SWEep[?]` | `AUTO\|NORMal\|SINGle` |
 | `:TRIGger:STATus?` | `TD` (triggered), `WAIT`, `AUTO`, `STOP` |
+| `:TRIGger:COUNt?` | `<frames>,<seconds>` since the last `:CLEar`. With the trigger set to a rare event and the sweep on NORMAL, frames / seconds is how often the event comes |
 | `:TRIGger:COUPling[?]` | `DC\|AC\|LFR\|HFR` |
 | `:TRIGger:HOLDoff[?]` | 0 to 10 s |
 | `:TRIGger:NREJect[?]` | noise reject on/off |

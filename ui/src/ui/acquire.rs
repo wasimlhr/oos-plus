@@ -80,6 +80,10 @@ pub struct Counts {
     pub wfm_rate: f32,
     /// every waveform acquired since the start (Clear resets it)
     pub wfm_total: u64,
+    /// the frames dropped unseen (`board::pipe::Counters::dropped`) when the screen was last cleared, and the seconds
+    /// it ran since: with `wfm_total` the trigger count of `:TRIGger:COUNt?`
+    pub dropped_at_clear: u64,
+    pub run_s: f64,
     /// the waveform rate under the run state in the top bar (capture_rate.rs)
     pub capture: super::capture_rate::CaptureRate,
 }
@@ -363,6 +367,9 @@ impl Ui {
         let live = self.m.n_on() > 0 || self.m.la_on();
         // a source started in STOP (replay) still shows its first record, unless the screen was cleared
         let (session, mut drew) = (self.record_mode(), (false, false, None));
+        if live && self.m.run == RunState::Run {
+            self.counts.run_s += dt_wall;
+        }
         if !session
             && live
             && (self.m.run == RunState::Run
@@ -1080,6 +1087,14 @@ impl Ui {
         self.counts.wfm_total += take.got as u64;
         // a frame read once more is no new use (`Frame::reread`, ADR 0088 decision 7)
         crate::board::pipe::Counters::add(&crate::board::pipe::counters().used, (take.got - take.reread) as u64);
+    }
+
+    /// The frames acquired since the last Clear, the ones the screen dropped unseen included, and the seconds the
+    /// acquisition ran since (`:TRIGger:COUNt?`). In NORMAL every frame is one trigger, so the two give the rate of
+    /// the event the trigger is set to.
+    pub fn trigger_count(&self) -> (u64, f64) {
+        let dropped = crate::board::pipe::counters().read().2.saturating_sub(self.counts.dropped_at_clear);
+        (self.counts.wfm_total + dropped, self.counts.run_s)
     }
 
     /// The measurement of this step's record, now or in the background, and the analyser updates.

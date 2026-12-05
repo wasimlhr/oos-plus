@@ -126,6 +126,11 @@ impl Scpi {
         if kw(n0, "TRIGger") && nodes.len() == 2 && kw(nodes[1], "MODE") {
             return self.trigger_mode(ui, query, arg);
         }
+        // the frames since the last Clear and the seconds the acquisition ran since (`Ui::trigger_count`)
+        if kw(n0, "TRIGger") && nodes.len() == 2 && kw(nodes[1], "COUNt") && query {
+            let (n, s) = ui.trigger_count();
+            return Some(format!("{},{:.3}", n, s).into_bytes());
+        }
         if kw(n0, "TRIGger") && nodes.len() == 3 && kw(nodes[1], "PULSe") {
             return self.trigger_pulse(ui, nodes[2], query, arg);
         }
