@@ -587,16 +587,7 @@ impl Ui {
                 }
                 let items = self.items(self.menu);
                 if !self.menu_open {
-                    // multi 2 turned over a Bode plot moves its cursor, so the menu need not cover it (#50)
-                    if base == 0xa0 && !push && self.bode_cursor_step(dir * acc) {
-                        return;
-                    }
-                    // with the cursors on, each knob moves one cursor and a push switches vertical and horizontal ones
-                    if self.cursor_knob(base == 0xb0, push, dir * acc) {
-                        return;
-                    }
-                    self.open_menu(MenuId::Main);
-                    return;
+                    return self.multipurpose_without_menu(base == 0xb0, push, dir * acc);
                 }
                 if items.is_empty() {
                     return;
@@ -629,6 +620,18 @@ impl Ui {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A multipurpose knob (`first`: Multipurpose 1) with no menu open and not taken by Studio's cursors: multi 2 turned
+    /// over a Bode plot moves its cursor, so the menu need not cover it (#50); with the cursors on each knob moves one
+    /// cursor and a push switches vertical and horizontal ones (`cursor_knob`); else it opens the Menu.
+    fn multipurpose_without_menu(&mut self, first: bool, push: bool, d: i32) {
+        if !first && !push && self.bode_cursor_step(d) {
+            return;
+        }
+        if !self.cursor_knob(first, push, d) {
+            self.open_menu(MenuId::Main);
         }
     }
 

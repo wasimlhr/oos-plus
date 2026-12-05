@@ -484,6 +484,28 @@ impl Ui {
         Some((vpd, c.offset * vpd, c.op.unit(), MATH_COLORS[k % MATH_COLORS.len()]))
     }
 
+    /// Studio's time labels under the plot of `a` (`draw_axes`): round times at any delay, `every` division apart.
+    fn draw_studio_time_labels(&self, cv: &mut Canvas, a: Rect, (tdiv, delay, span): (f32, f32, f32), every: i32) {
+        let f = self.fonts();
+        // round times at any delay (a zoom window sits where it is put): the labels are whole steps from the
+        // trigger, not the window's centre plus whole divisions
+        let mut step = tdiv as f64 * every as f64;
+        // a lane with a time/div of its own (a fitted record) is not on the 1-2-5 ladder: its labels are
+        if self.studio_lane_has_own_time() { step = nice_step_below(step); }
+        let mut free = i32::MIN;
+        for (k, t) in studio_time_ticks_at(tdiv, delay, step) {
+            let x = a.x + (((t - delay as f64) / tdiv as f64 + HDIV as f64 / 2.0) * a.w as f64 / HDIV as f64).round() as i32;
+            let zero = k == 0;
+            let s = if zero { "0 s".to_string() } else { axis_label64(t, step as f32, 0.0, span, "s") };
+            let w = f.s.width(&s);
+            let tx = (x - w / 2).clamp(a.x + 6, a.x + a.w - 6 - w);
+            // a label pushed against an edge must not run into its neighbour
+            if tx < free + 8 { continue; }
+            free = tx + w;
+            backed_text(cv, &f.s, tx, a.y + a.h - 6, &s, if zero { ACCENT } else { AXIS_TEXT });
+        }
+    }
+
     /// Axis labels inside the plot: volts of the active channel along the left edge (not on the top and bottom
     /// lines, where the status line and the time labels are), times along the bottom edge. A volt label is left out
     /// rather than drawn over another label, the status line, the time labels, the mask pill or the decode band; it
@@ -613,24 +635,7 @@ impl Ui {
         let every = if a.w < 700 { 2 } else { 1 };
         // oos-plus: an FFT's frequencies (upstream's `unit` Hz) keep the plain labels below
         if self.m.layout == Layout::Studio && unit == "s" {
-            // round times at any delay (a zoom window sits where it is put): the labels are whole steps from the
-            // trigger, not the window's centre plus whole divisions
-            let mut step = tdiv as f64 * every as f64;
-            // a lane with a time/div of its own (a fitted record) is not on the 1-2-5 ladder: its labels are
-            if self.studio_lane_has_own_time() { step = nice_step_below(step); }
-            let mut free = i32::MIN;
-            for (k, t) in studio_time_ticks_at(tdiv, delay, step) {
-                let x = a.x + (((t - delay as f64) / tdiv as f64 + HDIV as f64 / 2.0) * a.w as f64 / HDIV as f64).round() as i32;
-                let zero = k == 0;
-                let s = if zero { "0 s".to_string() } else { axis_label64(t, step as f32, 0.0, span, "s") };
-                let w = f.s.width(&s);
-                let tx = (x - w / 2).clamp(a.x + 6, a.x + a.w - 6 - w);
-                // a label pushed against an edge must not run into its neighbour
-                if tx < free + 8 { continue; }
-                free = tx + w;
-                backed_text(cv, &f.s, tx, a.y + a.h - 6, &s, if zero { ACCENT } else { AXIS_TEXT });
-            }
-            return;
+            return self.draw_studio_time_labels(cv, a, (tdiv, delay, span), every);
         }
         let mut free = i32::MIN;
         for i in 0..=HDIV as i32 {
