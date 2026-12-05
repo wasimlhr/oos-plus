@@ -1282,6 +1282,7 @@ impl Ui {
             }
         }
         self.counts.wfm_total = 0;
+        (self.counts.dropped_at_clear, self.counts.run_s) = (crate::board::pipe::counters().read().2, 0.0);
         self.bus_views_clear();
         self.ph.clear();
         self.phz.clear();

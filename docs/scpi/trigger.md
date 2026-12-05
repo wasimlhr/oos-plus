@@ -17,6 +17,7 @@ These apply whatever the type.
 | `:TRIGger:MODE` | Set / Query | Actual trigger type. Same OOS handler as `:TRIGger:TYPe[?]`. | `EDGE` | Trigger > Type | Rigol-compatible |
 | `:TRIGger:SWEep` | Set / Query | `AUTO\|NORMal\|SINGle`; independent of trigger type. | `AUTO` | Trigger > Sweep | Rigol-compatible |
 | `:TRIGger:STATus` | Query | `STOP\|TD\|AUTO\|WAIT`. A completed Single reports STOP. | `STOP` | Run state (status line) | Rigol-compatible |
+| `:TRIGger:COUNt` | Query | `<frames>,<seconds>`: the frames acquired since the last Clear (`:CLEar`), the ones the screen dropped unseen included, and the seconds the acquisition ran since (time in STOP left out). In NORMAL sweep every frame is one trigger; in AUTO the frames taken without a trigger count too. An event that comes while the previous frame is still read out is missed, so a short record counts best | `0,0.000` | System info > Waveforms | fork command; name not verified against the DHO guide | Counts the triggers since Clear and the time they took, so the rate of a rare event the trigger is set to is the count divided by the seconds. | `:CLEar`, `:TRIGger:SWEep`, `:TRIGger:STATus` |
 | `:TRIGger:HOLDoff` | Set / Query | Seconds, 0 through 10. | `0.000000E+00` | Trigger > Holdoff | Rigol-compatible |
 | `:TRIGger:NREJect` | Set / Query | Boolean. | `0` | Trigger > Noise reject | Rigol-compatible |
 | `:TRIGger:SOURce2` | Set / Query | Secondary CH/ref source for applicable OOS trigger types. | `CHAN4` | Trigger > Source B | OOS extension |

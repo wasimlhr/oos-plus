@@ -114,6 +114,7 @@ The synchronous command/HTTP adapter cannot retain a pending `*OPC?` and reports
 | `:ACQuire:MDEPth[?]` | Set `AUTO` or a supported menu depth, e.g. `1000000`, `1M`. Query returns the numeric configured/effective acquisition depth. In Average a depth above 1 M is taken as 1 M (the average folds samples, and deeper records come as min/max pairs); the stock firmware limits it to 10 M with one channel and 1 M with two or four (measured on a DHO804, stock 00.01.05). |
 | `:TRIGger:MODE[?]` | Actual trigger type. Same OOS handler as `:TRIGger:TYPe[?]`. As in the menu, a type chosen again gets back the values it was left with, and the source stays. |
 | `:TRIGger:STATus?` | `STOP|TD|AUTO|WAIT`. A completed Single reports STOP. |
+| `:TRIGger:COUNt?` | `<frames>,<seconds>` since the last `:CLEar`: the frames acquired (dropped ones included) and the seconds the acquisition ran. In NORMAL a frame is a trigger, so frames / seconds is the rate of the event the trigger is set to. |
 | `:TRIGger:EDGE:SOURce[?]` | `CHANn|Rn`; available LA inputs can use `D0` through `D15`. As in the menu, a channel chosen again gets back the level it was left with. |
 | `:TRIGger:EDGE:LEVel[?]` | Volts. |
 | `:TRIGger:RUNT:UPPer[?]` / `:LOWer[?]` | Absolute high/low thresholds; aliases `:TRIGger:RUNT:ALEVel` / `:BLEVel`. A threshold past the other one is refused with `-224`, as `:MEASure:SETup:MAX` / `MIN`. |

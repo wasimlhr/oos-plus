@@ -21,6 +21,7 @@ mod reference;
 mod settings;
 mod table;
 mod transports;
+mod trigger_count;
 mod trigger_pulse;
 mod trigger_types;
 mod zoom_scale;
