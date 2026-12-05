@@ -47,7 +47,7 @@ See [process memory containment](memory.md).
 | --- | --- | --- |
 | Raw TCP SCPI | TCP 5555 | Recommended for scripts. Newline-terminated program messages; newline-terminated replies. |
 | HiSLIP | TCP 4880 | Same interpreter, with HiSLIP framing. Basic sessions; full locking/overlap semantics are not implemented. A reply is split into messages of the client's maximum message size, but of at least 4 KiB of data. |
-| VXI-11 | Linux scope service | Same interpreter, partial RPC transport. Pending operation reads have the limitation described below. Not offered on a computer (`--serve`). |
+| VXI-11 | Linux scope service | Same interpreter, partial RPC transport. A read waits for a pending answer up to its I/O timeout (below). Not offered on a computer (`--serve`). |
 | HTTP/MCP adapter | HTTP web port | `POST /mcp`, JSON-RPC `tools/call` with tool name `scpi`. This is not a VISA interface. `/cmd` uses a separate front-panel command language. |
 
 On a computer, `oos-ui --serve` offers the same interpreter without a scope, and can use other ports. For example:
@@ -98,7 +98,7 @@ Raw TCP and HiSLIP retain a bounded per-client continuation while waiting, allow
 
 Cancellation or rearming interrupts a waiting query with error -410, emits no `1`, and discards its remaining commands. A cancelled `*OPC` event registration does not set the completion bit.
 
-The synchronous command/HTTP adapter cannot retain a pending `*OPC?` and reports error -221 instead of returning a false `1` or `ok`. Commands preceding the rejected barrier have already executed; its remaining commands are discarded. VXI-11's legacy read path can return timeout error 15 immediately while output is pending, without honoring the requested read timeout. A VXI client must retry reads after completion; prefer raw TCP or HiSLIP for a waiting `*OPC?`. Full VISA synchronization equivalence is not claimed.
+The synchronous command/HTTP adapter cannot retain a pending `*OPC?` and reports error -221 instead of returning a false `1` or `ok`. Commands preceding the rejected barrier have already executed; its remaining commands are discarded. Over VXI-11 a `device_read` whose answer is still pending (a `*OPC?` behind `:STOP`) waits until the answer is there or the call's I/O timeout is over, and only then answers timeout error 15; the calls after it on that connection wait with it. An answer that comes after a timeout stays on the link until it is read or a device clear empties it, as with an instrument. Full VISA synchronization equivalence is not claimed.
 
 ## Channels, timebase and trigger
 
