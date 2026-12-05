@@ -146,6 +146,18 @@ Verified on the unit's files: in every block each tuple has one constant S = dga
 nominal 2.604 V, S about 2.77 V, zero about 32766. The rebuild reproduces the 12 filled factory blocks byte-exact from
 their configurations (section 13).
 
+### 2.6 Saving vertical results
+
+The full self-calibration save and `selfcal vertical --save` require exactly 801 records per supplied channel and
+bandwidth block. The base payload must contain one or more whole groups of four blocks at the record stride described
+in [AFE settings](afe-settings.md#13-calibration-data). An incomplete result or a partial group fails before any
+calibration file is staged. Existing calibration files and backups stay byte-identical.
+The loader uses the whole groups in an otherwise valid payload with a trailing partial group, while saving rejects
+that base payload.
+
+Complete blocks replace only the first 56 bytes of their own records, preserving the extra bytes in 64-byte records.
+A block for a group absent from a whole legacy table is skipped. The last group still provides the fallback on load.
+
 ## 3. AFE zero calibration
 
 Trims the internal offsets of the AFE amplifier chain with the AFE's own comparators. No ADC, no DAC measurement.
@@ -655,3 +667,10 @@ the unit for a DHO924S.
 
 With the set `tools/plan-matrix.sh` prints as many lines as with the files of a unit that has a generator
 calibration; the generator lines then end in `(cal_afg.hex)`.
+
+OOS rejects overlapping target and sidecar names before staging every calibration result for publication. A backup
+is linked from the live file, so a failed publication keeps that name readable. Calibration saves require directory
+syncs for both backup and publication. On a later publication failure, every previously published file is restored
+where possible and every rollback error is reported. Separate renames do not provide a transaction across power
+loss. A directory-sync error after publication says that the new results are visible but durability is uncertain.
+These failure paths are host-tested with injected publication errors; they are not yet verified on hardware.

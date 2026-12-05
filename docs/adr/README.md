@@ -88,13 +88,13 @@ A decision that touches two categories goes where its consequences are largest a
 | [0056](code/0056-add-ons-run-outside-the-core-and-use-a-stable-extension-interface.md) | code | Add-ons run outside the core and use a stable extension interface | accepted |
 | [0057](system/0057-bluetooth-input-through-bluez.md) | system | Bluetooth mice and keyboards through BlueZ on a system bus of their own | accepted |
 | [0058](code/0058-a-protocol-decoder-is-described-and-run-in-oos-dsp-and-shown-in-oos-ui.md) | code | A protocol decoder is described and run in oos-dsp and shown in oos-ui | accepted |
-| [0059](code/0059-batch-is-the-only-draw-path.md) | code | Batch is the only draw path | accepted |
+| [0059](code/0059-batch-is-the-only-draw-path.md) | code | Batch is the only draw path | accepted, amended by ADR 0098 |
 | [0060](code/0060-a-menu-page-is-declared-once-in-a-table-of-pages.md) | code | A menu page is declared once, in a table of pages; a new page is one file and one line | accepted |
 | [0061](code/0061-a-service-of-the-screen-has-one-shape-and-the-frame-loop-polls-one-list.md) | code | A service of the screen has one shape, and the frame loop polls the parts from one list | accepted |
 | [0062](code/0062-the-state-of-the-screen-belongs-to-its-parts.md) | code | The state of the screen belongs to its parts; the fields of `Ui` itself only get fewer | accepted |
 | [0063](ui-ux/0063-the-status-boxes-of-the-top-bar-come-from-one-list.md) | ui-ux | The status boxes of the top bar come from one list, right of the four entries | accepted |
 | [0064](code/0064-a-layer-of-oos-ui-without-crossings-becomes-a-crate-of-its-own.md) | code | A layer of `oos-ui` without crossings becomes a crate in the workspace `ui/`, the system services first | accepted |
-| [0065](process/0065-lists-every-change-adds-to-are-written-by-a-tool-or-kept-as-a-file-per-entry.md) | process | Lists that every change adds to are written by a tool or kept as a file per entry | accepted |
+| [0065](process/0065-lists-every-change-adds-to-are-written-by-a-tool-or-kept-as-a-file-per-entry.md) | process | Lists that every change adds to are written by a tool or kept as a file per entry | accepted, amended by ADR 0091 |
 | [0066](code/0066-the-network-services-stay-in-the-frame-loop-and-do-not-wait-for-their-clients.md) | code | The network services stay in the frame loop, and they do not wait for their clients | proposed |
 | [0067](hardware/0067-a-board-family-is-a-module-behind-target-and-board-one-image-each.md) | hardware | A board family is a module behind `Target` and `Board`, with an image of its own, and drives hardware once the maintainer calls it ready | proposed |
 | [0068](process/0068-the-comparison-of-the-programs-leaves-out-panic-places-and-symbol-names.md) | process | The comparison of the programs for the scope leaves out the places of their panics and their symbol names | accepted |
@@ -112,20 +112,22 @@ A decision that touches two categories goes where its consequences are largest a
 | [0077](ui-ux/0077-the-handles-of-the-studio-sources-stand-at-the-right-edge.md) | ui-ux | the handles of the Studio sources stand at the right edge | proposed |
 | [0078](system/0078-the-image-builds-its-own-busybox-without-network-servers.md) | system | The image builds its own busybox, without telnet and the network servers it does not run | proposed, amended by ADR 0092 |
 | [0079](system/0079-the-rear-usb-port-is-a-network-link-to-one-computer.md) | system | The rear USB port is a network link to one computer, off by default | proposed |
-| [0081](code/0081-the-acquisition-arms-only-what-the-deposit-workers-can-draw.md) | code | The acquisition arms only what the deposit workers can draw | proposed |
+| [0081](code/0081-the-acquisition-arms-only-what-the-deposit-workers-can-draw.md) | code | The acquisition arms only what the deposit workers can draw | superseded by ADR 0088 |
 | [0082](code/0082-a-measurement-slot-is-a-number-for-a-row-of-the-table.md) | code | a measurement slot is a number for a row of the table; an empty slot is an error | proposed |
 | [0083](code/0083-hot-paths-are-data-oriented-and-a-family-may-plug-in-its-own-kernels.md) | code | Hot paths are data-oriented, and a family may plug in its own kernels next to the portable reference | accepted |
 | [0086](process/0086-unsafe-stands-only-in-the-files-a-list-names.md) | process | `unsafe` stands only in the files a list names | proposed |
 | [0087](process/0087-a-change-of-the-gpu-helper-builds-it-and-compares-its-pictures-in-ci.md) | process | A change of the GPU helper builds it and compares its pictures in CI | proposed |
-| [0088](code/0088-acquisition-and-drawing-follow-one-plan-per-screen-step-and-draw-a-record-from-one-pass-over-its-codes.md) | code | Acquisition and drawing follow one plan per screen step, and draw a record from one pass over its codes | proposed |
-| [0089](system/0089-an-empty-allowed-list-admits-this-network-only.md) | system | An empty Allowed list admits this network only, not every address | proposed |
+| [0088](code/0088-acquisition-and-drawing-follow-one-plan-per-screen-step-and-draw-a-record-from-one-pass-over-its-codes.md) | code | Acquisition and drawing follow one plan per screen step, and draw a record from one pass over its codes | accepted |
+| [0089](system/0089-an-empty-allowed-list-admits-this-network-only.md) | system | An empty Allowed list admits this network only, not every address | accepted |
 | [0090](hardware/0090-the-start-identifies-the-fpga-image-before-it-writes-to-it.md) | hardware | The start identifies the FPGA image before it writes to it, and falls back to the stock image once | accepted |
+| [0091](process/0091-a-mod-rs-that-only-gains-module-lines-is-not-a-file-two-pull-requests-share.md) | process | A `mod.rs` that only gains module lines is not a file two pull requests share | accepted |
 | [0092](system/0092-the-image-busybox-has-the-applets-host-tools-run-over-ssh.md) | system | The image's busybox has the applets the host tools run over SSH, flock among them | proposed |
 | [0093](process/0093-the-bench-unit-is-power-cycled-through-its-own-restart.md) | process | The bench unit is power-cycled through its own Restart while it answers | proposed |
 | [0093](system/0093-the-users-files-are-kept-on-the-userdata-partition.md) | system | The user's files are kept on the userdata partition, /oos holds the system's files only | accepted |
 | [0094](system/0094-stage-kexec-candidates-in-the-rollback-slot.md) | system | Stage a signed kexec candidate in the rollback slot | proposed |
 | [0095](system/0095-memory-pressure-stops-acquisition-before-exit.md) | system | High process memory (RSS) stops acquisition before a leak exit | proposed |
-| [0098](code/0098-every-draw-adapter-shares-one-batch-contract.md) | code | Every draw adapter shares one batch and ownership contract | proposed |
+| [0098](code/0098-every-draw-adapter-shares-one-batch-contract.md) | code | Every draw adapter shares one batch and ownership contract | accepted |
+| [0099](code/0099-idn-names-the-build-in-its-fourth-field-after-a-release-of-notice.md) | code | `*IDN?` names the build in its fourth field, after a release of notice | proposed |
 <!-- end of the index -->
 
 ## Reading order for agents

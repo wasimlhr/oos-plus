@@ -195,17 +195,15 @@ impl Ui {
         format!("\u{2026}{}", suffix)
     }
 
-    /// The name set, when it is not the one from model and serial number.
-    fn name_own(&self) -> Option<String> {
-        let n = &self.sys.net_name;
-        (!n.is_empty() && *n != Self::name_default()).then(|| n.clone())
-    }
-
-    fn name_options(&self) -> Vec<String> {
-        let mut v = vec![short_name(&Self::name_default())];
-        v.extend(self.name_own().map(|n| short_name(&n)));
-        v.push(OTHER.into());
-        v
+    /// Picker labels and full values. Other opens the keyboard.
+    pub(super) fn name_choices(&self) -> impl Iterator<Item = (String, Option<String>)> {
+        let default = Self::name_default();
+        let saved = &self.sys.net_name;
+        let custom = (!saved.is_empty() && *saved != default).then(|| saved.clone());
+        std::iter::once(default)
+            .chain(custom)
+            .map(|name| (short_name(&name), Some(name)))
+            .chain(std::iter::once((OTHER.into(), None)))
     }
 
     fn set_net_name(&mut self, n: &str) {
@@ -218,13 +216,13 @@ impl Ui {
 
     /// A line of the name's picker: the name from model and serial, the one set, or Other on the keyboard.
     pub(super) fn remote_pick(&mut self, k: usize) {
-        let n = self.name_options().len();
-        if k + 1 == n {
-            self.wlan.osk = Some(wlan::Osk::with_text(wlan::OskFor::NetName, &self.net_name()));
-        } else if k == 0 {
-            self.set_net_name(&Self::name_default());
+        match self.name_choices().nth(k) {
+            Some((_, Some(name))) => self.set_net_name(&name),
+            Some((_, None)) => {
+                self.wlan.osk = Some(wlan::Osk::with_text(wlan::OskFor::NetName, &self.net_name()));
+            }
+            None => {}
         }
-        // the name set: stays
     }
 
     /// OK on the keyboard of the name. False: the keyboard stays open to correct it.
@@ -245,25 +243,24 @@ impl Ui {
 
     /// The lines of Allowed's picker: the list in use (stays), the network the scope is on, Other on the keyboard.
     /// The value each one sets, None for the keyboard.
-    fn allow_choices(&self) -> Vec<(String, Option<String>)> {
-        let now = self.sys.net_allow();
-        let mut v = Vec::new();
-        if !now.is_empty() {
-            v.push((short_name(&now), Some(now.clone())));
-        }
-        for l in self.remote.lans.iter().filter(|l| **l != now) {
-            v.push((short_name(l), Some(l.clone())));
-        }
-        v.push((OTHER.into(), None));
-        v
+    pub(super) fn allow_choices<'a>(&'a self, saved: &'a str) -> impl Iterator<Item = (String, Option<&'a str>)> {
+        std::iter::once(saved)
+            .filter(|value| !value.is_empty())
+            .chain(self.remote.lans.iter().map(String::as_str).filter(move |&lan| lan != saved))
+            .map(|value| (short_name(value), Some(value)))
+            .chain(std::iter::once((OTHER.into(), None)))
     }
 
     /// A line of Allowed's picker.
     pub(super) fn allow_pick(&mut self, k: usize) {
-        match self.allow_choices().get(k) {
-            Some((_, Some(v))) if *v != self.sys.net_allow() => self.set_allow(&v.clone()),
+        let now = self.sys.net_allow();
+        let choice = self.allow_choices(&now).nth(k);
+        match choice {
+            Some((_, Some(value))) if value != now => {
+                let value = value.to_owned();
+                self.set_allow(&value);
+            }
             Some((_, None)) => {
-                let now = self.sys.net_allow();
                 let start = if now.is_empty() { self.remote.lans.first().cloned().unwrap_or_default() } else { now };
                 self.wlan.osk = Some(wlan::Osk::with_text(wlan::OskFor::NetAllow, &start));
             }
@@ -516,8 +513,8 @@ impl Ui {
             return Some(o);
         }
         match it {
-            Item::RemName => Some(self.name_options()),
-            Item::RemAllow => Some(self.allow_choices().into_iter().map(|c| c.0).collect()),
+            Item::RemName => Some(self.name_choices().map(|(label, _)| label).collect()),
+            Item::RemAllow => Some(self.allow_choices(&self.sys.net_allow()).map(|(label, _)| label).collect()),
             Item::RemMcp => Some(McpMode::ALL.iter().map(|m| mcp_label(*m).to_string()).collect()),
             _ => Self::remote_kind(it).filter(|k| *k == Kind::Choice).map(|_| vec!["Off".into(), "On".into()]),
         }
@@ -654,6 +651,57 @@ mod tests {
         assert!(q(":SYST:REM:SERV:MCP SOMETIMES;:SYST:ERR?").contains("-224"));
         drop(q);
         assert_eq!(u.sys.remote_mcp, McpMode::Off);
+    }
+
+    #[test]
+    fn name_picker_marks_the_committed_value_independently_of_focus() {
+        use super::super::menu_tests::{picker_colors, APPLIED, FOCUSED, IDLE};
+
+        for mdns_on in [false, true] {
+            let mut u = crate::ui::testkit::demo_ui();
+            let dir = crate::ui::testkit::Scratch::new("ui-name");
+            std::fs::create_dir(&dir).unwrap();
+            let path = dir.join("system.conf");
+            u.sys_path = Some(path.clone());
+            let default = u.net_name();
+            u.sys.remote_mdns = mdns_on;
+            assert!(u.sys.net_name.is_empty());
+            u.open_menu(MenuId::Remote);
+            u.open_picker(Item::RemName);
+            assert_eq!(picker_colors(&u), [APPLIED, IDLE], "default with mDNS on={mdns_on}");
+            u.close_picker();
+
+            u.sys.net_name = "demo-scope".into();
+            u.open_picker(Item::RemName);
+            let default_mark = if mdns_on { FOCUSED } else { IDLE };
+            assert_eq!(picker_colors(&u), [default_mark, APPLIED, IDLE], "short custom with mDNS on={mdns_on}");
+            u.close_picker();
+
+            let custom = "a-long-synthetic-scope-name";
+            u.sys.net_name = custom.into();
+            u.open_picker(Item::RemName);
+            assert_eq!(u.options(Item::RemName)[1], "a-long-synthetic-…");
+            assert_eq!(picker_colors(&u), [FOCUSED, APPLIED, IDLE], "shortened custom with mDNS on={mdns_on}");
+            u.key(key::MULTI1_CW);
+            u.key(key::MULTI1_CW);
+            assert_eq!(u.focus, 2);
+            assert_eq!(picker_colors(&u), [IDLE, APPLIED, FOCUSED]);
+            u.activate(Item::PickOpt(2));
+            assert_eq!(u.wlan.osk.as_ref().unwrap().text, custom);
+            assert!(u.osk_hid_key(crate::hid::KEY_ESC, false));
+            assert_eq!(u.menu, MenuId::Remote);
+            u.open_picker(Item::RemName);
+            assert_eq!(picker_colors(&u), [FOCUSED, APPLIED, IDLE]);
+            u.activate(Item::PickOpt(1));
+            assert_eq!(u.sys.net_name, custom);
+            assert!(!path.exists(), "focus, Other and the current custom choice leave the file alone");
+            u.open_picker(Item::RemName);
+            u.activate(Item::PickOpt(0));
+            assert_eq!(u.sys.net_name, default);
+            assert_eq!(crate::sysconf::SysConf::load(&path).net_name, default);
+            u.open_picker(Item::RemName);
+            assert_eq!(picker_colors(&u), [APPLIED, IDLE], "explicitly saved default");
+        }
     }
 
     #[test]

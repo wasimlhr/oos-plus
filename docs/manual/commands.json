@@ -17664,6 +17664,12 @@
        "`:MATH<n>:FFT:HSCale`"
       ],
       [
+       "`fft_unit`",
+       "the selected math channel (`math_sel`, 0-based): the FFT's level, `dBV` or `Vrms`; written before the scale and the offset, which are in its steps",
+       "`dBV`",
+       "`:MATH<n>:FFT:UNIT`"
+      ],
+      [
        "`filt_resp`",
        "the selected math channel (`math_sel`, 0-based): the designer's settings of a filter (response, order, Chebyshev ripple, symbol time, roll-off, delay)",
        "`Simple`",
@@ -17763,6 +17769,12 @@
        "`m<n>.span`",
        "the same for math channels 2 to 8 (the selected one is written as `fft_span`)",
        "`0`",
+       "-"
+      ],
+      [
+       "`m<n>.unit`",
+       "the same for math channels 2 to 8 (the selected one is written as `fft_unit`)",
+       "`dBV`",
        "-"
       ],
       [

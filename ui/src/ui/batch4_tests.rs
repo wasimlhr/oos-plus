@@ -457,20 +457,19 @@ fn a_push_of_the_time_knob_in_default_toggles_the_zoom() {
     assert!(!u.m.zoom && u.m.fine_t, "Minimal: the fine steps");
 }
 
-/// Default, as upstream OOS: with the cursors on, the multipurpose knobs keep their job: with no menu open a turn opens
-/// the Menu, and in the Cursor menu the first knob goes through the rows. Minimal and Studio give the knobs to the
-/// cursors (`the_multipurpose_knobs_move_the_cursors`).
+/// Default, as upstream OOS (its #776, as on the stock firmware): with the cursors on and no menu open the first
+/// multipurpose knob moves cursor A (`cursor_knob`); in the Cursor menu it goes through the rows. Minimal and Studio
+/// give the knobs to the cursors in the Cursor menu too (`studio_cursor_knob`).
 #[test]
-fn the_multipurpose_knobs_keep_their_job_with_cursors_in_default() {
+fn the_multipurpose_knobs_move_the_cursors_in_default_as_upstream() {
     const A_CW: u8 = 0xba;
     let mut u = layout(Layout::Default);
     u.m.cursor = CursorMode::Time;
     let (a, b) = (u.m.cur_a, u.m.cur_b);
     u.now += 1.0;
     u.key(A_CW);
-    assert!(u.menu_open && u.menu == MenuId::Main, "a turn opens the Menu");
-    assert_eq!((u.m.cur_a, u.m.cur_b), (a, b));
-    u.close_menu();
+    assert!(!u.menu_open && u.m.cur_a > a && u.m.cur_b == b, "a turn moves cursor A");
+    let a = u.m.cur_a;
     u.open_menu(MenuId::Cursor);
     let focus = u.focus;
     u.now += 1.0;

@@ -9,21 +9,46 @@ use super::decode::decode_with;
 use super::plan::{disarm, final_replay, stop_plan};
 use super::slow::Io;
 use super::{execute, port};
-use crate::board::{lock, Frame};
+use crate::board::{lock, Frame, Kept};
 use oos_hal::dho::bus::{Bus, DmaBuf};
 use oos_hal::dho::hz;
 use oos_hal::dho::seq::{self, Settings};
 
-/// The STOP between passes of the loop: the last batch (its read settings, parameters, newest frame in the ring), the
-/// view last read for, and whether arming is paused for a STOP (`Shared::hold`).
+/// The start of the line a RUN or SINGLE after a STOP logs while it waits for the stopped run (`StopRun::gate`).
+pub(super) const WAITS: &str = "RUN waits for the stopped run";
+
+/// The view last read for, and whether arming is paused for a STOP (`Shared::hold`). The retained ring slot
+/// belongs to `Armed`, so every disarm can invalidate it.
 #[derive(Default)]
 pub(super) struct StopRun {
-    pub(super) last_batch: Option<(Settings, hz::Params, u32)>,
     replayed: Option<(f64, f64)>,
     pub(super) paused: bool,
+    /// a RUN or SINGLE after this STOP had to wait (`gate`), and said so
+    reported: bool,
 }
 
 impl StopRun {
+    /// RUN or SINGLE after a STOP (`paused`), in every mode: Ok when `teardown` proves the stopped run torn down (no
+    /// read-out buffer of it still with a reader, `Workers::teardown`, ADR 0098). Else it waits; the first wait after
+    /// a STOP or a start returns its line for the log.
+    pub(super) fn gate(&mut self, teardown: Result<(), usize>) -> Result<(), Option<String>> {
+        let n = match teardown {
+            Ok(()) => {
+                self.reported = false;
+                return Ok(());
+            }
+            Err(n) => n,
+        };
+        let first = !std::mem::replace(&mut self.reported, true);
+        let s = if n == 1 { "" } else { "s" };
+        Err(first.then(|| format!("{}: {} read-out buffer{} still in use", WAITS, n, s)))
+    }
+
+    /// STOP (again) while arming is paused: a RUN or SINGLE after it reports its own wait.
+    pub(super) fn held(&mut self) {
+        self.reported = false;
+    }
+
     /// STOP: the batch in progress has been read. Once, before anything else of the STOP: disarm (a batch armed ahead
     /// writes the ring the views read again, so the last batch is gone with it), and the newest frame once more raw
     /// where the live compression or the deep measurements want it (the record that stays on screen). Both STOP ways go
@@ -32,8 +57,8 @@ impl StopRun {
     pub(super) fn hold<B: Bus, R: std::io::Read, C: oos_hal::dho::boot::Clock>(
         &mut self,
         io: Io<'_, B, R, C>,
-        armed: &mut Option<(Settings, u64)>,
-        last_read: Option<&(Settings, hz::Params, u32, bool)>,
+        armed: &mut super::plan::Armed,
+        last_read: Option<&(Settings, hz::Params, u32, bool, u64)>,
         raw_dma: &mut DmaBuf,
         cores: &mut crate::board::dho::cores::Cores,
         req: (u64, crate::board::DeepWant),
@@ -42,22 +67,32 @@ impl StopRun {
         let (final_req, deep_want) = req;
         let ahead = armed.is_some();
         disarm(armed, state, bar, c2h, clock);
-        if ahead {
-            self.last_batch = None;
+        if armed.unconfirmed {
+            return Ok(());
         }
-        let replay = last_read.and_then(|(lb, lp, count, raw)| {
-            final_replay(lb, lp, *count, *raw, ahead, deep_want).map(|ds| (ds, *lp, *count))
-        });
+        let replay = last_read
+            .filter(|(lb, _, count, _, read_stamp)| {
+                *read_stamp == stamp
+                    && armed
+                        .retained
+                        .as_ref()
+                        .is_some_and(|(saved, _, slot)| saved == lb && *count > 0 && *slot == count - 1)
+            })
+            .and_then(|(lb, lp, count, raw, _)| {
+                final_replay(lb, lp, *count, *raw, ahead, deep_want).map(|ds| (ds, *lp, *count))
+            });
         let match_cores = lock(out).cores;
         let last = if let Some((ds, lp, count)) = replay {
             seq::read_raw_again(state, &ds, &lp, bar, c2h, raw_dma, count - 1, |_| {})?;
             *n += 1;
-            Some(Frame { stamp, ..decode_with(raw_dma.data(), &ds, &lp, *n, match_cores.then_some(cores)) })
+            // the newest frame of a batch already read: no acquisition of its own (`Frame::reread`)
+            let f = decode_with(raw_dma.data(), &ds, &lp, *n, match_cores.then_some(cores));
+            Some(Frame { stamp, reread: true, ..f })
         } else {
             None
         };
         let mut g = lock(out);
-        if let Some(f) = last {
+        if let Some(f) = last.filter(|f| f.stamp == g.stamp) {
             g.frame = f.clone();
             g.queue.push_back(f);
         }
@@ -74,6 +109,7 @@ impl StopRun {
         &mut self,
         v: (f64, f64),
         io: Io<'_, P::Bus, P::Stream, P::Clock>,
+        armed: &super::plan::Armed,
         lines: &mut P::Lines,
         cores: &mut crate::board::dho::cores::Cores,
     ) -> Result<(), seq::Error> {
@@ -84,8 +120,14 @@ impl StopRun {
             let mut g = lock(out);
             g.final_ack = g.final_req;
         }
-        match &self.last_batch {
+        match &armed.retained {
             Some((lb, lp, idx)) if self.replayed != Some(v) => {
+                // charged before the read: refused at the bound, nothing is read or decoded, the record before it
+                // stays and this view is not read yet: it is asked for again on a later pass, paced as an idle one
+                let Some(charge) = Kept::reserve() else {
+                    clock.sleep_us(20000);
+                    return Ok(());
+                };
                 self.replayed = Some(v);
                 let (rb, ti) = stop_plan(lb, lp, v.0, v.1);
                 let steps = state.reread_steps(&rb, lp, *idx);
@@ -95,7 +137,8 @@ impl StopRun {
                 let m = lock(out).cores.then_some(cores);
                 let f =
                     Frame { stamp, fixed_ti: Some(ti), ..decode_with(&bytes[..fb.min(bytes.len())], &rb, lp, *n, m) };
-                lock(out).replay = Some(f);
+                // kept under the charge until the screen takes it; a failed read above gave the charge back
+                lock(out).replay = Some(charge.keep(f));
             }
             _ => clock.sleep_us(20000),
         }

@@ -178,6 +178,11 @@ The last row: **Allowed**, the addresses that may reach the scope (`net.allow`, 
 which shows the state in force: `on`, `on: this network` (no list), `applying` while a change is being put in force,
 `failed: see the log` when the firewall or SSH could not follow it.
 
+HiSLIP runs on a computer only ([ADR 0024](adr/system/0024-vxi11-on-the-scope-hislip-on-a-computer-own-discovery.md)).
+When the synchronous connection finishes closing, the server releases its session and closes the paired asynchronous
+connection in the same pass. If the client closes only its write side, accepted replies drain in order before the
+synchronous connection closes. Closing the asynchronous connection first leaves the synchronous connection usable.
+
 ### 4.1 The scope by name: mDNS and DNS-SD
 
 The sixth row of the page: **mDNS** (on by default) and **Name**, which shows where the scope is reached,
@@ -195,8 +200,9 @@ router from the next lease (the next start, or the next WLAN connection). Withou
 rcS uses `oos`. An SD card moved to another scope keeps its name: choose the one from model and serial in the picker.
 
 **What it answers.** oos-ui has its own responder (`ui/system/src/mdns.rs`, RFC 6762 and RFC 6763), in a thread of its
-own that sleeps in `poll` between packets; there is no avahi on the image. It listens on UDP port 5353 at 224.0.0.251
-and, with `net.ipv6 = on` (section 8), at ff02::fb, on every interface that is up, has an address and takes
+own that uses `poll` to wait for packets, timers, settings changes or shutdown while on, and blocks on the control
+channel while off. There is no avahi on the image. It listens on UDP port 5353 at 224.0.0.251 and, with
+`net.ipv6 = on` (section 8), at ff02::fb, on every interface that is up, has an address and takes
 multicast (eth0, wlan0), and looks at the interfaces every 2 s: a cable plugged in later, DHCP after the link-local
 address, a WLAN stick.
 

@@ -19,6 +19,18 @@ pub fn toast_text(ui: &Ui) -> Option<&str> {
     ui.toast.as_ref().map(|(text, _)| text.as_str())
 }
 
+/// The demo screen with the compact bottom bar (Display > Bottom bar) or the cards, laid out, after `steps` frames of
+/// 50 ms.
+pub fn fresh(compact: bool, steps: usize) -> Ui {
+    let mut u = demo_ui();
+    u.m.bar_compact = compact;
+    u.relayout();
+    for _ in 0..steps {
+        u.step(0.05);
+    }
+    u
+}
+
 /// An SCPI interpreter (no port), a demo screen and a canvas of the panel.
 pub fn scpi_session() -> (Scpi, Ui, Canvas) {
     (Scpi::open(0), demo_ui(), Canvas::new(crate::ui::W, crate::ui::H))

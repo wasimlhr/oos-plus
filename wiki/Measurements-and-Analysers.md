@@ -54,6 +54,13 @@ a swipe as well, the menu of a badge has **Remove measurement**, and the rest is
 [Removing measurements](#removing-measurements). The strip was a list of one measurement a row, with a swipe to
 remove, a drag to reorder and a menu on each row; these went with the list.
 
+A trace larger than the screen is clipped: the scope's samples end 4.37 divisions above and under the offset. A
+measurement the clipping makes wrong shows `----`, and SCPI answers `9.9E37`, as the stock firmware does: Max when the
+top is clipped, Min when the bottom is, Pk-pk, Amplitude, Rise, Overshoot, widths and duty when either is, Mean and RMS
+when both are, and every measurement, the frequency too, when the trace is off the screen. Zoom out (a larger V/div) or
+move the offset until the value comes back. Each rule is listed in
+[SCPI](https://github.com/dekajoule/oos/blob/main/docs/scpi.md).
+
 ### Adding a measurement
 
 1. Press the **Measure** key (or Menu > Measure; on a USB keyboard the key M). The measurement page opens. Held, the
@@ -167,6 +174,13 @@ see [[SCPI and VXI-11]].
 **Labels on trace** in the Measure settings draws what each measurement means, with level lines and arrows:
 
 ![Labels](https://raw.githubusercontent.com/dekajoule/oos/main/docs/images/labels.png)
+
+## Cursors
+
+The cursors read the selected trace: a channel or reference you tap, or a Math FFT whose label at the top right you
+tap (then in Hz and in dBV or Vrms, Track at its level). With the cursors on and the menu closed, **Multipurpose 1**
+moves the first cursor and **Multipurpose 2** the second; a push on either switches between vertical and horizontal
+cursors (in XY, between the two pairs).
 
 ## Frequency counter
 
@@ -286,6 +300,13 @@ The optional background spectrum worker is off by default and not yet verified o
 
 Harmonics in the Spectrum menu sets how far the view follows the signal, All shows the whole band. For exact amplitudes choose the Flattop window. The default Blackman window resolves more.
 
+The numbered peaks and the rows of the peak list stay put on a noisy spectrum. A line that comes up is listed after it
+has been seen for about 1 s, and a listed line that is no longer found keeps its row and its last values for 1 s before
+it goes. A line is the same line from one spectrum to the next when it lies within two points of the trace or half the
+RBW. Sorted by level, two rows change places only when their levels differ by more than 1 dB. The values in the rows
+are those of the newest spectrum. A new source, span or view lists the lines of its first spectrum at once; after Stop
+or Single the list settles on the last spectrum within a second.
+
 ### Power analysis, Switching
 
 Power analysis > Page > Switching reads the voltage across the switch (V) and the current through it (I) and lists
@@ -316,6 +337,14 @@ White figures are measured, amber ones come from a model. Where data is missing 
 timed at the middle of the source's Top and Base, the same levels the Top and Base measurements show. A bit rate that
 the record holds under two samples a bit for (one kept from a faster time base) is found again from the record when it
 came from one; a rate that was set stays, and the page asks for a faster time base.
+
+## Average
+
+**Acquire > Average** averages the records, and the measurements read that average of their samples: noise falls as
+the count grows. The memory depth is at most 1M in Average; a deeper choice shows as `10M -> 1M`, and a new depth
+starts the average over. Once the count is reached the measurements follow a change of the signal later than the
+picture: only the records the screen takes one by one feed their average, so they settle in about the count divided
+by the screen's frame rate, tens of seconds at 1024.
 
 ## High resolution
 

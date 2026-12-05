@@ -109,6 +109,8 @@ impl Default for Model {
             fft_win: Window::Hann,
             fft_center: 0.0,
             fft_span: 0.0,
+            fft_vrms: false,
+            fft_unit_fit: false,
             math_bw: 2e3,
             math_filt: crate::math::FiltCfg::default(),
             math_sel: 0,

@@ -1,0 +1,526 @@
+// Copyright (C) 2026 dekajoule
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! STOP regressions against the production loop with virtual time. No unit is accessed.
+
+use super::liverun::SimPort;
+use super::*;
+use crate::board::{DvmWant, Frame, Shared};
+use crate::model::Model;
+use oos_hal::dho::sim::{unit, Scene, View};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::Arc;
+
+/// Hide STOPPED without changing the simulated engine, to exercise a failed confirmation on the real loop.
+struct FaultBar {
+    inner: oos_hal::dho::sim::Bar,
+    hide_stopped: bool,
+    stops: usize,
+}
+
+impl oos_hal::dho::bus::Bus for FaultBar {
+    fn wr(&mut self, off: u32, v: u32) {
+        self.stops += usize::from(off == 0x1000 && v & 1 != 0);
+        self.inner.wr(off, v);
+    }
+
+    fn rd(&mut self, off: u32) -> u32 {
+        let value = self.inner.rd(off);
+        if self.hide_stopped && off == 0x4034 {
+            value & !oos_hal::dho::scu::status::STOPPED
+        } else {
+            value
+        }
+    }
+}
+
+/// The simulated C2H stream, its transfers counted, and failing while `fail` is set.
+struct FaultStream {
+    inner: oos_hal::dho::sim::Stream,
+    fail: bool,
+    reads: usize,
+}
+
+impl std::io::Read for FaultStream {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        self.reads += 1;
+        match self.fail {
+            true => Err(std::io::ErrorKind::TimedOut.into()),
+            false => self.inner.read(b),
+        }
+    }
+}
+
+struct FaultPort(SimPort);
+
+impl port::Port for FaultPort {
+    type Bus = FaultBar;
+    type Stream = FaultStream;
+    type Afe = <SimPort as port::Port>::Afe;
+    type Lines = <SimPort as port::Port>::Lines;
+    type Clock = <SimPort as port::Port>::Clock;
+    type Gen = <SimPort as port::Port>::Gen;
+
+    fn open_gen(&mut self) -> std::io::Result<Self::Gen> {
+        self.0.open_gen()
+    }
+}
+
+fn fixture() -> Loop<FaultPort> {
+    fixture_with_period(Some(50_000_000_000))
+}
+
+fn fixture_with_period(period: Option<i128>) -> Loop<FaultPort> {
+    let m = Model::default();
+    let want = settings(&m, false);
+    let mut state = oos_hal::dho::seq::State::handover(want.mask, None);
+    let p = state.configure(&want, None, None).unwrap().1;
+    let scene = Scene {
+        volts: Box::new(|_, t| (t * 1e6).sin()),
+        la: None,
+        first_fs: 50_000_000_000,
+        period_fs: period,
+        auto_fs: None,
+        view: View {
+            cal: std::array::from_fn(|c| (want.ch[c].scale, want.ch[c].offset)),
+            dot_fs: p.dot_fs as i128,
+            pre: p.pre,
+            post: p.post,
+        },
+    };
+    let (u, bar, c2h, clock) = unit(scene);
+    let out = Arc::new(std::sync::Mutex::new(Shared { want: Some(want.clone()), ..Shared::default() }));
+    let hw = port::Hw {
+        bar: FaultBar { inner: bar, hide_stopped: false, stops: 0 },
+        c2h: FaultStream { inner: c2h, fail: false, reads: 0 },
+        clock,
+        afe: None,
+        lines: Default::default(),
+        port: FaultPort(SimPort(Some(u))),
+    };
+    Loop::new(hw, want.mask, false, "/nonexistent".into(), out)
+}
+
+#[test]
+fn every_disarm_invalidates_the_whole_programmed_range() {
+    for (index, valid) in [(0, false), (1, false), (2, false), (3, true)] {
+        let mut l = fixture();
+        let mut b = settings(&Model::default(), false);
+        b.frames = 3;
+        let p = l.state.configure(&b, None, None).unwrap().1;
+        // DONE is absent. It cannot prove that only slot zero was touched.
+        l.armed.retained = Some((b.clone(), p, index));
+        l.armed.track(b, 1);
+        disarm(&mut l.armed, &mut l.state, &mut l.bar, &mut l.c2h, &mut l.clock);
+        assert_eq!(l.armed.retained.is_some(), valid, "retained slot {index}");
+        assert!(!l.armed.is_some());
+        // A later STOP cannot revive what an earlier side-unit disarm invalidated.
+        disarm(&mut l.armed, &mut l.state, &mut l.bar, &mut l.c2h, &mut l.clock);
+        assert_eq!(l.armed.retained.is_some(), valid);
+    }
+}
+
+#[test]
+fn held_edits_wait_for_run_and_side_units_finish_before_view_idle() {
+    let _workers = crate::drawpipe::keep_out();
+    let mut l = fixture();
+    lock(&l.out).hold = true;
+    l.pass();
+    let applied = l.config.current.clone().unwrap();
+    assert_eq!(l.config.configs, 1);
+    {
+        let mut g = lock(&l.out);
+        g.want.as_mut().unwrap().ch[0].scale *= 2.0;
+        g.stop_view = Some((1e-6, 0.0));
+        g.levels_want = Some((7, 0, 1));
+        g.dvm_want = Some(DvmWant { ch: 0, lane: None });
+    }
+    l.pass();
+    assert_eq!(l.config.current.as_ref().unwrap().0, applied.0);
+    assert_eq!(l.config.configs, 1);
+    assert_eq!(lock(&l.out).levels.as_ref().unwrap().0, 7);
+    // The DVM's gate elapses on the virtual clock, independent of host load.
+    oos_hal::dho::boot::Clock::sleep_us(&mut l.clock, 2_000_000);
+    l.pass();
+    assert!(lock(&l.out).dvm.is_some());
+    {
+        let mut g = lock(&l.out);
+        g.hold = false;
+        g.stop_view = None;
+    }
+    l.pass();
+    assert_eq!(l.config.configs, 2);
+    assert_ne!(l.config.current.as_ref().unwrap().0, applied.0);
+}
+
+#[test]
+fn clear_cancels_a_pending_stop_view_before_the_next_pass() {
+    let _workers = crate::drawpipe::keep_out();
+    let mut l = fixture();
+    l.pass();
+    assert!(l.armed.retained.is_some(), "a capture is available for STOP replay");
+    lock(&l.out).hold = true;
+    l.pass();
+    let (settings, plan) = l.config.current.clone().unwrap();
+    l.armed.retained = Some((settings, plan, 0));
+    lock(&l.out).stop_view = Some((1e-6, 0.0));
+    let source = crate::wave::Source::Hw { shared: l.out.clone(), seen: 0 };
+    source.hw_clear(&mut Model::default());
+    l.pass();
+    assert!(lock(&l.out).replay.is_none(), "CLEAR must cancel the pending view");
+}
+
+/// Workers whose ledger refuses every retained record while `full` is set, and charges them after; it counts what it
+/// was asked (`asked`), what it charged and what came back (`released`).
+struct Retained {
+    full: AtomicBool,
+    counters: &'static crate::board::pipe::Counters,
+    asked: AtomicUsize,
+    charged: AtomicUsize,
+    released: Arc<AtomicUsize>,
+}
+
+impl Retained {
+    fn full() -> &'static Retained {
+        let n = AtomicUsize::default;
+        let counters = Box::leak(Box::default());
+        Box::leak(Box::new(Retained {
+            full: true.into(),
+            counters,
+            asked: n(),
+            charged: n(),
+            released: Arc::default(),
+        }))
+    }
+    /// (asked, charged, released)
+    fn counts(&self) -> (usize, usize, usize) {
+        let n = |a: &AtomicUsize| a.load(Relaxed);
+        (n(&self.asked), n(&self.charged), n(&self.released))
+    }
+}
+
+struct Charge(Arc<AtomicUsize>);
+
+impl crate::board::pipe::Held for Charge {
+    fn release(self: Box<Self>) {
+        self.0.fetch_add(1, Relaxed);
+    }
+}
+
+impl crate::board::pipe::Workers for Retained {
+    fn accepting(&self) -> bool {
+        false
+    }
+    fn grant(&self, cap: u32) -> u32 {
+        cap
+    }
+    fn retain(&self) -> crate::board::pipe::Retain {
+        self.asked.fetch_add(1, Relaxed);
+        if self.full.load(Relaxed) {
+            return crate::board::pipe::Retain::Refused(self.counters);
+        }
+        self.charged.fetch_add(1, Relaxed);
+        crate::board::pipe::Retain::Charged(Box::new(Charge(self.released.clone())))
+    }
+    fn take_buffer(&self) -> Option<Box<dyn std::any::Any + Send>> {
+        None
+    }
+    fn feed(&self, _: crate::board::pipe::Feed) {}
+    fn help(&self, _: &mut crate::board::pipe::Helper) -> bool {
+        false
+    }
+    fn help_done(&self, _: &mut crate::board::pipe::Helper) {}
+}
+
+// Break it catches (review of #812): a STOP view whose record the retained bound refused marked as read, so the view
+// was never read again once there was room, and the screen kept a record of another view until the view changed.
+#[test]
+fn a_refused_stop_view_is_read_again_once_the_retained_bound_has_room() {
+    let _out = crate::drawpipe::keep_out();
+    let mut l = stopped();
+    let w = Retained::full();
+    let _workers = crate::board::pipe::stand_in(w);
+    lock(&l.out).stop_view = Some((1e-6, 0.0));
+    l.pass();
+    assert!(lock(&l.out).replay.is_none(), "refused at the bound: nothing kept");
+    w.full.store(false, Relaxed);
+    l.pass();
+    assert!(lock(&l.out).replay.is_some(), "the same view read again once there is room");
+}
+
+/// A loop stopped on a record in the ring, its views not asked for yet.
+fn stopped() -> Loop<FaultPort> {
+    let mut l = fixture();
+    l.pass();
+    lock(&l.out).hold = true;
+    l.pass();
+    let (settings, plan) = l.config.current.clone().unwrap();
+    l.armed.retained = Some((settings, plan, 0));
+    l
+}
+
+// Break it catches (#812, "Not in this PR"): the view was read over C2H and decoded before its charge was asked for,
+// so every retry at a full bound repeated the transfer and the decode.
+#[test]
+fn a_full_retained_bound_costs_no_read_of_the_stop_view() {
+    use oos_hal::dho::boot::Clock;
+    let _out = crate::drawpipe::keep_out();
+    let mut l = stopped();
+    let w = Retained::full();
+    w.full.store(false, Relaxed);
+    let _workers = crate::board::pipe::stand_in(w);
+    // the record shown, then the bound full
+    assert!(lock(&l.out).keep_replay(Frame { seq: u64::MAX, ..Frame::default() }));
+    w.full.store(true, Relaxed);
+    lock(&l.out).stop_view = Some((1e-6, 0.0));
+    let shown = |l: &Loop<FaultPort>| lock(&l.out).replay.as_ref().map(|k| k.frame().seq);
+    for retry in 1..=3 {
+        let (reads, decoded, t) = (l.c2h.reads, l.n, l.clock.now_us());
+        l.pass();
+        assert_eq!((l.c2h.reads, l.n), (reads, decoded), "retry {retry}: no transfer, no decode");
+        assert!(l.clock.now_us() - t >= 20_000, "retry {retry}: paced as an idle pass");
+        assert_eq!(shown(&l), Some(u64::MAX), "retry {retry}: the record before it stays");
+    }
+    // the view's charge asked once a retry, after the record above
+    assert_eq!(w.counts(), (4, 1, 0));
+    w.full.store(false, Relaxed);
+    let (reads, decoded) = (l.c2h.reads, l.n);
+    l.pass();
+    assert!(l.c2h.reads > reads, "read once there is room");
+    assert_eq!((l.n, shown(&l)), (decoded + 1, Some(decoded + 1)));
+    assert_eq!(w.counts(), (5, 2, 1), "kept under the charge taken before the read, the record before it let go");
+    l.pass();
+    assert_eq!((w.counts(), l.n), ((5, 2, 1), decoded + 1), "a view is read once");
+    lock(&l.out).replay = None;
+    assert_eq!(w.counts(), (5, 2, 2), "the charge leaves with the record");
+}
+
+#[test]
+fn a_failed_read_of_the_stop_view_gives_its_charge_back() {
+    let _out = crate::drawpipe::keep_out();
+    let mut l = stopped();
+    let w = Retained::full();
+    w.full.store(false, Relaxed);
+    let _workers = crate::board::pipe::stand_in(w);
+    lock(&l.out).stop_view = Some((1e-6, 0.0));
+    l.c2h.fail = true;
+    let (reads, decoded) = (l.c2h.reads, l.n);
+    l.pass();
+    assert!(l.c2h.reads > reads, "the read was tried");
+    assert_eq!(l.n, decoded, "nothing decoded");
+    assert!(lock(&l.out).replay.is_none());
+    assert_eq!(w.counts(), (1, 1, 1), "charged before the read, given back when it failed");
+    assert!(l.armed.retained.is_none(), "the failed read recovers as before: the ring's record is gone");
+}
+
+#[test]
+fn calibration_invalidates_the_ring_and_held_configuration_is_applied_once() {
+    let _workers = crate::drawpipe::keep_out();
+    let mut l = fixture();
+    lock(&l.out).hold = true;
+    l.pass();
+    let (s, p) = l.config.current.clone().unwrap();
+    l.armed.retained = Some((s, p, 0));
+    l.calibrate(&[], false, false);
+    assert!(l.armed.retained.is_none());
+    assert!(l.config.current.is_none());
+    l.pass();
+    l.pass();
+    assert_eq!(l.config.configs, 2);
+    assert!(l.armed.retained.is_none());
+}
+
+#[test]
+fn an_unconfirmed_disarm_cannot_acknowledge_stop() {
+    let mut l = fixture();
+    let mut bar = oos_hal::dho::bus::Recorder::default();
+    let mut armed = plan::Armed::default();
+    armed.track(settings(&Model::default(), false), 0);
+    disarm(&mut armed, &mut l.state, &mut bar, &mut l.c2h, &mut l.clock);
+    assert!(armed.unconfirmed, "a log-only poll timeout must not count as STOPPED");
+    let mut stop = StopRun::default();
+    let result = stop.hold(
+        slow::Io {
+            state: &mut l.state,
+            bar: &mut bar,
+            c2h: &mut l.c2h,
+            clock: &mut l.clock,
+            out: &l.out,
+            n: &mut l.n,
+            stamp: 0,
+        },
+        &mut armed,
+        None,
+        &mut l.batch.raw_dma,
+        &mut l.cores,
+        (1, None),
+    );
+    assert!(result.is_ok());
+    assert_eq!(lock(&l.out).final_ack, 0);
+    assert!(!stop.paused);
+    bar.regs.insert(0x4034, oos_hal::dho::scu::status::STOPPED);
+    disarm(&mut armed, &mut l.state, &mut bar, &mut l.c2h, &mut l.clock);
+    assert!(!armed.unconfirmed);
+    assert!(!armed.needs_configure());
+    bar.regs.insert(0x4034, 0);
+    armed.track(settings(&Model::default(), false), 0);
+    for _ in 0..2 {
+        disarm(&mut armed, &mut l.state, &mut bar, &mut l.c2h, &mut l.clock);
+        assert!(!armed.needs_configure(), "a confirmed retry resets the failure budget");
+    }
+}
+
+#[test]
+fn failed_disarms_reconfigure_once_then_resume_with_held_edits_still_pending() {
+    let _workers = crate::drawpipe::keep_out();
+    for held in [false, true] {
+        let mut l = fixture();
+        lock(&l.out).hold = true;
+        l.pass();
+        let (applied, p) = l.config.current.clone().unwrap();
+        l.armed.retained = Some((applied.clone(), p, 3));
+        l.armed.track(applied.clone(), 0);
+        l.bar.hide_stopped = true;
+        disarm(&mut l.armed, &mut l.state, &mut l.bar, &mut l.c2h, &mut l.clock);
+        assert!(l.armed.retained.is_some(), "the nonoverlapping slot survives the initial disarm");
+        {
+            let mut g = lock(&l.out);
+            g.hold = held;
+            g.final_req = 1;
+            g.want.as_mut().unwrap().ch[0].scale *= 2.0;
+            g.stamp = 1;
+        }
+        l.pass();
+        assert!(l.armed.unconfirmed);
+        assert_eq!(l.config.configs, 1);
+        assert_eq!(lock(&l.out).final_ack, 0);
+        l.pass();
+        assert!(!l.armed.unconfirmed, "three failed confirmations must fall back to configure");
+        assert!(l.armed.retained.is_none(), "recovery invalidates every ring slot");
+        assert!(l.armed.take_disarm_error().is_none(), "the failure was reported once");
+        assert_eq!(l.config.configs, 2);
+        assert_eq!(lock(&l.out).final_ack, 0, "recovery finishes before STOP is acknowledged");
+        assert_eq!(l.config.current.as_ref().unwrap().0 == applied, held);
+        assert_eq!(l.config.stamp, u64::from(!held));
+        if held {
+            l.pass();
+            assert_eq!(lock(&l.out).final_ack, 1);
+            assert_eq!(l.config.configs, 2, "held recovery configures only once");
+            lock(&l.out).hold = false;
+        }
+        let before = l.n;
+        l.pass();
+        assert!(l.n > before, "RUN resumes acquisition even if STOPPED stays absent");
+        assert_eq!(l.config.configs, if held { 3 } else { 2 });
+    }
+}
+
+#[test]
+fn failed_recovery_keeps_stop_unacknowledged_without_more_disarm_attempts() {
+    let _workers = crate::drawpipe::keep_out();
+    let mut l = fixture();
+    let want = lock(&l.out).want.clone().unwrap();
+    l.armed.track(want, 0);
+    l.bar.hide_stopped = true;
+    disarm(&mut l.armed, &mut l.state, &mut l.bar, &mut l.c2h, &mut l.clock);
+    {
+        let mut g = lock(&l.out);
+        g.hold = true;
+        g.final_req = 1;
+        g.want.as_mut().unwrap().trig_src = 0;
+        g.slow = Slow::Roll;
+    }
+    for _ in 0..4 {
+        l.pass();
+        assert!(l.armed.unconfirmed);
+        assert_eq!(lock(&l.out).final_ack, 0);
+        assert_eq!(l.config.configs, 0);
+        assert_eq!(l.config.mode, Slow::Off, "a failed configuration is not the applied mode");
+    }
+    assert_eq!(l.bar.stops, 3, "a failed configuration must not restart disarm retries");
+    assert!(l.armed.take_disarm_error().is_none());
+    {
+        let mut g = lock(&l.out);
+        g.want.as_mut().unwrap().trig_src = 1;
+        g.slow = Slow::Off;
+    }
+    l.pass();
+    assert!(!l.armed.unconfirmed);
+    assert_eq!(l.config.configs, 1);
+    l.pass();
+    assert_eq!(lock(&l.out).final_ack, 1);
+}
+
+#[test]
+fn single_takeover_is_bounded_without_timing_out_an_absent_trigger() {
+    let _workers = crate::drawpipe::keep_out();
+    let mut l = fixture();
+    lock(&l.out).want.as_mut().unwrap().single = true;
+    l.pass();
+    assert_eq!(l.batch.single_done, Some(0));
+    assert!(l.batch.single_wait.is_some());
+    let queued = lock(&l.out).queue.len();
+    oos_hal::dho::boot::Clock::sleep_us(&mut l.clock, 3_000_000);
+    l.pass();
+    assert!(l.batch.single_wait.is_none());
+    assert!(!l.armed.is_some());
+    assert_eq!(lock(&l.out).queue.len(), queued);
+    let line = lock(&l.out).status.clone();
+    assert!(line.contains("takeover"));
+    l.pass();
+    assert_eq!(lock(&l.out).status, line);
+    // The same hardware settings under a new SINGLE stamp must arm again.
+    let before = l.n;
+    lock(&l.out).stamp = 1;
+    l.pass();
+    assert_eq!(l.batch.single_done, Some(1));
+    assert!(l.n > before);
+}
+
+#[test]
+fn a_new_request_with_the_same_settings_cancels_the_old_wait() {
+    let l = fixture();
+    let asked = (lock(&l.out).want.clone(), crate::board::Slow::Off);
+    let held = std::cell::Cell::new(0);
+    let (looks, workers) = cut_waits(l.out.clone(), &asked, 0, 100, &held);
+    assert!(!workers());
+    lock(&l.out).stamp = 1;
+    assert!(workers());
+    assert!(looks());
+    assert_eq!(held.get(), 0, "new identity does not consume STOP grace");
+}
+
+#[test]
+fn a_single_without_a_trigger_never_starts_the_takeover_deadline() {
+    let _workers = crate::drawpipe::keep_out();
+    let mut l = fixture_with_period(None);
+    {
+        let mut g = lock(&l.out);
+        let want = g.want.as_mut().unwrap();
+        want.single = true;
+        want.auto = false;
+    }
+    for _ in 0..3 {
+        l.pass();
+        assert!(l.batch.single_done.is_none());
+        assert!(l.batch.single_wait.is_none());
+        assert!(lock(&l.out).queue.is_empty());
+        assert!(!lock(&l.out).status.contains("takeover"));
+    }
+}
+
+#[test]
+fn start_after_a_clean_stop_passes_at_once_and_a_wait_is_logged_once_a_stop() {
+    let mut stop = StopRun::default();
+    assert_eq!(stop.gate(Ok(())), Ok(()), "a clean STOP: RUN as before");
+    let line = |n: &str| Err(Some(format!("RUN waits for the stopped run: {} still in use", n)));
+    assert_eq!(stop.gate(Err(2)), line("2 read-out buffers"));
+    assert_eq!(stop.gate(Err(1)), Err(None));
+    assert_eq!(stop.gate(Ok(())), Ok(()), "the start after a logged wait");
+    assert_eq!(stop.gate(Ok(())), Ok(()));
+    // the wait of a later RUN is logged again, and so is the one after a STOP while RUN waits
+    assert_eq!(stop.gate(Err(1)), line("1 read-out buffer"));
+    stop.held();
+    assert_eq!(stop.gate(Err(1)), line("1 read-out buffer"));
+}

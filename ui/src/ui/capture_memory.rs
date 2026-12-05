@@ -51,6 +51,8 @@ fn acquire_demo(job: DemoJob) -> DemoResult {
         let origin = rec.t0;
         let ti = -origin / rec.dt;
         let frame = Arc::new(crate::board::Frame {
+            reread: false,
+            range: Default::default(),
             seq: job.seed,
             dt: rec.dt,
             pre: ti.round().clamp(0.0, points.saturating_sub(1) as f64) as usize,
@@ -172,7 +174,8 @@ impl Ui {
                 }) {
                     self.accumulate_basic_summary(c, raw.frame.basic[c]);
                 } else {
-                    self.accumulate_basic_values(c, values);
+                    let summary = crate::board::BasicStats::of(values);
+                    self.accumulate_basic_summary(c, summary);
                 }
             }
         }
@@ -279,6 +282,8 @@ mod tests {
         data[1234] = 0.25;
         data[88_888] = 0.75;
         let frame = Arc::new(crate::board::Frame {
+            reread: false,
+            range: Default::default(),
             seq: 3,
             dt: 1e-9,
             pre: 50_000,

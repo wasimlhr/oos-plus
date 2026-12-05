@@ -432,7 +432,7 @@ impl Ui {
                 if v.len() < 1000 || !(dt > 0.0) {
                     return Ok(f64::NAN);
                 }
-                let Ok(fit) = Self::bw_fit(&v, dt, self.m.bw_hint, self.m.bw_bins) else { return Ok(f64::NAN) };
+                let Ok(fit) = Self::bw_fit(v, dt, self.m.bw_hint, self.m.bw_bins) else { return Ok(f64::NAN) };
                 fit.r
             }
         };
@@ -444,21 +444,11 @@ impl Ui {
         })
     }
 
-    fn bw_samples(&self, id: WaveId) -> Option<(Vec<f32>, f64)> {
+    /// The samples of a channel or a ref slot the bandwidth test folds, borrowed; None without a record or a ref.
+    pub(super) fn bw_samples(&self, id: WaveId) -> Option<(&[f32], f64)> {
         match id {
-            WaveId::Ref(i) => {
-                let r = self.refs.get(i)?.as_ref()?;
-                (r.v.len() >= 2 && r.dt > 0.0).then_some((r.v.as_ref().clone(), r.dt))
-            }
-            WaveId::Ch(c) => self.on_rec(|rec| match &rec.raw {
-                Some(r) if c < r.frame.ch.len() && !r.frame.ch[c].is_empty() && r.frame.dt > 0.0 => {
-                    Some((r.frame.ch[c].clone(), r.frame.dt))
-                }
-                _ => {
-                    let (v, dt) = self.meas_wave(rec, c);
-                    (v.len() >= 2 && dt > 0.0).then_some((v, dt))
-                }
-            }),
+            WaveId::Ref(i) => self.refs.get(i)?.as_ref().map(|r| (r.v.as_slice(), r.dt)),
+            WaveId::Ch(c) => Some(self.bw_wave(self.last[0].as_ref()?, c)),
         }
     }
 }

@@ -287,6 +287,9 @@ next power-on boots stock: a boot counter with one try, without an own U-Boot.
   wrongly is confirmed and becomes the rollback image at the next install.
 - A full `/oos` stops the trial bookkeeping: an update then neither confirms nor rolls back. The next power-on in one-shot
   mode starts stock.
+- Recovery when OOS itself cannot be reached (no screen, no network): a decision table from what is visible without OOS
+  to the route, what it needs and what confirms it, in
+  [wiki/Updates-and-Going-Back.md](../wiki/Updates-and-Going-Back.md#when-oos-cannot-be-reached).
 
 Selecting OOS by hand (`oos-boot-oos-again`, `oos-update arm`, on the screen System > Start OOS again: two taps
 within 5 s, the job's output in a dialog) checks that `recovery` holds an image the loader takes and
@@ -405,3 +408,8 @@ reports only a size match and labels it as a staged candidate rather than a roll
 
 Preserving the running device tree is best-effort at startup. An unavailable card reports the failure and leaves
 reconciliation and trial-start counting active; it cannot end startup before those operations.
+
+### Startup setup stability
+
+See [automatic startup setup storage](architecture.md#automatic-startup-setup-storage) for the stability window,
+worker lifetime and shutdown ordering. This policy is host-tested, not yet verified on hardware.

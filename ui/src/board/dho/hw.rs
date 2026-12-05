@@ -32,6 +32,8 @@ mod slow;
 #[cfg(any(target_os = "linux", test))]
 mod stop;
 #[cfg(test)]
+mod stop_tests;
+#[cfg(test)]
 mod tests;
 mod trim;
 mod units;
@@ -227,7 +229,7 @@ struct Loop<P: port::Port> {
     /// the learnt offsets of the ADC cores (`cores`)
     cores: super::cores::Cores,
     /// the batch armed ahead (`prearm_on`) and the SINGLE stamp it was armed under
-    armed: Option<(Settings, u64)>,
+    armed: plan::Armed,
     /// the hardware segmented recording in progress or read back
     segrun: Option<SegRun>,
     /// the frequency counter: what runs since when, and the readings so far
@@ -316,7 +318,7 @@ impl<P: port::Port> Loop<P> {
             stop: StopRun::default(),
             batch: BatchRun::default(),
             cores: super::cores::Cores::default(),
-            armed: None,
+            armed: Default::default(),
             segrun: None,
             counting: None,
             count_n: 0,
@@ -331,7 +333,6 @@ impl<P: port::Port> Loop<P> {
     /// pass where the loop's `continue` did.
     fn pass(&mut self) {
         use oos_hal::dho::boot::Clock;
-        use oos_hal::dho::lines::Lines;
         // Calibration owns the FPGA and AFEs; AfgRun::apply disarms capture and aborts segments on a change.
         // Both touch the capture path, so pending requests wait with configuration during recovery and backoff.
         let (recovering, line) = self.dma.service(&mut self.state, &mut self.bar, &mut self.clock);
@@ -345,20 +346,12 @@ impl<P: port::Port> Loop<P> {
             }
             return;
         }
+        if !self.recover_disarm() {
+            return;
+        }
         let last_read = self.batch.fresh.take();
         counter_tick(&mut self.bar, &mut self.clock, &self.out, &mut self.counting, &mut self.count_n);
-        // FPGA die temperature and VCCINT for the System info page (one register read, about once a second)
-        let now = self.clock.now_us();
-        if self.xadc_at.is_none_or(|t| since(now, t) >= std::time::Duration::from_secs(1)) {
-            self.xadc_at = Some(now);
-            let x = oos_hal::dho::board::read_xadc(&mut self.bar);
-            lock(&self.out).xadc = x;
-            // LA probe detect, also with the LA off: without a probe it cannot be switched on
-            if oos_hal::model::platform().caps.la {
-                let p = self.lines.la_probe().ok();
-                lock(&self.out).la_probe = p;
-            }
-        }
+        self.poll_board_readings();
         // self-calibration (selfcal.rs): owns the FPGA and the AFEs until it is done; the result goes to /oos/cal
         // (the request is taken in its own statement: a lock in the `if let` scrutinee would be held for the whole
         // run, and the cancel check and the UI would wait on it forever)
@@ -375,18 +368,31 @@ impl<P: port::Port> Loop<P> {
         self.afg.apply(afg_want, &mut self.unit, io!(self, stamp_now), &mut self.armed, &mut self.segrun);
         // read with the generator request; the settings read below are as new or newer
         let stamp = stamp_now;
-        let Some(req) = Request::read(&self.out, &self.guard, self.la_cal, self.program_afe) else {
+        let now_us = self.clock.now_us();
+        let Some(req) = Request::read(
+            &self.out,
+            &mut self.guard,
+            now_us,
+            self.la_cal,
+            self.program_afe,
+            self.config.current.as_ref().map(|c| &c.0),
+        ) else {
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
             self.clock.sleep_us(50000);
             return;
         };
+        // A publication between the generator snapshot and the request belongs to the next pass.
+        if req.stamp != stamp {
+            disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
+            return;
+        }
         // STOP (`stop.rs`): the hold, once, with the newest frame read raw where it is wanted; then the views
         // read again from the stored record (normal acquisitions only)
         let (hold, final_req, deep_want) = {
             let g = lock(&self.out);
             (g.hold, g.final_req, g.deep_raw)
         };
-        if hold && !self.stop.paused {
+        if hold && (!self.stop.paused || self.armed.unconfirmed) {
             if let Err(e) = self.stop.hold(
                 io!(self, stamp),
                 &mut self.armed,
@@ -399,19 +405,13 @@ impl<P: port::Port> Loop<P> {
                 return;
             }
         }
-        let stop_view = lock(&self.out).stop_view;
-        match stop_view {
-            Some(v)
-                if hold && self.stop.last_batch.is_some() && self.config.mode == Slow::Off && req.mode == Slow::Off =>
-            {
-                if let Err(e) = self.stop.view::<P>(v, io!(self, stamp), &mut self.lines, &mut self.cores) {
-                    self.read_failed(e);
-                }
-                return;
-            }
-            _ => self.stop.no_view(),
+        if self.armed.unconfirmed {
+            self.clock.sleep_us(20_000);
+            return;
         }
-        if !self.configure(&req) {
+        // A held edit changes the view, not the applied hardware. After calibration (or at startup),
+        // configure once so side units have real applied settings to use.
+        if (!hold || self.config.current.is_none()) && !self.configure(&req) {
             return;
         }
         // `configure` returns true only with a configuration in `current`: the one it kept or the one it applied
@@ -419,50 +419,105 @@ impl<P: port::Port> Loop<P> {
             unreachable!("configure() returned true without a configuration")
         };
         let mode = self.config.mode;
-        let status = |s: String| report(&self.out, s);
+        // Side units describe the applied hardware while held, never the pending edit's identity.
+        let applied_stamp = if hold { self.config.stamp } else { stamp };
         // a hardware segment recording in the FPGA: the measure unit (DVM, levels, slots) and the ADC core offsets
         // wait until it has ended. `disarm` does not stop it, and a write in between would change the segments
         // still to come (H4 of the 0.1.13 review)
         let seg_recording = self.segrun.as_ref().is_some_and(|r| r.recording);
         // the measure unit's side jobs (`units.rs`) and the core trim (`trim.rs`), in this order: the DVM block,
         // the levels for the auto set-up, the core trim of the current configuration, the debug slots and :TFORce
-        self.units.dvm(io!(self, stamp), &mut self.armed, &s, self.config.configs, seg_recording);
-        self.units.levels(io!(self, stamp), &mut self.armed, &s, mode, seg_recording);
-        self.trim.step(io!(self, stamp), &mut self.armed, self.cal_adc.as_mut(), mode, seg_recording, self.afg.on());
+        self.units.dvm(io!(self, applied_stamp), &mut self.armed, &s, self.config.configs, seg_recording);
+        self.units.levels(io!(self, applied_stamp), &mut self.armed, &s, mode, seg_recording);
+        if !hold {
+            self.trim.step(
+                io!(self, stamp),
+                &mut self.armed,
+                self.cal_adc.as_mut(),
+                mode,
+                seg_recording,
+                self.afg.on(),
+            );
+        }
         self.units.slots_and_force(io!(self, stamp), &mut self.armed, mode, seg_recording);
+        if self.armed.unconfirmed {
+            return;
+        }
+        // RUN or SINGLE after a STOP, in every mode: not before the stopped run is proven torn down (ADR 0098)
+        if !self.start_gate(hold, &req.asked, stamp) {
+            return;
+        }
+        let stop_view = lock(&self.out).stop_view;
+        match stop_view {
+            Some(v) if hold && mode == Slow::Off && self.armed.retained.is_some() => {
+                if let Err(e) = self.stop.view::<P>(v, io!(self, stamp), &self.armed, &mut self.lines, &mut self.cores)
+                {
+                    self.read_failed(e);
+                }
+                return;
+            }
+            _ => self.stop.no_view(),
+        }
+        let status = |s: String| report(&self.out, s);
         if mode != Slow::Off {
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
+            if self.armed.unconfirmed {
+                return;
+            }
             match self.slow.step(mode, &s, &p, io!(self, stamp), &status) {
                 Ok(true) => self.dma.read_ok(),
                 Ok(false) => {}
-                Err(e) => self
-                    .read_failed(oos_hal::dho::seq::Error::Dma { kind: e.kind(), detail: format!("roll/scan: {}", e) }),
+                Err(e) => self.capture_failed(oos_hal::dho::seq::Error::Dma {
+                    kind: e.kind(),
+                    detail: format!("roll/scan: {}", e),
+                }),
             }
             return;
         }
         self.slow.stop(&mut self.state, &mut self.bar);
         if s.segments.is_some() {
-            disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
-            match seg_step(&mut self.segrun, (&s, &p), &mut self.batch.dma, io!(self, stamp)) {
-                Ok(true) => self.dma.read_ok(),
-                Ok(false) => {}
-                Err(e @ oos_hal::dho::seq::Error::Dma { .. }) => self.read_failed(e),
-                Err(e) => {
-                    status(format!("segments: {}", e));
-                    seg_abort(
-                        &mut self.segrun,
-                        &mut self.state,
-                        &mut self.bar,
-                        &mut self.c2h,
-                        &mut self.clock,
-                        &self.out,
-                    );
-                    self.clock.sleep_us(200000);
-                }
-            }
+            self.step_segments(&s, &p, stamp);
             return;
         }
         self.batch_pass((&s, &p), &req, (hold, final_req), stamp);
+    }
+
+    fn step_segments(&mut self, s: &Settings, p: &hz::Params, stamp: u64) {
+        use oos_hal::dho::boot::Clock;
+        disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
+        if self.armed.unconfirmed {
+            return;
+        }
+        // the display read of a segment already read back acquires nothing: its failure is no lost capture
+        let mut shown = false;
+        match seg_step(&mut self.segrun, (s, p), &mut self.batch.dma, io!(self, stamp), &mut shown) {
+            Ok(true) => self.dma.read_ok(),
+            Ok(false) => {}
+            Err(e @ oos_hal::dho::seq::Error::Dma { .. }) if shown => self.read_failed(e),
+            Err(e @ oos_hal::dho::seq::Error::Dma { .. }) => self.capture_failed(e),
+            Err(e) => {
+                report(&self.out, format!("segments: {}", e));
+                seg_abort(&mut self.segrun, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock, &self.out);
+                self.clock.sleep_us(200000);
+            }
+        }
+    }
+
+    fn poll_board_readings(&mut self) {
+        use oos_hal::dho::boot::Clock;
+        use oos_hal::dho::lines::Lines;
+        // FPGA die temperature and VCCINT for the System info page (one register read, about once a second)
+        let now = self.clock.now_us();
+        if self.xadc_at.is_none_or(|t| since(now, t) >= std::time::Duration::from_secs(1)) {
+            self.xadc_at = Some(now);
+            let x = oos_hal::dho::board::read_xadc(&mut self.bar);
+            lock(&self.out).xadc = x;
+            // LA probe detect, also with the LA off: without a probe it cannot be switched on
+            if oos_hal::model::platform().caps.la {
+                let p = self.lines.la_probe().ok();
+                lock(&self.out).la_probe = p;
+            }
+        }
     }
 
     /// Self-calibration (selfcal.rs) of the channels `chans`, the AFE zero too with `zero`, the ADC cores first with
@@ -472,6 +527,10 @@ impl<P: port::Port> Loop<P> {
         use oos_hal::dho::adc;
         let status = |s: String| report(&self.out, s);
         disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
+        if self.armed.unconfirmed {
+            lock(&self.out).cal_result = Some(Err("self-cal: acquisition stop unconfirmed".into()));
+            return;
+        }
         seg_abort(&mut self.segrun, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock, &self.out);
         self.slow.stop(&mut self.state, &mut self.bar);
         let res = match (self.afe_bus.as_mut(), self.cal.as_ref()) {
@@ -511,8 +570,16 @@ impl<P: port::Port> Loop<P> {
             self.trim.recalibrated(self.cal_adc.as_mut());
         }
         self.config.current = None;
+        self.armed.retained = None;
         let mut g = lock(&self.out);
         (g.cal_progress, g.cal_result, g.cal_cancel) = (None, Some(res), false);
+    }
+
+    /// `read_failed` of a read that acquires (a batch, roll or scan, hardware segments, not STOP's view of the record
+    /// it holds): what the FPGA recorded is lost, and how many frames is unknown (`pipe::Counters::unknown`).
+    fn capture_failed(&mut self, e: oos_hal::dho::seq::Error) {
+        crate::board::pipe::Counters::add(&self.batch.counters.unknown, 1);
+        self.read_failed(e);
     }
 
     /// Every reader abandons capture state on a transfer failure; only recovery may disarm before the next capture.
@@ -522,10 +589,9 @@ impl<P: port::Port> Loop<P> {
             report(&self.out, e.to_string());
             return;
         };
-        self.stop.last_batch = None;
         self.stop.no_view();
         self.batch.fresh = None;
-        self.armed = None;
+        self.armed = plan::Armed::default();
         let failed_run = self.segrun.take().map(|r| r.run);
         // Roll also needs its mode bits and stream length restored before SCU recovery.
         self.slow.stop(&mut self.state, &mut self.bar);
@@ -557,6 +623,41 @@ impl<P: port::Port> Loop<P> {
         }
     }
 
+    /// RUN or SINGLE after a STOP (`stop.paused`, not `hold`): true when the workers prove that no read-out buffer of
+    /// the stopped run is still with a reader (`Workers::teardown`). Else the thread waits for them as before a batch
+    /// (`plan::wait_for_workers`: a look every 250 us, drawing their frames meanwhile, at most `ADMIT_WAIT_US` = 200 ms
+    /// a pass), cut at once by what cuts a batch's wait (`cut_wait`: new settings, another STOP, a view read in STOP);
+    /// false when they still could not: nothing is armed this pass, and the first such pass of a STOP logs it. True
+    /// while not paused, and in STOP, after which the next RUN logs its own wait.
+    fn start_gate(&mut self, hold: bool, asked: &(Option<Settings>, Slow), stamp: u64) -> bool {
+        if hold && self.stop.paused {
+            self.stop.held();
+        }
+        let Some(x) = crate::board::pipe::workers().filter(|_| self.stop.paused && !hold) else { return true };
+        if x.teardown().is_err() {
+            let (out, helper, held) = (&self.out, &mut self.batch.helper, std::cell::Cell::new(0));
+            let cut = || cut_wait(out, asked, stamp, 0, &held, false);
+            plan::wait_for_workers(&mut self.clock, || x.teardown().is_ok(), || x.help(helper), cut);
+            x.help_done(&mut self.batch.helper);
+        }
+        match self.stop.gate(x.teardown()) {
+            Ok(()) => {
+                // a line of a wait, of this STOP or an earlier one, is over (`Shared::status`; stderr keeps it)
+                let mut g = lock(&self.out);
+                if g.status.starts_with(stop::WAITS) {
+                    g.status.clear();
+                }
+                true
+            }
+            Err(line) => {
+                if let Some(line) = line {
+                    report(&self.out, line);
+                }
+                false
+            }
+        }
+    }
+
     /// A pass of normal acquisitions with the settings `s` configured as `p` (`sp`), as `req` asked for them, with
     /// `hold` and the final-frame request of STOP read at the top of the pass: in STOP nothing is armed; else, when
     /// SINGLE wants more, the average cleared when asked, one batch armed (or armed ahead), waited for and read.
@@ -568,16 +669,18 @@ impl<P: port::Port> Loop<P> {
         // STOP, after the hold above: no arming until RUN or SINGLE (the UI's final-frame request is answered there)
         if hold {
             lock(&self.out).final_ack = final_req;
+            self.batch.single_wait = None;
             self.clock.sleep_us(5000);
             return;
         }
         if std::mem::take(&mut self.stop.paused) {
             // RUN or SINGLE: the frames of the batch before the STOP are not new
-            lock(&self.out).queue.clear();
+            lock(&self.out).discard_queue(crate::board::pipe::Cause::ObsoleteView, crate::board::pipe::counters());
         }
         let next = batch_plan(s, p);
         let mut b = next.clone();
         if !single_wants_more(&b, self.batch.single_done, stamp) {
+            self.batch.check_single_wait(self.clock.now_us(), &self.out);
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
             self.clock.sleep_us(2000);
             return;
@@ -585,6 +688,9 @@ impl<P: port::Port> Loop<P> {
         // hardware average: CLEAR, RUN or SINGLE start it over (nothing is armed ahead in this mode)
         if let Some((tr, seen, logged)) = self.config.avg.as_mut().filter(|a| a.1 != avg_clear) {
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
+            if self.armed.unconfirmed {
+                return;
+            }
             if let Err(e) = execute::<P>(
                 &self.state.avg_clear_steps(),
                 &mut self.bar,
@@ -615,13 +721,16 @@ impl<P: port::Port> Loop<P> {
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
             self.batch.holdoff(&mut self.state, &mut self.bar, &b);
         }
-        self.armed = None;
+        if self.armed.unconfirmed {
+            return;
+        }
+        self.armed.track(b.clone(), stamp);
         // new settings, a view read in STOP, or the STOP itself (`hold`): a wait for a trigger ends at once. The
         // UI waits for the thread to hold before it takes the record of the STOP as its last (#24); in Normal
         // without a trigger that wait was the whole `STOP_FINAL_WAIT`
         let asked = &req.asked;
         let (grace, held) = (plan::hold_grace_looks(&b, p), std::cell::Cell::new(0u32));
-        let (changed, workers_changed) = cut_waits(self.out.clone(), asked, grace, &held);
+        let (changed, workers_changed) = cut_waits(self.out.clone(), asked, stamp, grace, &held);
         // the workers still hold the buffers the next batch needs (one to read into, one to swap in): wait for them
         // and draw with them instead of reading a batch that would be dropped
         if let Some(x) = admit {
@@ -635,6 +744,8 @@ impl<P: port::Port> Loop<P> {
             self.batch.dma.stall_next_read();
         }
         let t_batch = self.clock.now_us();
+        // the stage clocks of the batch (ADR 0088 decision 7): its read, then its intake, one mark each per batch read
+        let mut mark = crate::stages::Mark::now();
         let got = seq::acquire_batch_on(
             &mut self.state,
             &b,
@@ -649,46 +760,38 @@ impl<P: port::Port> Loop<P> {
             changed,
             idle,
         );
+        if got.is_ok() {
+            mark.lap_in(crate::stages::Stage::Read, self.batch.clocks);
+        }
         let batch_ms = since(self.clock.now_us(), t_batch).as_secs_f32() * 1e3;
         if let Some(x) = pipe {
             x.help_done(&mut self.batch.helper);
         }
         match got {
             Ok(count) => {
+                self.batch.clocks.payload().add(count as u64, self.batch.dma.data().len() as u64);
+                // the intake from here: what this thread drew for the workers, handed on above, is not part of it
+                let mut intake = crate::stages::Mark::now();
+                self.armed.consumed();
                 let held = batch::Held {
                     armed: &mut self.armed,
                     avg: &mut self.config.avg,
                     cores: &mut self.cores,
-                    last_batch: &mut self.stop.last_batch,
                     guard: &mut self.guard,
                 };
                 self.batch.take::<P>(io!(self, stamp), &mut self.lines, (&b, p, count, batch_ms), &next, held);
+                intake.lap_in(crate::stages::Stage::Intake, self.batch.clocks);
                 self.dma.read_ok();
             }
-            // new settings (or STOP) while it waited for a trigger: at once to them. The arm has filled frame 0
-            // of the ring with pre-trigger samples (it stops only before the first trigger): a stored record
-            // there is gone, later frames of the last batch are untouched
+            // A cancelled wait may already have written any programmed slot, even when DONE was cleared.
             Err(seq::Error::Other(e)) if e == seq::NEW_SETTINGS => {
-                if self.stop.last_batch.as_ref().is_some_and(|l| l.2 == 0) {
-                    self.stop.last_batch = None;
-                }
-                // cut by the STOP (`hold`): the FSM still waits armed. New settings disarm it as they configure
-                // and a view read in STOP as it plays; a STOP that reads nothing again (#24: a whole record) must
-                // do it here, or the next SINGLE armed a running FSM and never got its record (unit 2026-11-20)
-                if self.out.lock().is_ok_and(|g| g.hold) {
-                    if let Err(e) = seq::disarm(&mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock, |_| {})
-                    {
-                        status(format!("disarm at STOP: {}", e));
-                    }
-                }
+                disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
             }
             // the FPGA did not deliver the play: counted, logged now and then, configured anew; the next arm
             // starts with the stop sequence
-            Err(e @ seq::Error::Dma { .. }) => self.read_failed(e),
+            Err(e @ seq::Error::Dma { .. }) => self.capture_failed(e),
             Err(e) => {
-                if self.stop.last_batch.as_ref().is_some_and(|l| l.2 == 0) {
-                    self.stop.last_batch = None;
-                }
+                disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
                 status(format!("acquire: {}", e));
                 // the mask/zone unit stalled the arm: drop it for these settings (the next loop reconfigures)
                 let unit = self.state.mask_ctrl().is_some() || self.state.zone_ctrl().is_some();
@@ -707,11 +810,12 @@ impl<P: port::Port> Loop<P> {
 fn cut_waits<'a>(
     out: HwShared,
     asked: &'a (Option<Settings>, Slow),
+    stamp: u64,
     grace: u32,
     held: &'a std::cell::Cell<u32>,
 ) -> (impl Fn() -> bool + 'a, impl Fn() -> bool + 'a) {
     let out2 = out.clone();
-    (move || cut_wait(&out, asked, grace, held, true), move || cut_wait(&out2, asked, grace, held, false))
+    (move || cut_wait(&out, asked, stamp, grace, held, true), move || cut_wait(&out2, asked, stamp, grace, held, false))
 }
 
 /// Whether the wait for a batch ends now: new settings at once; a STOP (`hold`) after `grace` looks at the frame count
@@ -721,12 +825,13 @@ fn cut_waits<'a>(
 fn cut_wait(
     out: &HwShared,
     asked: &(Option<Settings>, Slow),
+    stamp: u64,
     grace: u32,
     held: &std::cell::Cell<u32>,
     look: bool,
 ) -> bool {
     let g = lock(out);
-    if (g.want.as_ref(), g.slow) != (asked.0.as_ref(), asked.1) {
+    if g.stamp != stamp || (g.want.as_ref(), g.slow) != (asked.0.as_ref(), asked.1) {
         return true;
     }
     if g.hold {

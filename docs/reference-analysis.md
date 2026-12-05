@@ -176,8 +176,12 @@ uses the selected source, clears stale companion/notch settings, estimates NRZ
 rate/threshold/hysteresis (the threshold is the middle of Top and Base as Measure finds them, so edges are timed at
 the 50 % level), opens the full Eye page with optional Side/Under panes, TIE trend, histogram,
 spectrum and bathtub plots, and closes setup. Long immutable records run in a
-background worker. Small accepted live/SIM captures accumulate. Large captures
-use completed native-record snapshots: the last result remains visible while the
+background worker. Each job shares the selected immutable references and the
+native frame, including any unselected channels in that frame. A processed
+channel without a native frame still needs its own sample copy. At most one
+job retains these inputs. The worker borrows samples already on the analysis
+grid and aligns other inputs there. Small accepted live/SIM captures accumulate.
+Large captures use completed native-record snapshots: the last result remains visible while the
 next snapshot is being analyzed, and the page labels that capture explicitly.
 Source or analysis-setting changes reject obsolete work. Moving the pane or
 panning a stopped record does not manufacture new captures or repeat the full

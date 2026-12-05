@@ -156,6 +156,7 @@ scpi $S/scpi-answers.txt :MATH1:SOURce1?
 scpi $S/scpi-answers.txt :MATH1:SCALe?
 scpi $S/scpi-answers.txt :MATH1:FFT:SOURce?
 scpi $S/scpi-answers.txt :MATH1:FFT:WINDow?
+scpi $S/scpi-answers.txt :MATH1:FFT:UNIT?
 scpi $S/scpi-answers.txt :MATH1:FFT:HSCale?
 scpi $S/scpi-answers.txt :MATH1:FFT:HCENter?
 scpi $S/scpi-answers.txt :MATH1:FFT:FREQuency:STARt?
@@ -173,6 +174,9 @@ scpi $S/scpi-answers.txt :BUS1:SPI:DBITs?
 scpi $S/scpi-answers.txt :MATH1:EXPRession?
 scpi $S/scpi-answers.txt :MATH1:LABel:CONTent?
 scpi $S/scpi-answers.txt :SYSTem:PIPeline?
+scpi $S/scpi-answers.txt :SYSTem:PIPeline:STAGes?
+scpi $S/scpi-answers.txt :SYSTem:PIPeline:COUNt?
+scpi $S/scpi-answers.txt :SYSTem:PIPeline:PICTures?
 scpi $S/scpi-answers.txt :SYSTem:GRAPhics?
 scpi $S/scpi-answers.txt :SYSTem:AOUTput?
 scpi $S/scpi-answers.txt :SYSTem:REMote:SERVice:MCP?

@@ -201,6 +201,7 @@ mod sertrig;
 mod service;
 mod sim;
 pub mod startup;
+pub(crate) mod startup_store;
 mod strip;
 mod extgen;
 mod sysinfo;
@@ -223,6 +224,8 @@ mod bus_candidate;
 mod capture_memory;
 mod capture_rate;
 mod features;
+mod fft_cursors;
+mod fft_touch;
 mod graphics;
 #[cfg(test)]
 mod interplay_tests;
@@ -804,6 +807,9 @@ enum Drag {
     RefOffset(usize),
     /// the vertical position of math channel k (its lane was dragged up or down)
     MathOffset(usize),
+    /// the FFT of math channel k: its centre (horizontal) or its offset (vertical), `fft_touch.rs`
+    FftCentre(usize),
+    FftOffset(usize),
     Delay,
     Overview,
     /// a new zoom box drawn on the empty overview (Studio)
@@ -838,6 +844,8 @@ struct TouchState {
     start_delay: f32,
     start_level: f32,
     start_cur: f32,
+    /// the centre of the FFT a drag moves (Hz, `Drag::FftCentre`)
+    start_fft: f64,
     /// the waveform window the finger went down in
     win: usize,
 }
@@ -1267,6 +1275,12 @@ impl Ui {
     /// search marks start over; in STOP the screen stays empty until the next acquisition (RUN draws again at once).
     fn clear_display(&mut self) {
         self.rec_action(":CLEar");
+        self.src.hw_clear(&mut self.m);
+        if self.src.is_hw() {
+            if let Some(pipe) = crate::drawpipe::pipe() {
+                pipe.set_view(None, 0, 0);
+            }
+        }
         self.counts.wfm_total = 0;
         self.bus_views_clear();
         self.ph.clear();
@@ -1274,6 +1288,7 @@ impl Ui {
         (self.grade.vmax, self.grade.vmaxz, self.grade.vmax_cg, self.grade.vmaxz_cg) = ([1; NCH], [1; NCH], 1, 1);
         // without a last record there is nothing to redraw in STOP, average with, compute math / decode / search on
         self.last[0] = None;
+        (self.stop.raw, self.stop.pic, self.stop.ti_off) = (None, None, None);
         self.history.pos = None;
         self.cleared = true;
         self.measured.stats = [Stats::default(); NCH];
@@ -1649,10 +1664,20 @@ fn chevron(cv: &mut Canvas, x: i32, y: i32, dir: i32, col: Rgb) {
     }
 }
 
+#[test]
+fn demo_step_draws_a_trace_on_ch1() {
+    let mut ui = testkit::demo_ui();
+    assert!(ui.ph.map[0].iter().all(|&hits| hits == 0));
+    ui.step(0.02);
+    assert!(ui.ph.map[0].iter().any(|&hits| hits > 0), "demo step deposits CH1 trace hits");
+}
+
 #[cfg(test)]
 mod acquisition_tests;
 #[cfg(test)]
 mod acquisition_fork_tests;
+#[cfg(test)]
+mod average_native_tests;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
