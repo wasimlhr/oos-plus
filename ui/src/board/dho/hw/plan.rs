@@ -10,7 +10,7 @@ use super::settings::raw_newest;
 #[cfg(any(target_os = "linux", test))]
 use crate::board::Frame;
 use oos_hal::dho::hz;
-use oos_hal::dho::seq::Settings;
+use oos_hal::dho::seq::{self, Settings};
 
 /// Sets `prearm_on` for the calling thread (tests: the live run, `liverun.rs`).
 #[cfg(test)]
@@ -37,18 +37,80 @@ pub(super) fn prearm_unless(off: bool) -> bool {
 pub(super) const PREARM_OFF: crate::sysconf::Flag =
     crate::sysconf::Flag { key: "acq.prearm", env: Some("OOS_PREARM"), on: "off" };
 
-/// Stops the acquisition armed ahead, if one is, before anything else writes the FPGA.
+/// The armed write range and the retained ring slot share one owner. Every disarm invalidates the entire
+/// programmed range, even if no completed frame was observed before the stop pulse.
+#[derive(Default)]
+pub(super) struct Armed {
+    next: Option<(Settings, u64)>,
+    pub(super) unconfirmed: bool,
+    failed_disarms: u8,
+    disarm_error: Option<seq::Error>,
+    pub(super) retained: Option<(Settings, hz::Params, u32)>,
+}
+
+impl Armed {
+    pub(super) fn as_ref(&self) -> Option<&(Settings, u64)> {
+        self.next.as_ref()
+    }
+
+    pub(super) fn is_some(&self) -> bool {
+        self.next.is_some()
+    }
+
+    pub(super) fn track(&mut self, settings: Settings, stamp: u64) -> &Settings {
+        &self.next.insert((settings, stamp)).0
+    }
+
+    pub(super) fn consumed(&mut self) {
+        self.next = None;
+    }
+
+    pub(super) fn needs_configure(&self) -> bool {
+        self.failed_disarms >= 3
+    }
+
+    pub(super) fn take_disarm_error(&mut self) -> Option<seq::Error> {
+        self.disarm_error.take()
+    }
+
+    /// A confirmed stop or successful full configuration ends the recovery.
+    pub(super) fn confirmed(&mut self) {
+        self.unconfirmed = false;
+        self.failed_disarms = 0;
+        self.disarm_error = None;
+    }
+
+    fn invalidate(&mut self) -> bool {
+        let Some((s, _)) = self.next.take() else { return false };
+        if self.retained.as_ref().is_some_and(|r| r.2 < s.frames.max(1)) {
+            self.retained = None;
+        }
+        true
+    }
+}
+
+/// Stops a tracked acquisition before another hardware operation. Never infer ring validity from DONE.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn disarm<B: oos_hal::dho::bus::Bus, R: std::io::Read, C: oos_hal::dho::boot::Clock>(
-    armed: &mut Option<(Settings, u64)>,
+    armed: &mut Armed,
     state: &mut oos_hal::dho::seq::State,
     bar: &mut B,
     c2h: &mut R,
     clock: &mut C,
 ) {
-    if armed.take().is_some() {
-        if let Err(e) = oos_hal::dho::seq::disarm(state, bar, c2h, clock, |_| {}) {
-            eprintln!("oos-ui hw: disarm: {}", e);
+    if armed.needs_configure() {
+        return;
+    }
+    if armed.invalidate() || armed.unconfirmed {
+        match seq::disarm(state, bar, c2h, clock, |_| {}) {
+            Ok(()) => armed.confirmed(),
+            Err(e) => {
+                armed.unconfirmed = true;
+                armed.failed_disarms += 1;
+                if armed.failed_disarms == 1 {
+                    armed.disarm_error = Some(e);
+                }
+            }
         }
     }
 }
@@ -56,18 +118,20 @@ pub(super) fn disarm<B: oos_hal::dho::bus::Bus, R: std::io::Read, C: oos_hal::dh
 /// Arms the successor from its uncapped plan with the latest workers' grant, while the batch just read keeps its
 /// own settings. Both growth and shrinkage follow ADR 0081's rule.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn prearm<P: super::port::Port>(
-    io: super::slow::Io<'_, P::Bus, P::Stream, P::Clock>,
+pub(super) fn prearm<B: oos_hal::dho::bus::Bus, R: std::io::Read, C: oos_hal::dho::boot::Clock>(
+    io: super::slow::Io<'_, B, R, C>,
     next: &Settings,
     p: &hz::Params,
-    armed: &mut Option<(Settings, u64)>,
+    armed: &mut Armed,
 ) {
     let super::slow::Io { state, bar, c2h, clock, out, stamp, .. } = io;
     let mut next = next.clone();
     admit(&mut next, false);
-    match oos_hal::dho::seq::prearm(state, &next, p, bar, c2h, clock, |_| {}) {
-        Ok(()) => *armed = Some((next, stamp)),
-        Err(e) => super::report(out, format!("prearm: {}", e)),
+    // Track the granted write range before programming it, including on partial failure.
+    let next = armed.track(next, stamp);
+    if let Err(e) = oos_hal::dho::seq::prearm(state, next, p, bar, c2h, clock, |_| {}) {
+        disarm(armed, state, bar, c2h, clock);
+        super::report(out, format!("prearm: {}", e));
     }
 }
 
@@ -370,25 +434,25 @@ pub(super) fn zone_batch_from(conf: &str) -> u32 {
 /// The record is centred on the screen (`hz::prep`: it starts half a record before the delay). None with the LA,
 /// which reads its own window of the same record.
 fn screen_window(s: &Settings, p: &hz::Params) -> Option<(u32, i64)> {
-    window_below(s, p, LIVE_READ as i64)
-}
-
-/// `screen_window` for windows of fewer than `cap` points.
-fn window_below(s: &Settings, p: &hz::Params, cap: i64) -> Option<(u32, i64)> {
     if s.la.is_some() || p.rate == 0 {
         return None;
     }
-    let screen = (s.tdiv * 10.0 * p.rate as f64).ceil() as i64;
-    let margin = (screen / 4).max(4096);
-    let (mem, pre, mid) = (p.memsel as i64, p.pre as i64, p.memsel as i64 / 2);
-    // a multiple of 8 points like the stock TX length, inside the record
-    let lo = ((mid - screen / 2 - margin).min(pre - 4096).max(0)) / 8 * 8;
-    let hi = (mid + screen / 2 + margin).max(pre + 4096).min(mem);
-    let n = (hi - lo + 7) / 8 * 8;
-    if n >= cap || lo + n > mem {
-        return None;
+    let d = deep_geometry(s, p, 1);
+    let (lo, n) = crate::board::policy::deep::window(d, (d.screen / 4).max(4096), LIVE_READ as i64)?;
+    Some((n as u32, lo - p.pre as i64))
+}
+
+/// The record of `p` read with the settings `s` as the window geometry sees it (`policy::deep::Deep`), with the
+/// trigger point rounded down to the compression's step `k`, as a pair frame of the record holds it.
+fn deep_geometry(s: &Settings, p: &hz::Params, k: u32) -> crate::board::policy::deep::Deep {
+    let k = k.max(1) as i64;
+    crate::board::policy::deep::Deep {
+        screen: crate::board::policy::deep::screen(s.tdiv, p.rate as f64),
+        memsel: p.memsel as i64,
+        pre: p.pre as i64 / k * k,
+        k,
+        lanes: p.ratio as usize,
     }
-    Some((n as u32, lo - pre))
 }
 
 /// The largest window of fewer than `cap` points (a multiple of 8) centred on the screen's centre of the record,
@@ -510,22 +574,25 @@ pub(super) fn final_replay(
 
 /// The raw read of a deep record's screen window for the measurements (deepmeas.rs): the batch `b` read the whole
 /// record through the compression (`batch_plan`, above 1 M points), Normal acquisition, no LA; the window of
-/// `screen_window` with the record's edge allowed, at most `policy::deep::MAX_BYTES`. Settings for `seq::read_raw_again`.
-/// With `wide` (a decoder wants the samples, `policy::deep::Want`) a screen window that is too large for the budget is
-/// read as the largest window of the budget around the screen's centre, not left on pairs.
+/// `policy::deep::raw_window`, which `deepmeas::hold` decides by too, from the trigger point as the pair frames hold it
+/// (in steps of the compression). Settings for `seq::read_raw_again`. oos-plus: with `wide` (a decoder wants the
+/// samples, `policy::deep::Want`; only at STOP or in Single, where `hold` holds nothing) a screen that `raw_window`
+/// leaves on pairs is read as the largest window of the budget around the record's centre.
 pub(super) fn deep_raw_settings(b: &Settings, p: &hz::Params, wide: bool) -> Option<Settings> {
     if b.compress < 2
         || b.window.is_some()
+        || b.la.is_some()
+        || p.rate == 0
         || p.memsel <= crate::board::policy::compress::MAX_DEPTH
         || !matches!(b.mode, oos_hal::dho::acq::Mode::Normal)
     {
         return None;
     }
-    let cap = (crate::board::policy::deep::MAX_BYTES / (2 * p.ratio.max(1) as usize)) as i64 + 1;
-    // the whole record when the window would reach past it (`window_below` refuses a window beyond the end)
-    let w = window_below(b, p, cap)
-        .or_else(|| ((p.memsel as i64) < cap && b.la.is_none()).then(|| (p.memsel, -(p.pre as i64))))
-        .or_else(|| wide.then(|| widest_window(b, p, cap)).flatten())?;
+    let w = match crate::board::policy::deep::raw_window(deep_geometry(b, p, oos_hal::dho::seq::compress_k(b, p))) {
+        Some((lo, n)) => (n as u32, lo - p.pre as i64),
+        None if wide => widest_window(b, p, crate::board::policy::deep::cap(p.ratio as usize))?,
+        None => return None,
+    };
     Some(oos_hal::dho::seq::raw_settings(&Settings { window: Some(w), ..b.clone() }))
 }
 

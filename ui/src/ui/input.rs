@@ -40,6 +40,8 @@ pub(super) struct State {
     pub zone_path: Vec<(i32, i32)>,
     /// two fingers on the plot
     pub pinch: Pinch,
+    /// in the XY cursor mode the multipurpose knobs move the horizontal cursors Y1 and Y2, not X1 and X2 (`cursor_knob`)
+    pub cursor_y: bool,
 }
 
 impl Default for State {
@@ -49,6 +51,7 @@ impl Default for State {
             card: None,
             knob_t: [0.0; 16],
             zone_path: Vec::new(),
+            cursor_y: false,
             pinch: Pinch {
                 active: false,
                 p0: (0, 0),
@@ -574,17 +577,22 @@ impl Ui {
                 // the second cursor B, with no menu open or with the Cursor menu, which the Cursor key and button
                 // open. A turn opened the Menu, and in the Cursor menu it went through its rows, so the knobs moved
                 // no cursor at all (reported from a unit, 2026-11-18). Other menus keep the knobs for their rows.
-                // Default works as upstream OOS: the knobs do their usual job, and the Cursor menu's rows move them.
+                // Default works as upstream OOS: with no menu open the knobs move the cursors (`cursor_knob`), and
+                // the Cursor menu's rows move them.
                 if self.m.layout != Layout::Default
                     && self.m.cursor != CursorMode::Off
                     && (!self.menu_open || self.menu_root() == MenuId::Cursor)
                 {
-                    return self.cursor_knob(base == 0xb0, push, dir * acc);
+                    return self.studio_cursor_knob(base == 0xb0, push, dir * acc);
                 }
                 let items = self.items(self.menu);
                 if !self.menu_open {
                     // multi 2 turned over a Bode plot moves its cursor, so the menu need not cover it (#50)
                     if base == 0xa0 && !push && self.bode_cursor_step(dir * acc) {
+                        return;
+                    }
+                    // with the cursors on, each knob moves one cursor and a push switches vertical and horizontal ones
+                    if self.cursor_knob(base == 0xb0, push, dir * acc) {
                         return;
                     }
                     self.open_menu(MenuId::Main);
@@ -626,8 +634,9 @@ impl Ui {
 
     /// A multipurpose knob while the cursors are on: `first` is the knob of cursor A, the other the one of B. With
     /// the time and the level pair on (XY) a push of either knob gives the knobs to the other pair; in the other
-    /// modes a push opens or closes the Cursor menu. Which knob the panel calls A is assumed, not verified.
-    fn cursor_knob(&mut self, first: bool, push: bool, d: i32) {
+    /// modes a push opens or closes the Cursor menu. Which knob the panel calls A is assumed, not verified. Minimal and
+    /// Studio; Default has upstream's `cursor_knob` (fft_cursors.rs).
+    fn studio_cursor_knob(&mut self, first: bool, push: bool, d: i32) {
         let xy = self.m.cursor == CursorMode::Xy;
         if push {
             if xy {
@@ -763,6 +772,18 @@ impl Ui {
         let fx = ((midpoint.0 - area.x as f32) / area.w.max(1) as f32).clamp(0.0, 1.0);
         let fy = ((midpoint.1 - area.y as f32) / area.h.max(1) as f32).clamp(0.0, 1.0);
         let studio_zoom = self.m.layout == Layout::Studio && self.m.zoom;
+        // an FFT that gives the axes of this window: its span and its scale (`fft_touch.rs`)
+        // with the zoom on the gestures stay with it, as a drag does (`pick_drag`)
+        if let Some(k) = if detail || self.m.zoom { None } else { self.fft_axis_in(area) } {
+            if dt != 0 {
+                self.fft_span_step(k, dt, fx);
+            }
+            if dv != 0 {
+                self.fft_select_for_edit(k);
+                self.adjust(Item::MathScale, dv);
+            }
+            return;
+        }
         if dt != 0 {
             if studio_zoom {
                 // the overview: the width of the zoom box; the zoomed waveform: nothing
@@ -865,6 +886,7 @@ impl Ui {
             start_delay: sd,
             start_level: self.m.trig_level,
             start_cur: 0.0,
+            start_fft: 0.0,
             win: self.plot.cur_win,
         };
         if self.m.touch_lock || self.dialog.is_some() || self.power.open || self.wlan.osk.is_some() {
@@ -1017,6 +1039,13 @@ impl Ui {
             } else {
                 Drag::Level
             }
+        } else if let Some(k) = self.fft_axis().filter(|_| !m.zoom) {
+            // an FFT that gives the axes here: its band and its offset, not the time base and a channel
+            if dy.abs() > dx.abs() {
+                Drag::FftOffset(k)
+            } else {
+                Drag::FftCentre(k)
+            }
         } else if m.zoom && dy.abs() > dx.abs() {
             Drag::ZoomVertical
         } else if under.is_some() && !(m.bus.on && (self.bus_y() - ty0).abs() <= 18) {
@@ -1064,6 +1093,9 @@ impl Ui {
 
     /// The start values of a drag just picked, and the source it selects.
     fn touch_start_drag(&mut self, drag: Drag) {
+        if self.fft_start_drag(drag) {
+            return;
+        }
         let start_offset = match drag {
             Drag::Offset(c) => self.m.ch[c].offset,
             Drag::RefOffset(i) => self.refs[i].as_ref().map_or(0.0, |reference| reference.offset),
@@ -1113,6 +1145,14 @@ impl Ui {
         let ppx = self.plot.area.w as f32 / HDIV;
         let ppy = self.plot.area.h as f32 / VDIV;
         match t.drag {
+            Drag::FftCentre(k) => {
+                let start = t.start_fft;
+                self.fft_drag_centre(k, start, dx as f64 / ppx as f64);
+            }
+            Drag::FftOffset(k) => {
+                let start = t.start_offset;
+                self.fft_drag_offset(k, start + dy as f32 / ppy);
+            }
             Drag::ZoomVertical => {
                 self.zoom_view.vcenter = t.start_offset + dy as f32 / ppy / self.zoom_view.vfactor;
                 self.dirty_map = true;
@@ -1483,6 +1523,9 @@ impl Ui {
             return;
         }
         if self.tap_menu(x, y) {
+            return;
+        }
+        if self.fft_label_tap(x, y) {
             return;
         }
         if self.waves_board_tap(x, y) {

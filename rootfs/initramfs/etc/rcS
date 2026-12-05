@@ -12,7 +12,7 @@ st ok Linux "$(uname -r)"
 #     signed updates (oos-update, docs/update.md): count this start of an image on trial right here, so that a hang
 #     in anything below still counts; one that already started once without being confirmed is rolled back (log
 #     /tmp/oos-update.log)
-/bin/oos-mount-data > /tmp/oos-data.log 2>&1
+/bin/oos-mount-data > /tmp/oos-data.log 2>&1 || st warn "Data storage" "Mount failed. See /tmp/oos-data.log"
 # 0a) the user's files in a folder of the stock `userdata` partition (/data/oos, ADR 0093); /oos keeps the system's
 /bin/oos-mount-user >> /tmp/oos-data.log 2>&1
 if [ -x /bin/oos-update ]; then

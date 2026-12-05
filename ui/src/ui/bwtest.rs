@@ -144,6 +144,15 @@ impl Ui {
         true
     }
 
+    /// The samples the test folds for channel `c`, borrowed from the record: the whole hardware frame when there is
+    /// one (the longer, the finer the folding), else the samples the measurements take.
+    pub(super) fn bw_wave<'a>(&self, rec: &'a Record, c: usize) -> (&'a [f32], f64) {
+        match &rec.raw {
+            Some(r) if !r.frame.ch[c].is_empty() && r.frame.dt > 0.0 => (&r.frame.ch[c], r.frame.dt),
+            _ => self.meas_slice(rec, c),
+        }
+    }
+
     /// Per record (analyzer_update), at most twice a second: fold the whole record of the source, step response.
     /// A fold that does not show exactly one edge per period, or an edge sharper than the picture can resolve, is
     /// reported as such instead of numbers: those come from a wrong period, not from the front end.
@@ -157,18 +166,14 @@ impl Ui {
         }
         (self.azr.bw_t, self.azr.bw_frame) = (self.now, frame);
         let c = self.m.bw_src.min(NCH - 1);
-        // the whole hardware frame when there is one (the longer, the finer the folding), else the record
-        let (v, dt) = match &rec.raw {
-            Some(r) if !r.frame.ch[c].is_empty() && r.frame.dt > 0.0 => (r.frame.ch[c].clone(), r.frame.dt),
-            _ => self.meas_wave(rec, c),
-        };
+        let (v, dt) = self.bw_wave(rec, c);
         self.azr.bw = None;
         self.azr.bw_done = true;
         if v.len() < 1000 {
             self.azr.bw_info = format!("CH{}: record too short ({} points)\nUse a longer record", c + 1, v.len());
             return;
         }
-        match Self::bw_fit(&v, dt, self.m.bw_hint, self.m.bw_bins) {
+        match Self::bw_fit(v, dt, self.m.bw_hint, self.m.bw_bins) {
             Ok(fit) => {
                 self.azr.bw_info = format!(
                     "{} at {}, {} points, picture step {}",
@@ -507,5 +512,177 @@ mod tests {
         ui.last[0] = kept;
         (ui.azr.bw, ui.azr.bw_done) = (None, true); // finished without numbers
         assert!(ui.fact_bandwidth("RISE", &[]).unwrap().is_nan(), "no numbers on the page, none from the query");
+    }
+
+    /// A square wave of `n` points, period `period` points, edges about two points wide.
+    fn square(n: usize, period: f64) -> Vec<f32> {
+        (0..n).map(|k| (4.0 * (std::f64::consts::TAU * k as f64 / period).sin()).tanh() as f32).collect()
+    }
+
+    fn record(screen: Vec<f32>, dt: f64, frame: Option<(Vec<f32>, f64)>) -> Record {
+        Record {
+            t0: 0.0,
+            dt,
+            ch: [screen, Vec::new(), Vec::new(), Vec::new()],
+            triggered: true,
+            partial: false,
+            la: None,
+            raw: frame.map(|(v, fdt)| crate::wave::Raw {
+                i1: v.len(),
+                frame: std::sync::Arc::new(crate::board::Frame {
+                    dt: fdt,
+                    ch: [v, Vec::new(), Vec::new(), Vec::new()],
+                    ..Default::default()
+                }),
+                i0: 0,
+                t0: 0.0,
+                conditioned: true,
+            }),
+            pairs: false,
+            peak: false,
+            input: Default::default(),
+        }
+    }
+
+    /// What the page and the facts give for `rec`: (rise, overshoot, 0.35 / rise, -3 dB point, edge index) of the page,
+    /// its info line, RISE, BW and OVER of CH1 and of R1. The numbers as bits.
+    fn observe(ui: &mut Ui, rec: Option<Record>) -> (Option<[u64; 5]>, String, [u64; 3], [u64; 3]) {
+        let facts = |ui: &Ui, id| ["RISE", "BW", "OVER"].map(|k| ui.fact_bandwidth(k, &[id]).unwrap().to_bits());
+        ui.azr.bw = None;
+        ui.azr.bw_info.clear();
+        if let Some(rec) = &rec {
+            ui.bw_update(rec);
+        }
+        let page = ui.azr.bw.as_ref().map(|r| {
+            let f3db = r.f3db.unwrap_or(f64::NAN);
+            [r.rise.to_bits(), r.overshoot.to_bits(), r.bw_from_rise.to_bits(), f3db.to_bits(), r.edge_at as u64]
+        });
+        ui.last[0] = rec;
+        (page, ui.azr.bw_info.clone(), facts(ui, WaveId::Ch(0)), facts(ui, WaveId::Ref(0)))
+    }
+
+    /// Page and facts of raw, fallback, reference, empty, short and invalid-interval inputs, each number to the bit as
+    /// the code gave it when it still copied the samples.
+    #[test]
+    fn bandwidth_matches_the_copying_baseline() {
+        const N: u64 = 0x7ff8_0000_0000_0000;
+        type Row = (&'static str, Option<[u64; 5]>, &'static str, [u64; 3], [u64; 3]);
+        const BASELINE: [Row; 11] = [
+            (
+                "raw",
+                Some([0x3e29e97e37fccae4, 0x400625a74e1cc9a5, 0x419ba9ab5ee48889, 0x4197b71b47e220e8, 125]),
+                "26.8 MHz at 1 GSa/s, 8.19k points, picture step 74.6 ps",
+                [0x3e29e97e37fccae4, 0x419ba9ab5ee48889, 0x400625a74e1cc9a5],
+                [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
+            ),
+            (
+                "fallback",
+                Some([0x3e31293e091428cd, 0x400610a759b51ba1, 0x4194e26a92e8c072, 0x4191b64b0b4b830c, 125]),
+                "19.7 MHz at 1 GSa/s, 2.00k points, picture step 101 ps",
+                [0x3e31293e091428cd, 0x4194e26a92e8c072, 0x400610a759b51ba1],
+                [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
+            ),
+            (
+                "empty frame",
+                Some([0x3e31293e091428cd, 0x400610a759b51ba1, 0x4194e26a92e8c072, 0x4191b64b0b4b830c, 125]),
+                "19.7 MHz at 1 GSa/s, 2.00k points, picture step 101 ps",
+                [0x3e31293e091428cd, 0x4194e26a92e8c072, 0x400610a759b51ba1],
+                [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
+            ),
+            (
+                "frame dt 0",
+                None,
+                "CH1: no periodic edge found (square wave from a pulse generator?)",
+                [N, N, N],
+                [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
+            ),
+            (
+                "short",
+                None,
+                "CH1: record too short (999 points)",
+                [N, N, N],
+                [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
+            ),
+            (
+                "short frame",
+                None,
+                "CH1: record too short (999 points)",
+                [N, N, N],
+                [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
+            ),
+            (
+                "dt 0",
+                None,
+                "CH1: no periodic edge found (square wave from a pulse generator?)",
+                [N, N, N],
+                [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422],
+            ),
+            ("no record", None, "", [N, N, N], [0x3e44d58646a686e9, 0x418133dc808886e3, 0x4006045cee684422]),
+            ("ref dt 0", None, "", [N, N, N], [N, N, N]),
+            ("ref short", None, "", [N, N, N], [N, N, N]),
+            (
+                "hint",
+                Some([0x3dd5a657dbd48020, 0x400625a74e1cc9a5, 0x41f08defec2b60c5, 0x41ec625b56eead20, 125]),
+                "1.03 GHz at 1 GSa/s, 8.19k points, picture step 1.95 ps",
+                [0x3dd5a657dbd48020, 0x41f08defec2b60c5, 0x400625a74e1cc9a5],
+                [N, N, N],
+            ),
+        ];
+        let mut ui = crate::ui::testkit::demo_ui();
+        (ui.m.bw_src, ui.m.bw_hint, ui.m.bw_bins) = (0, 0.0, 500);
+        ui.refs[0] = Some(RefWave::test(square(3000, 61.1), 2e-9, 0.0));
+        let frame = square(8192, 37.3);
+        let screen = square(2000, 50.7);
+        let mut seen = Vec::new();
+        for (name, rec) in [
+            ("raw", Some(record(screen.clone(), 1e-9, Some((frame.clone(), 1e-9))))),
+            ("fallback", Some(record(screen.clone(), 1e-9, None))),
+            ("empty frame", Some(record(screen.clone(), 1e-9, Some((Vec::new(), 1e-9))))),
+            ("frame dt 0", Some(record(screen.clone(), 1e-9, Some((frame.clone(), 0.0))))),
+            ("short", Some(record(square(999, 50.7), 1e-9, None))),
+            ("short frame", Some(record(screen.clone(), 1e-9, Some((square(999, 37.3), 1e-9))))),
+            ("dt 0", Some(record(screen.clone(), 0.0, None))),
+            ("no record", None),
+        ] {
+            seen.push((name, observe(&mut ui, rec)));
+        }
+        ui.refs[0] = Some(RefWave::test(square(3000, 61.1), 0.0, 0.0));
+        seen.push(("ref dt 0", observe(&mut ui, None)));
+        ui.refs[0] = Some(RefWave::test(square(999, 61.1), 2e-9, 0.0));
+        seen.push(("ref short", observe(&mut ui, None)));
+        ui.refs[0] = None;
+        ui.m.bw_hint = 1.02e9;
+        seen.push(("hint", observe(&mut ui, Some(record(screen, 1e-9, Some((frame, 1e-9)))))));
+        assert_eq!(seen.len(), BASELINE.len());
+        for ((name, (page, info, ch, re)), want) in seen.iter().zip(BASELINE) {
+            assert_eq!((*name, *page, info.as_str(), *ch, *re), want, "{name}");
+        }
+        assert_eq!(ui.fact_bandwidth("BAND", &[]), Err(()));
+        assert_eq!(ui.fact_bandwidth("RISE", &[WaveId::Ch(0), WaveId::Ch(1)]), Err(()));
+    }
+
+    /// Both consumers fold the samples where the record and the ref slot keep them.
+    #[test]
+    fn bandwidth_borrows_the_retained_samples() {
+        use std::ptr::eq;
+
+        let mut ui = crate::ui::testkit::demo_ui();
+        ui.refs[0] = Some(RefWave::test(square(3000, 61.1), 2e-9, 0.0));
+        let (v, _) = ui.bw_samples(WaveId::Ref(0)).unwrap();
+        assert!(eq(v, ui.refs[0].as_ref().unwrap().v.as_slice()));
+
+        let raw = record(square(2000, 50.7), 1e-9, Some((square(8192, 37.3), 1e-9)));
+        let (v, dt) = ui.bw_wave(&raw, 0);
+        assert!(eq(v, raw.raw.as_ref().unwrap().frame.ch[0].as_slice()) && dt == 1e-9);
+        let screen = record(square(2000, 50.7), 1e-9, None);
+        assert!(eq(ui.bw_wave(&screen, 0).0, screen.ch[0].as_slice()));
+
+        ui.last[0] = Some(raw);
+        let (v, _) = ui.bw_samples(WaveId::Ch(0)).unwrap();
+        let rec = ui.last[0].as_ref().unwrap();
+        assert!(eq(v, rec.raw.as_ref().unwrap().frame.ch[0].as_slice()));
+        ui.last[0] = None;
+        assert!(ui.bw_samples(WaveId::Ch(0)).is_none());
+        assert!(ui.bw_samples(WaveId::Ref(1)).is_none());
     }
 }

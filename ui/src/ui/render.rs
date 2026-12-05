@@ -487,7 +487,8 @@ impl Ui {
     /// Axis labels inside the plot: volts of the active channel along the left edge (not on the top and bottom
     /// lines, where the status line and the time labels are), times along the bottom edge. A volt label is left out
     /// rather than drawn over another label, the status line, the time labels, the mask pill or the decode band; it
-    /// keeps clear of the channel markers at the left edge.
+    /// keeps clear of the channel markers at the left edge. An FFT that gives the axes (`fft_axis`) labels its level
+    /// (dBV or Vrms) and its frequencies instead.
     fn draw_axes(&self, cv: &mut Canvas) {
         let f = self.fonts();
         let a = self.plot.area;
@@ -496,13 +497,18 @@ impl Ui {
         } else {
             (0..NCH).find(|&i| self.m.ch[i].on && self.shows(i))
         };
+        let fft = self.fft_axis();
         // with no channel to label, the shown ref gives the axis (R1 in the lane or window that holds it)
-        let axis = match c {
-            Some(c) => {
+        let axis = match (fft, c) {
+            (Some(k), _) => {
+                let (step, centre, unit) = Self::fft_vertical(&self.m.math_ch(k));
+                Some((step, -centre, unit, MATH_COLORS[k % MATH_COLORS.len()]))
+            }
+            (None, Some(c)) => {
                 let ch = &self.m.ch[c];
                 Some((ch.volts_per_div(), ch.offset, ch.unit.name(), CH_COLORS[c]))
             }
-            None => self.ref_axis_source().or_else(|| if self.stacked() { self.math_axis_source() } else { None }),
+            (None, None) => self.ref_axis_source().or_else(|| if self.stacked() { self.math_axis_source() } else { None }),
         };
         // a lane is one source with its own scale: its labels are not given up for a status line or time labels
         // that are not in it, and its top and bottom values are always there
@@ -588,11 +594,25 @@ impl Ui {
         if self.stacked() && self.plot.cur_win + 1 < self.plot.wins.len() && !self.studio_lane_has_own_time() {
             return;
         }
-        let (tdiv, delay) = self.view();
+        // the FFT's band (once it has one) in place of the time base: the centre and the frequency per division
+        let (tdiv, delay, unit) = match fft {
+            Some(k) => {
+                let c = self.m.math_ch(k);
+                let band =
+                    if c.span > 0.0 { Some(c.fft_band(0.0)) } else { self.math_fft_nyquist(k).map(|n| (0.0, n)) };
+                let Some((lo, hi)) = band else { return };
+                (((hi - lo) / HDIV as f64) as f32, ((lo + hi) / 2.0) as f32, "Hz")
+            }
+            None => {
+                let (tdiv, delay) = self.view();
+                (tdiv, delay, "s")
+            }
+        };
         let span = (HDIV / 2.0 * tdiv).abs() + delay.abs();
         // a narrow window (side by side) labels every second division, the centre always
         let every = if a.w < 700 { 2 } else { 1 };
-        if self.m.layout == Layout::Studio {
+        // oos-plus: an FFT's frequencies (upstream's `unit` Hz) keep the plain labels below
+        if self.m.layout == Layout::Studio && unit == "s" {
             // round times at any delay (a zoom window sits where it is put): the labels are whole steps from the
             // trigger, not the window's centre plus whole divisions
             let mut step = tdiv as f64 * every as f64;
@@ -619,8 +639,8 @@ impl Ui {
             }
             let x = a.x + (i as f32 * a.w as f32 / HDIV).round() as i32;
             let t = delay as f64 + (i as f64 - HDIV as f64 / 2.0) * tdiv as f64;
-            let zero = t.abs() < tdiv as f64 * 1e-3;
-            let s = if zero { "0 s".to_string() } else { axis_label64(t, tdiv, delay, span, "s") };
+            let zero = unit == "s" && t.abs() < tdiv as f64 * 1e-3;
+            let s = if zero { "0 s".to_string() } else { axis_label64(t, tdiv, delay, span, unit) };
             let w = f.s.width(&s);
             let tx = (x - w / 2).clamp(a.x + 6, a.x + a.w - 6 - w);
             if tx < free + 8 {

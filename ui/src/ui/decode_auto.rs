@@ -217,7 +217,7 @@ mod tests {
             envelope: false,
             acq: (0.0, 0),
             stamp: 0,
-            basic: Default::default(),
+            basic: Default::default(), range: Default::default(), reread: false,
             la: None,
             fixed_ti: None,
             hw_avg: false,

@@ -157,18 +157,8 @@ pub fn edge_near(f: &Frame, m: &Model, n: usize, window: f64, t_first: f64) -> O
     // the screen window stays inside the frame where it can
     let (first, last) = (-t_first / f.dt, len as f64 - 1.0 - (t_first + window) / f.dt);
     let fits = |t: f64| first > last || (first..=last).contains(&t);
-    let found = crate::trignear::edge_smooth_near(
-        &f.ch[m.trig_src],
-        f.pre,
-        sw_trig_level(m, f),
-        hyst,
-        rising,
-        either,
-        screen / 2,
-        col,
-        fits,
-    )
-    .0;
+    let seek = oos_dsp::edges::near::EdgeSeek::new(sw_trig_level(m, f), hyst, rising, either, screen / 2, col);
+    let found = oos_dsp::edges::near::edge_smooth_near(&f.ch[m.trig_src], f.pre, seek, fits).0;
     // a filtered trigger path (coupling) can fire where the samples show no crossing of that level: the hardware
     // point stands
     found.or((m.trig_coupling() != TrigCoup::Dc).then_some(f.pre as f64))
@@ -356,6 +346,8 @@ mod tests {
         (m.trig_type, m.trig_src, m.trig_bus, m.trig_bus_val) = (TrigType::Bus, 0, BusWhat::Data, 0x30);
         let n = peak.len();
         let f = Frame {
+            reread: false,
+            range: Default::default(),
             seq: 1,
             dt,
             pre: n - 3001,
@@ -397,6 +389,8 @@ mod tests {
             .collect();
         let window = 100_000e-9;
         let frame = Arc::new(Frame {
+            reread: false,
+            range: Default::default(),
             seq: 1,
             dt: 1e-9,
             pre: 50_000,
@@ -438,6 +432,8 @@ mod tests {
         let m = Model { trig_level: 0.0, ..Default::default() };
         let window = 9000e-9;
         let f = Frame {
+            reread: false,
+            range: Default::default(),
             seq: 1,
             dt: 1e-9,
             pre: 5400,
@@ -635,6 +631,8 @@ mod peak_detect {
         let mut v: Vec<f32> = (0..100_000).map(|k| if (k / 25_000) % 2 == 0 { 0.0 } else { 3.0 }).collect();
         v[12_345] = 2.0; // one-sample glitch on the low level
         let f = Arc::new(Frame {
+            reread: false,
+            range: Default::default(),
             seq: 1,
             dt: 20e-9,
             pre: 50_000,
@@ -798,6 +796,8 @@ mod bench {
             let f = 3.0 / (tdiv * 10.0);
             let v: Vec<f32> = (0..pts).map(|k| (2.0 * std::f64::consts::PI * f * k as f64 * dt).sin() as f32).collect();
             let fr = Arc::new(Frame {
+                reread: false,
+                range: Default::default(),
                 seq: 1,
                 dt,
                 pre: pts / 2,

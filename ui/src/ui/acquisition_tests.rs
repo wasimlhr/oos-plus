@@ -5,6 +5,28 @@
 //! brightness per picture, hardware trigger status, hardware segments, the fast path for queued frames and hardware
 //! averaging. STOP and SINGLE are in `stop_tests.rs`, other tests of the screen in `tests.rs`.
 
+// Other screens change the process-wide worker gate. Run just the Demo step in a fresh test process.
+#[test]
+fn demo_step_disables_hardware_draw_workers() {
+    let child = "ui::acquisition_tests::demo_worker_gate_child";
+    let out = std::process::Command::new(std::env::current_exe().expect("the test program"))
+        .args(["--ignored", "--exact", child])
+        .output()
+        .expect("start the isolated Demo test");
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{child} failed ({}):\n{log}", out.status);
+    assert!(log.contains("1 passed"), "{child} did not run:\n{log}");
+}
+
+#[test]
+#[ignore = "run in its own process by demo_step_disables_hardware_draw_workers"]
+fn demo_worker_gate_child() {
+    let mut ui = super::testkit::demo_ui();
+    crate::drawpipe::set_enabled(true);
+    ui.step(0.02);
+    assert!(crate::drawpipe::pipe().is_none(), "Demo left the hardware draw workers enabled");
+}
+
 // Hardware frames already carry channel coupling and bandwidth conditioning. A setting on any one channel must
 // not send all channels back through the record loop or disable the deposit workers.
 #[test]
@@ -143,12 +165,13 @@ fn clear_drops_the_record_waiting_for_the_worker() {
     ui.step(0.02);
     assert!(ui.meas_bg.pending.is_some());
     ui.clear_display();
+    let stamp = ui.m.hw_stamp;
     // the worker is free and a shallow record comes: it is the one measured
     ui.meas_bg.worker.as_mut().unwrap().busy = false;
-    shared.lock().unwrap().queue.push_back(frame(2, false, 100_000, 4.0));
+    shared.lock().unwrap().queue.push_back(crate::board::Frame { stamp, ..frame(2, false, 100_000, 4.0) });
     wait(&mut ui);
     // a deep pair record: its measurement stays that of the last record measured
-    shared.lock().unwrap().queue.push_back(frame(3, true, 10_000_000, 1.0));
+    shared.lock().unwrap().queue.push_back(crate::board::Frame { stamp, ..frame(3, true, 10_000_000, 1.0) });
     wait(&mut ui);
     let avg = ui.meas(0, Meas::Vavg);
     assert!((avg - 1.0).abs() < 0.03, "Mean held after the Clear: {}", avg);
@@ -691,6 +714,8 @@ fn fast_path_draws_every_queued_frame() {
             .map(|k| (2.0 * std::f64::consts::PI * 200e3 * (k as f64 - pre as f64 + 0.3) * dt).sin() as f32)
             .collect();
         crate::board::Frame {
+            reread: false,
+            range: Default::default(),
             seq,
             dt,
             pre,
@@ -749,6 +774,8 @@ fn fast_path_on_several_cores_draws_as_one_by_one() {
                     .collect()
             });
             crate::board::Frame {
+                reread: false,
+                range: Default::default(),
                 seq,
                 dt,
                 pre,
@@ -830,6 +857,8 @@ fn peak_and_high_res_draw_their_records_on_the_fast_path() {
                     .collect()
             });
             crate::board::Frame {
+                reread: false,
+                range: Default::default(),
                 seq,
                 dt,
                 pre,
@@ -898,6 +927,8 @@ fn the_zoom_picture_is_drawn_on_the_fast_path() {
             .map(|k| (2.0 * std::f64::consts::PI * 2e6 * (k as f64 - pre as f64 + 0.1 * seq as f64) * dt).sin() as f32)
             .collect();
         crate::board::Frame {
+            reread: false,
+            range: Default::default(),
             seq,
             dt,
             pre,
@@ -955,6 +986,8 @@ fn average_folds_the_queued_frames_and_draws_one_trace() {
             })
             .collect();
         crate::board::Frame {
+            reread: false,
+            range: Default::default(),
             seq,
             dt,
             pre,
@@ -1051,7 +1084,10 @@ fn average_starts_over_at_a_new_view_as_a_plain_mean() {
         got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5 || !w.is_finite())
     };
     let step = |ui: &mut Ui, seqs: std::ops::RangeInclusive<u64>| {
-        shared.lock().unwrap().queue.extend(seqs.map(frame));
+        // Hardware can publish the new settings' frames only after that request was accepted.
+        ui.step(0.0);
+        let stamp = ui.m.hw_stamp;
+        shared.lock().unwrap().queue.extend(seqs.map(|seq| crate::board::Frame { stamp, ..frame(seq) }));
         ui.step(0.05);
     };
     step(&mut ui, 1..=1);
@@ -1115,7 +1151,10 @@ fn average_keeps_the_workers_out_until_its_count() {
     ui.m.tscale = tdiv(2e-6);
     ui.average_runs(&pipe);
     assert!(!pipe.accepting(), "workers at the start of a new view");
-    shared.lock().unwrap().queue.extend((5..=8).map(|k| flat_frame(k, 0.0)));
+    // A changed view is published before its hardware frames can arrive.
+    ui.step(0.0);
+    let stamp = ui.m.hw_stamp;
+    shared.lock().unwrap().queue.extend((5..=8).map(|k| crate::board::Frame { stamp, ..flat_frame(k, 0.0) }));
     ui.step(0.05);
     ui.average_runs(&pipe);
     assert!(pipe.accepting(), "workers out after four records of the new view");
@@ -1179,6 +1218,8 @@ fn fast_path_bands_draw_as_the_whole_map() {
                         .collect();
                     v[pre + 7] = if seq % 3 == 0 { 9.0 } else { -1.5 };
                     crate::board::Frame {
+                        reread: false,
+                        range: Default::default(),
                         seq,
                         dt,
                         pre,
@@ -1234,6 +1275,8 @@ fn statistics_take_every_frame_of_the_fast_path() {
             .map(|k| (0.25 + a * (2.0 * std::f64::consts::PI * 2e6 * (k as f64 - pre as f64) * dt).sin()) as f32)
             .collect();
         crate::board::Frame {
+            reread: false,
+            range: Default::default(),
             seq,
             dt,
             pre,
@@ -1326,11 +1369,12 @@ fn statistics_of_the_fast_path_leave_out_what_pairs_cannot_give() {
     assert_eq!(counts(&ui), [0, 11, 0], "Max of every frame, no Mean or Std dev of pairs");
     // live-compression pairs: a raw record, then pair frames; only the raw one counts
     ui.clear_display();
+    let stamp = ui.m.hw_stamp;
     ui.m.run = RunState::Run;
-    shared.lock().unwrap().queue.push_back(frame(11, false, n));
+    shared.lock().unwrap().queue.push_back(crate::board::Frame { stamp, ..frame(11, false, n) });
     ui.step(0.05);
     assert_eq!(counts(&ui), [1, 1, 1]);
-    shared.lock().unwrap().queue.extend((12..=21).map(|s| frame(s, true, n)));
+    shared.lock().unwrap().queue.extend((12..=21).map(|s| crate::board::Frame { stamp, ..frame(s, true, n) }));
     ui.step(0.05);
     assert_eq!(counts(&ui), [1, 1, 1], "values of live-compression pairs counted");
     crate::deepmeas::force(None);
@@ -1815,6 +1859,8 @@ fn average_starts_from_the_oldest_queued_frame_and_skips_fpga_averages() {
             })
             .collect();
         crate::board::Frame {
+            reread: false,
+            range: Default::default(),
             seq,
             dt,
             pre,

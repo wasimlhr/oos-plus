@@ -677,7 +677,7 @@ fn a_decoder_reads_the_kept_samples_at_a_slow_time_base() {
         }
     }
     let frame = std::sync::Arc::new(crate::board::Frame { seq: 7, dt, pre: n / 2, ch: [v, Vec::new(), Vec::new(), Vec::new()],
-        roll: false, scan: false, partial: false, envelope: false, acq: (0.0, 0), stamp: 0, basic: Default::default(), la: None, fixed_ti: None, hw_avg: false });
+        roll: false, scan: false, partial: false, envelope: false, acq: (0.0, 0), stamp: 0, basic: Default::default(), range: Default::default(), reread: false, la: None, fixed_ti: None, hw_avg: false });
     ui.last[0] = Some(crate::wave::to_record(&frame, &ui.m, 3600, 0.2, -0.1));
     let read = |ui: &Ui| -> (String, f64) {
         let p = ui.decode_packets().unwrap();

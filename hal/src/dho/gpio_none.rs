@@ -15,8 +15,18 @@ impl Line {
     pub fn input(name: &str) -> io::Result<Line> {
         Self::output(name, false)
     }
-    pub fn set(&self, _v: bool) {}
-    pub fn get(&self) -> bool {
-        false
+    pub fn set(&self, _v: bool) -> io::Result<()> {
+        Ok(())
     }
+    pub fn get(&self) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
+/// As `gpio.rs`: a legacy bit-bang trait cannot return an IO error, so the failure is logged and the default read.
+pub(super) fn best_effort<T: Default>(result: io::Result<T>) -> T {
+    result.unwrap_or_else(|e| {
+        eprintln!("oos gpio: {}", e);
+        T::default()
+    })
 }

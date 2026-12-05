@@ -60,14 +60,14 @@ In the acquisition thread the STOP is `StopRun` in `ui/src/board/dho/hw/stop.rs`
   record of the STOP (`Stop::raw`: the final frame, or a raw record already shown) stays `last[0]`, the record measured
   and read out (`:WAV:MODE RAW`). Before, the pairs replaced it one step after the STOP and Mean, RMS, Std dev and AC
   RMS turned to "----" (A3 of the 2026-11-16 review). Far zoomed in the thread reads every sample of the view; that
-  window becomes the record shown and measured, as before, and the raw record of the STOP comes back with the next
-  view read as pairs. A read of the memory (`:WAV:MODE RAW`, `:SAVE:MEMory:WAVeform`) is not of that window: it
-  takes the record of the STOP when that holds every sample of the acquisition (`Ui::memory_raw`; verified on the
-  unit 2026-11-17, 100 k and 1 M points, before the record of the STOP was read again as described above), else the
-  record shown. The measurement gate is unchanged: Screen measures the part of the measured record within the
-  view (zoomed out beyond a raw window that is only a part of the record: only that part), Full record all of it. A
+  window becomes the record shown and measured by the Screen gate. RAW export and the Full record gate retain the
+  accepted capture: the record of the STOP when that holds every sample of the acquisition (`Ui::memory_raw`;
+  verified on the unit 2026-11-17, 100 k and 1 M points), else the record shown; the raw record of the STOP comes
+  back with the next view read as pairs. Screen measures the part of the displayed raw record within the view; Full
+  record measures the accepted capture. A
   view adds nothing to the statistics (`stop_reads_the_record_again_without_counting_it`); a time base or delay change
-  clears them, as every setting does. RUN, Clear and the history let the raw record go.
+  clears them, as every setting does. RUN restores the accepted capture before releasing the STOP pair. Clear
+  discards it; history uses its own record.
 
 ## Host tests
 
@@ -79,7 +79,8 @@ In the acquisition thread the STOP is `StopRun` in `ui/src/board/dho/hw/stop.rs`
 - `ui/src/ui/stop_tests.rs` `stop_measures_the_final_raw_frame_while_the_views_are_drawn_from_pairs`: 10 M at
   1 ms/div, the final raw frame, then the view read as pairs: the pairs are drawn, Mean, RMS, Std dev, AC RMS and Max
   stay those of the raw frame, the count stays; zoomed in and out (pairs): same values, statistics stay cleared; far
-  zoomed in (raw window): that window is measured; out again: the raw frame of the STOP again; RUN lets it go. Fails
+  zoomed in (raw window): the screen gate measures that window; RAW and the full-record gate keep the capture;
+  out again: the raw frame of the STOP again; RUN restores it if no new trigger arrives. Fails
   without the change: "the view read as pairs: Vavg NaN instead of 0.5".
 - `ui/src/ui/stop_tests.rs` `clear_in_stop_keeps_the_hardware_held`: started in STOP, not held until the first record;
   held after a Clear in STOP; RUN releases it.
@@ -126,3 +127,10 @@ Verified before the change on a DHO924S: a completed 10 M single acquisition exp
 3,600 screen points through RAW for 20 seconds. The new read is not yet verified on hardware.
 Host regression: `stopped_native_keeps_full_record_at_every_zoom_and_bounds_all_channels`
 checks two-channel 10 M reads at wide and narrow views, the allocation bound, and the off path.
+
+## STOP/disarm correctness
+
+The software policies and verification limits for ring ownership, STOP confirmation and recovery, request identity,
+held edits and retained captures have one reference:
+[acquisition-start.md](../protocols/acquisition-start.md#retained-slots-and-stop-confirmation).
+Virtual-time regressions are in `ui/src/board/dho/hw/stop_tests.rs` and `ui/src/ui/stop_tests.rs`.

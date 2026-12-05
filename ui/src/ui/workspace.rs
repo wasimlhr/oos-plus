@@ -650,6 +650,9 @@ impl Popup {
 #[derive(Default)]
 pub(crate) struct Workspace {
     selected_source: Option<WaveId>,
+    /// an FFT math channel selected by a tap on its label: it gives the axes and takes the gestures of its window
+    /// (`fft_axis`) until a channel or a reference is selected
+    selected_fft: Option<usize>,
     pub stacked: bool,
     pub eye_float: Option<Rect>,
     pub eye_left: bool,
@@ -700,8 +703,20 @@ impl Ui {
         };
         self.cursor_pin.filter(|&id| available(id)).or_else(|| self.selected_workspace_source())
     }
+    /// The FFT selected by a tap on its label, while it is still an FFT.
+    pub(super) fn workspace_fft(&self) -> Option<usize> {
+        self.workspace.selected_fft.filter(|&k| self.m.math_ch(k).op == MathOp::Fft)
+    }
+    /// Selects FFT `k` (its axes and gestures) and makes it the math channel the menu edits; None lets it go.
+    pub(super) fn select_workspace_fft(&mut self, k: Option<usize>) {
+        if let Some(k) = k {
+            self.m.math_select(k);
+        }
+        self.workspace.selected_fft = k;
+    }
     pub(super) fn select_workspace_source(&mut self, id: WaveId) {
         self.cursor_pin = None;
+        self.workspace.selected_fft = None;
         self.workspace.selected_source = Some(id);
         match id {
             WaveId::Ch(c) => self.m.active = c,
@@ -730,6 +745,9 @@ impl Ui {
         self.source_area(self.cursor_source()).unwrap_or(self.plot.area)
     }
     pub(super) fn cursor_badge(&self) -> Option<(String, Rgb)> {
+        if let Some(k) = self.cursor_fft() {
+            return Some((format!("M{}", k + 1), MATH_COLORS[k % MATH_COLORS.len()]));
+        }
         self.cursor_wave().map(|id| (self.cursor_chip_text(id), self.wave_color(id)))
     }
     /// The name a cursor readout gives a source: a math trace held in a reference slot reads `M<n>`, as `:CURSor` says.

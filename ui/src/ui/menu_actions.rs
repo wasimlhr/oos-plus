@@ -749,8 +749,9 @@ impl Ui {
                 }
             }
             Item::MathScale => {
-                let n = if m.math == MathOp::Fft { FFT_DB.len() } else { math_scales().len() };
+                let n = if m.math_ch(m.math_sel).scale_in_db() { FFT_DB.len() } else { math_scales().len() };
                 m.math_scale = step_index(m.math_scale, n, d);
+                m.fft_unit_fit = false;
             }
             Item::MeasStats => self.results.on = !self.results.on,
             Item::StripDock => {
@@ -1188,14 +1189,12 @@ impl Ui {
             Item::ViewSettings => self.view_settings(),
             Item::About => {
                 let p = oos_hal::model::platform();
-                let build = std::fs::read_to_string("/etc/oos-build").unwrap_or_default();
                 let mut d = vec![
                     "OOS".into(),
                     "An open operating system for the DHO800/DHO900".into(),
-                    if build.is_empty() {
-                        format!("oos-ui {}", env!("CARGO_PKG_VERSION"))
-                    } else {
-                        format!("Build {}", oos_hal::update::short(build.trim()))
+                    match oos_system::system::running_build() {
+                        Some(b) => format!("Build {}", b),
+                        None => format!("oos-ui {}", env!("CARGO_PKG_VERSION")),
                     },
                     // the commit this binary was built from: the same line on the scope and on a desktop
                     option_env!("OOS_GIT").map_or(String::new(), |g| format!("Commit {g}")),

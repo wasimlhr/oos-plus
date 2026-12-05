@@ -390,3 +390,58 @@ fn running_large_records_of_two_channels_are_measured_in_turn() {
     assert!((vpp - 0.5).abs() < 1e-6, "CH2 Vpp in RUN: {vpp}");
     assert!((u.meas_at(WaveId::Ch(0), Meas::Freq) - 25e6).abs() < 1e3, "CH1 is measured too");
 }
+
+/// A record that reached the end of its range (`Frame::range`) leaves out what the clipping spoils, as the stock does
+/// (`oos_dsp::measure::Clip::spoils`); one that stays inside, or has no range (demo), keeps every value.
+#[test]
+fn a_clipped_record_leaves_out_what_the_clipping_spoils() {
+    let count = 4000;
+    let frame = |values: Vec<f32>, range: Option<(f32, f32)>| {
+        let basic = crate::board::BasicStats::of(&values);
+        Arc::new(crate::board::Frame {
+            seq: 1,
+            dt: 1e-9,
+            pre: count / 2,
+            ch: [values, Vec::new(), Vec::new(), Vec::new()],
+            basic: [basic, Default::default(), Default::default(), Default::default()],
+            range: [range, None, None, None],
+            ..Default::default()
+        })
+    };
+    let sine = |lo: f32, hi: f32| -> Vec<f32> {
+        (0..count).map(|k| (0.5 * (k as f32 * std::f32::consts::TAU / 400.0).sin()).clamp(lo, hi)).collect()
+    };
+    let cases = [
+        ("fits", sine(-1.0, 1.0), Some((-1.0, 1.0)), [false; 4]),
+        ("top", sine(-1.0, 0.3), Some((-1.0, 0.3)), [true, true, false, false]),
+        ("both", sine(-0.3, 0.3), Some((-0.3, 0.3)), [true; 4]),
+        ("no range", sine(-0.3, 0.3), None, [false; 4]),
+    ];
+    for (name, values, range, want) in cases {
+        let mut ui = native(count);
+        let f = frame(values, range);
+        ui.last[0] = Some(crate::wave::to_record(&f, &ui.m, 3600, count as f64 * 1e-9, -(count as f64) * 0.5e-9));
+        ui.measure_last();
+        let got = [Meas::Vpp, Meas::Vmax, Meas::Vavg, Meas::Vmin].map(|k| ui.meas_at(WaveId::Ch(0), k).is_nan());
+        assert_eq!(got, want, "{name}: Vpp, Vmax, Vavg, Vmin left out");
+        // a row with its own reference levels is left out like the shared one (both levels: as Pk-pk)
+        ui.meas_own.rows.insert(
+            (Meas::Rise, WaveId::Ch(0)),
+            reflook::MeasOwn { refs_set: true, low: 0.2, high: 0.8, ..reflook::MeasOwn::shared(&ui.m) },
+        );
+        assert_eq!(ui.meas_number(WaveId::Ch(0), Meas::Rise).is_nan(), want[0], "{name}: Rise with its own levels");
+    }
+}
+
+#[test]
+fn full_record_background_job_uses_the_retained_capture_after_a_far_view() {
+    let mut ui = native(600_000);
+    ui.stop.raw = ui.last[0].clone();
+    ui.last[0] = native(600_000).last[0].take();
+    ui.m.meas.push((Meas::Freq, WaveId::Ch(0)));
+    assert!(ui.channel_measurement(0, true).is_none());
+    let (analysis, t0) = wait(&mut ui);
+    assert!((analysis.get(Meas::Freq) - 25e6).abs() < 1.0);
+    assert!((t0 - 0.01).abs() < 1e-12);
+    assert_eq!(ui.channel_basic_reading(0, Meas::Vpp), Some(0.5));
+}

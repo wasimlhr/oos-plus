@@ -391,7 +391,12 @@ impl Ui {
 
     pub(super) fn draw_cursors(&self, cv: &mut Canvas) {
         let source = self.cursor_source();
-        if !self.workspace_source_visible_here(source)
+        let fft = self.cursor_fft();
+        if fft.is_some_and(|k| self.math_win_of(k) != self.plot.cur_win) {
+            return;
+        }
+        if fft.is_none()
+            && !self.workspace_source_visible_here(source)
             && !(self.m.cursor == CursorMode::Track && self.workspace_source_visible_here(self.cursor_b_source()))
         {
             return;
@@ -429,8 +434,12 @@ impl Ui {
                     let col = if name == "X1" || self.m.cursor != CursorMode::Track { tint_a } else { tint_b };
                     cv.dashed_vline(x, a.y, a.y + a.h - 1, 4, 3, col);
                     tagbox(cv, x + 2, a.y + a.h - 36, name, col);
-                    // Each tracking mark follows its own native source and lane.
-                    if self.m.cursor == CursorMode::Track {
+                    // Each tracking mark follows its own native source and lane; on an FFT, its level there.
+                    if let (CursorMode::Track, Some(k)) = (self.m.cursor, fft) {
+                        if let Some(y) = self.fft_cursor_mark_y(k, frac) {
+                            cv.dashed_hline(x - 10, x + 10, y, 2, 2, col);
+                        }
+                    } else if self.m.cursor == CursorMode::Track {
                         let id = if name == "X1" { source } else { self.cursor_b_source() };
                         if self.workspace_source_visible_here(id) {
                             if let Some(v) = self.wave_at_source(id, t) {
@@ -466,6 +475,9 @@ impl Ui {
 
     /// Cursor read-outs: (label, value) pairs.
     pub(super) fn cursor_values(&self) -> Vec<(String, String)> {
+        if let Some(k) = self.cursor_fft() {
+            return self.fft_cursor_values(k);
+        }
         let (source, scale, offset, unit) = match self.cursor_source_context() {
             Some(context) => context,
             None if self.m.cursor == CursorMode::Track => {

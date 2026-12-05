@@ -192,7 +192,9 @@ impl Ui {
     /// itself, when it holds every sample of the acquisition, stays the memory, whatever the view shows of it. That
     /// record is the acquisition the views are read from: `stop_replay` reads it whole from the hardware first.
     pub(crate) fn memory_raw(&self) -> Option<&Raw> {
-        let stop = self.stop.raw.as_ref().and_then(|r| r.raw.as_ref()).filter(|r| whole_frame(&r.frame));
+        // upstream: not while a frame of the history is shown, which is then `last[0]`
+        let stop = self.stop.raw.as_ref().filter(|_| self.history.pos.is_none());
+        let stop = stop.and_then(|r| r.raw.as_ref()).filter(|r| whole_frame(&r.frame));
         stop.or_else(|| self.last[0].as_ref()?.raw.as_ref())
     }
 
@@ -206,7 +208,9 @@ impl Ui {
                 return Some(view);
             }
         }
-        let rec = if memory { None } else { self.stop_picture() }.or(self.last[0].as_ref())?;
+        let rec =
+            if memory { self.stop.raw.as_ref().filter(|_| self.history.pos.is_none()) } else { self.stop_picture() }
+                .or(self.last[0].as_ref())?;
         let v = rec.ch.get(c)?;
         (!v.is_empty()).then_some((v.as_slice(), rec.dt, rec.t0))
     }

@@ -97,21 +97,22 @@ the build on the unit, the kernel log, and where the generator reaches.
 | documents, CI, host tools, tests of the crates | the smoke tests only |
 | `hal/src/dho/roll*` | roll, acquisition, register sequences |
 | `hal/src/dho/la*` | logic analyser, register sequences |
-| trigger, mask, zone, AUX OUT in `hal/src/dho/` | trigger, register sequences |
+| trigger, mask, zone, AUX OUT in `hal/src/dho/` | trigger, mask, register sequences |
 | AFE, ADC, calibration, PLL in `hal/src/dho/` | front end, acquisition, deep record, register sequences |
 | other parts of `hal/src/dho/`, `hal/` | acquisition, deep record, register sequences |
-| `ui/src/board/` | acquisition, deep record, roll, trigger, front end, register sequences |
+| `ui/src/board/` | acquisition, deep record, roll, trigger, front end, mask, register sequences |
 | `fpgad/` | register sequences |
 | SCPI, web, VXI-11, MCP | remote |
 | storing, the logger | store |
 | `dsp/`, measurements, decoders | measure, decode |
 | the measurement code (`dsp/src/measure.rs`, the measurement paths of `ui/`) | measure, acquisition, deep record, roll, front end, generator, trigger |
 | `ui/src/deepmeas.rs` | deep record, acquisition, measure |
+| the mask test (`ui/src/ui/hwmask.rs`, `ui/src/scpi/mask.rs`, `dsp/src/mask.rs`) | mask, screen, remote |
 | other parts of `ui/`, `gpu/` | screen, remote |
 | `boot/`, `kernel/`, `rootfs/`, `hal/src/update/`, the cold boot, `Cargo.toml`/`Cargo.lock`, the test tools themselves, a file no rule knows | everything |
 
 `--list` prints the files with their areas and the tests that would run, and stops. The changes of the last pull
-requests chose between 6 tests (documents, CI) and 13 to 23 (one part of the hardware); all 90 run only when the
+requests chose between 6 tests (documents, CI) and 13 to 23 (one part of the hardware); all 91 run only when the
 image, the update path, the build or the tests themselves change.
 
 ## Noise and failures that were there before
@@ -156,12 +157,24 @@ The set `fork` holds the 18 views of the comparison with the fork yottabytesolut
 below the full rate, Average with a count of 64 and a zoom at 1 ms/div (`--list`). One run of both takes about 9
 minutes; `--runs 3` shows the spread.
 
+Use `--triggered` to measure with Normal sweep on the same generator signal. Every repeat checks
+`:TRIGger:SWEep?` at the start and end of the timed interval. Both `acquired` and `used` must advance after
+settling. A missing or decreasing counter in any snapshot, a sweep other than Normal at either boundary, or a
+stalled counter fails the run with the view and repeat number. Check the generator wiring and trigger settings
+if acquisition stalls. The tool attempts to reset the scope and switch the generator off even on failure. With
+`--out`, a failed triggered repeat writes a result with `"valid": false`, complete views under `views`, and
+the failed view, one-based repeat number, reason and any earlier repeats of that view under `failure`.
+Cleanup errors are reported separately and also invalidate a triggered result. The failed run exits 1.
+Successful output names the mode and its JSON adds `"mode": "triggered"`. Auto remains the default and supplies
+the release baseline.
+
 It is not part of the run for a pull request. It runs when a release is prepared, before its pull request
 (`tools/changelog.py --release`), with the build of main against the baseline of the board, and whenever the
 maintainer asks for it, for instance to compare two builds.
 
 ```sh
 tools/device-bench.py --host IP --out run.json                        # the build running now
+tools/device-bench.py --host IP --triggered --out triggered.json       # require trigger delivery
 tools/device-bench.py --check run.json --baseline tools/bench/dho924s.json   # exit 1 on a step back
 tools/device-bench.py --compare a.json b.json                          # two runs side by side
 tools/bench-builds.sh IP installed HEAD --runs 3                       # two builds, deployed one after the other
@@ -170,9 +183,10 @@ tools/bench-builds.sh IP installed HEAD --runs 3                       # two bui
 A step back against the baseline is fewer than 95 % of its pictures a second or 85 % of its records shown, a step over
 1.3 times its own plus 1 ms, or `*OPC?` over 1.5 times plus 2 ms. A step back found before a release is fixed or named
 in the release before it goes out. `--check` also counts a view or value of the baseline that the run lacks (unless
-`--subset`), and refuses a run of another model (exit 2). When the release run has none, its numbers become the new
-baseline in the release's pull request (`--runs 3`, the medians): the baseline only gets better. The first release run
-with the tool writes it: until then there is no baseline, and `--check` has nothing to compare with.
+`--subset`), and refuses a run of another model (exit 2). Both `--check` and `--compare` reject invalid results
+and mixed sweep modes with exit 2 before calculating threshold violations or ratios. JSON without a `mode` field
+is treated as Auto. When the release run has no steps back, its numbers become the new baseline in the release's
+pull request (`--runs 3`, the medians). The first release run with the tool writes the baseline.
 
 `tools/bench-builds.sh` builds each ref (a commit, branch or tag, or `installed`) in a worktree of its own, deploys it
 to RAM, measures it, restores the installed oos-ui and prints the table of the two: the comparison of two builds on

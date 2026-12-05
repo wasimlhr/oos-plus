@@ -1476,6 +1476,56 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 168ac47b..65eb2955 (upstream #683 to #846, merged 2026-12-04)
+
+Upstream's changes after the sync of #250, not yet released by upstream: its 42 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Added:
+
+- The Math FFT shows its level in **Vrms** as well as dBV (**Unit** in the Math menu, `:MATH<n>:FFT:UNIT DB|VRMS`),
+  with its grid labelled in Hz and its unit; a tap on its label selects it, and then one finger moves its centre or
+  offset and two fingers its span or scale. A selected FFT is the cursors' source (Hz and dBV or Vrms).
+- In Default, with the cursors on and no menu open, **Multipurpose 1** and **2** each move one cursor and a push
+  switches between vertical and horizontal cursors. Minimal and Studio keep oos-plus's knobs (a push opens the Cursor
+  menu, the level pair in XY).
+- System info shows the drawing pipeline's profile of the board; `device-bench.py --triggered`; a table for when
+  neither the OOS screen nor its network answers ([Updates and Going Back](wiki/Updates-and-Going-Back.md)).
+
+Changed:
+
+- A measurement of a clipped trace shows `----` and SCPI answers `9.9E37`, as on the stock firmware.
+- The numbered peaks of the spectrum and its peak list no longer jump on a noisy spectrum.
+- Startup settings replace the last working setup only after 10 s without edits; the power key saves at once.
+- RUN or SINGLE right after STOP waits for the batch still being drawn; in STOP a new view of the record is read only
+  when there is room for it; the frame counters count every route and every frame left out.
+- The opt-in hardware mask test puts its trigger 6.5 samples after the record's trigger point.
+
+Fixed:
+
+- In Average the measurements, `:WAVeform:DATA?` and a stopped picture read the average of the records, and the
+  depth in Average is at most 1M; a screen that falls behind no longer lets folded frames pile up.
+- Mean, RMS, Std dev and Area of deep records have values where the window around the screen did not fit 24 MB (two
+  to four channels at 10 M and 1 ms/div): narrower margins. In oos-plus a decoder at STOP or in Single still gets the
+  largest window of the budget where even that does not fit.
+- The Math FFT no longer blinks or vanishes at 1M and more; RAW export and Full record keep the stopped capture after
+  a far zoom; edits in STOP apply at the next RUN; an unconfirmed STOP is reported and recovered.
+- Catalog statistics count a delivered waveform even while it is drawn, also across the STOP reread.
+- With AC or LF-reject coupling a trace no longer jumps to a crossing far from the trigger point.
+- CH1 + CH2 and CH1 + CH3 at 1 ns/div no longer stall; the FPGA link asks for PCIe Gen1 at a cold start.
+- Self-calibration stages and checks every result before saving; a fallback ADC calibration is used when the first
+  copy has the wrong size; GPIO failures reach their callers.
+- Startup leaves OOS storage unavailable, with a Data storage warning, when its check or repair fails; saved WLAN
+  networks survive a power cut during a save.
+- The mDNS worker wakes at once for a change (on the scope; the Windows desktop runs no responder); HiSLIP and VXI-11
+  release their connections cleanly; image builds retry and time out stalled downloads.
+
+Interface:
+
+- `:SYSTem:PIPeline:COUNt?`, `:PICTures?` and `:STAGes?` (experimental) answer what was acquired, drawn and left out
+  and why, and how long the stages take. Announced: from the release after the next one `*IDN?`'s fourth field also
+  names the image's build (ADR 0099).
+
 ### From upstream OOS 89fdbe1b..168ac47b (upstream #678 to #738, merged 2026-12-01)
 
 Upstream's changes after the sync of #242, not yet released by upstream: its 27 new files are in `changelog.d/`.
