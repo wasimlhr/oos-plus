@@ -367,8 +367,8 @@ impl Ui {
     }
 
     /// The size of the eye's raster: the panel's plot `plot`, or a monitor's that showed the eye in the last
-    /// `VIEW_HOLD` seconds where it is larger, so the eye there has one cell per pixel instead of the panel's cells
-    /// stretched. The panel draws it smaller (`raster::blit_eye`).
+    /// `VIEW_HOLD` seconds where it is larger, up to `raster::RASTER_MAX`, so the eye there is not the panel's cells
+    /// stretched. The panel draws it smaller, a wider plot interpolates it (`raster::blit_eye`).
     pub(super) fn eye_raster(&self, plot: Rect) -> (i32, i32) {
         let (vw, vh, t) = self.azr.eye_view_plot.get();
         let (vw, vh) = if self.now - t <= raster::VIEW_HOLD { (vw, vh) } else { (0, 0) };

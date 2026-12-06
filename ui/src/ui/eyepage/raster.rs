@@ -12,8 +12,9 @@ use super::*;
 /// Sizes kept at once: the panel's plot and a monitor's.
 const KEPT: usize = 2;
 
-/// The largest eye raster: a monitor of 1920 × 1080 at most, the cost of a record grows with its size.
-pub(super) const RASTER_MAX: (i32, i32) = (2048, 1024);
+/// The largest eye raster. Folding a record costs in proportion to the width: a monitor's whole plot (about 1850 px
+/// on 1920 × 1080) took three times the panel's time per record, 1024 about twice; a wider plot interpolates.
+pub(super) const RASTER_MAX: (i32, i32) = (1024, 1024);
 
 /// How long a monitor's plot size holds after its last frame, s.
 pub(super) const VIEW_HOLD: f64 = 2.0;
