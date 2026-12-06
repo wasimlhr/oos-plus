@@ -832,26 +832,33 @@ fn the_rate_of_a_burst_in_a_long_idle_record_is_read_from_the_burst() {
     assert!((found / rate - 1.0).abs() < 0.05, "{found}");
 }
 
-/// A pane tall for its width (a large external display) keeps the eye in proportion, puts both tables under it with
-/// all their rows and the charts in one column on the right; the area is tiled to its bottom edge. The panel's own
-/// sizes keep the side-by-side split.
+/// A large pane (an external display) looks like the panel: the eye on top across the whole width, the four charts one
+/// row under it, and both tables side by side at the bottom with all their rows.
 #[test]
-fn a_tall_pane_keeps_the_eye_in_proportion_and_shows_every_row() {
+fn a_large_pane_has_the_eye_on_top_and_every_row_of_the_tables() {
     let a = Rect::new(0, 66, 1300, 968);
     let l = layout(a, false);
-    assert!(l.eye.h >= l.eye.w * 3 / 5 && l.eye.h <= l.eye.w, "{:?}", l.eye);
+    assert_eq!((l.eye.x, l.eye.y, l.eye.w), (a.x, a.y, a.w));
+    assert!(l.eye.h >= a.h * 35 / 100, "{:?}", l.eye);
+    assert!(l.charts.iter().all(|c| c.y == l.eye.y + l.eye.h + GAP && c.h == l.charts[0].h), "{:?}", l.charts);
+    assert!(l.charts.windows(2).all(|p| p[1].x == p[0].x + p[0].w + GAP), "{:?}", l.charts);
+    assert_eq!((l.charts[0].x, l.charts[3].x + l.charts[3].w), (a.x, a.x + a.w));
     assert_eq!((l.fig_rows, l.jit_rows), (TALL_FIG_ROWS, TALL_JIT_ROWS));
-    assert_eq!(l.fig.y, l.eye.y + l.eye.h + GAP);
-    assert_eq!(l.jit.y, l.fig.y + l.fig.h + GAP);
-    assert_eq!(l.jit.y + l.jit.h, a.y + a.h);
-    assert!(l.charts.iter().all(|c| c.x == l.charts[0].x && c.w == l.charts[0].w && c.w > c.h), "{:?}", l.charts);
-    assert_eq!(l.charts[3].y + l.charts[3].h, a.y + a.h);
-    assert_eq!(l.charts[0].x + l.charts[0].w, a.x + a.w);
-    // hiding the column gives its width to the eye and both tables; an open plot takes the whole column
+    assert_eq!((l.fig.y, l.jit.y), (l.charts[0].y + l.charts[0].h + GAP, l.fig.y));
+    assert_eq!((l.fig.x, l.jit.x + l.jit.w, l.jit.y + l.jit.h), (a.x, a.x + a.w, a.y + a.h));
+    assert!(l.jit.h >= BOX_HEAD + TALL_JIT_ROWS * ROW);
+    // hiding the charts gives their height to the eye; an open plot takes the whole row
     let hidden = placed(a, 0.0);
-    assert_eq!((hidden.eye.w, hidden.fig.w, hidden.jit.w), (a.w, a.w, a.w));
+    assert_eq!(hidden.eye.h, l.charts[0].y + l.charts[0].h - l.eye.y);
+    assert!(hidden.charts.iter().all(|c| c.x >= a.x + a.w));
     let (charts, _) = charts_shown(&l, Some(2));
-    assert_eq!((charts[2].y, charts[2].y + charts[2].h), (l.charts[0].y, a.y + a.h));
+    assert_eq!((charts[2].x, charts[2].w), (a.x, a.w));
+    // a full view on a 1920 x 1080 or 1280 x 720 monitor has the eye on top too, with fewer rows on the smaller one
+    for (w, h) in [(1920, 930), (1280, 570)] {
+        let l = layout(Rect::new(0, 66, w, h), false);
+        assert_eq!((l.eye.w, l.charts[0].y), (w, l.eye.y + l.eye.h + GAP), "{}x{}", w, h);
+        assert!(l.jit_rows >= 5 && l.fig_rows >= 5, "{}x{}: {} {}", w, h, l.fig_rows, l.jit_rows);
+    }
     let panel = layout(Rect::new(0, 66, W, 488), false);
     assert_ne!(panel.charts[3].x, panel.charts[2].x, "the panel keeps two charts a row");
 }
@@ -909,3 +916,4 @@ fn another_time_base_starts_the_eye_again() {
     assert_eq!(ui.azr.page.records, 1);
     assert_eq!(ui.azr.eye.as_ref().map(|e| e.records), Some(1), "the raster holds only the new record");
 }
+

@@ -381,8 +381,9 @@ type starts the eye and its figures again. Ordinary trace measurements use the s
 
 The page fits its pane: beside the waveform on the panel the eye has the charts under it and one line of key figures
 (eye height and width, TIE rms, TJ at the BER) between them; maximised it shows the eye figures and jitter tables too.
-On a tall pane (an external display) the eye keeps its proportions, both tables stand under it with all their rows,
-and the four charts are one column on the right.
+On an external display it looks like the panel: the eye on top across the whole width, the four charts in one row
+under it, and the figure and jitter tables side by side at the bottom (every row on a Full HD monitor, fewer on a
+smaller one).
 
 The same advanced settings are available through OOS SCPI. Values use seconds, hertz and fractional
 deviation (0.005 means 0.5%). Configure them together, then start generation and poll `:SIM:BUSY?`:
