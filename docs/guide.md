@@ -376,7 +376,14 @@ with its TIE trend, histogram, spectrum and bathtub. The source/rate header keep
 settings accessible. Flat, insufficient or sparsely sampled data shows its limit; model estimates are labeled.
 The Eye analyzes a full stored reference once per changed record or setting, including while the trace is zoomed;
 large files show Computing without blocking navigation. Live captures accumulate; stopped panning does not add
-observations. Ordinary trace measurements use the selected Screen or Full record gate.
+observations. A rate found from the record follows the records, and a change of time base, memory depth or trigger
+type starts the eye and its figures again. Ordinary trace measurements use the selected Screen or Full record gate.
+
+The page fits its pane: beside the waveform on the panel the eye has the charts under it and one line of key figures
+(eye height and width, TIE rms, TJ at the BER) between them; maximised it shows the eye figures and jitter tables too.
+On an external display it looks like the panel: the eye on top across the whole width, the four charts in one row
+under it, and the figure and jitter tables side by side at the bottom (every row on a Full HD monitor, fewer on a
+smaller one).
 
 The same advanced settings are available through OOS SCPI. Values use seconds, hertz and fractional
 deviation (0.005 means 0.5%). Configure them together, then start generation and poll `:SIM:BUSY?`:

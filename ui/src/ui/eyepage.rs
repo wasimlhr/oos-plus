@@ -153,6 +153,8 @@ pub(super) struct Layout {
     pub jit: Rect,
     pub fig_rows: i32,
     pub jit_rows: i32,
+    /// one line of key figures between the eye and the charts of a narrow pane, which has no room for the tables
+    pub key: Rect,
 }
 
 pub(super) fn layout(a: Rect, fill: bool) -> Layout {
@@ -174,6 +176,7 @@ pub(super) fn layout(a: Rect, fill: bool) -> Layout {
             jit: empty,
             fig_rows: 0,
             jit_rows: 0,
+            key: empty,
         };
     }
     // Narrow side panes put the chart column under the eye.
@@ -187,6 +190,9 @@ pub(super) fn layout(a: Rect, fill: bool) -> Layout {
         |pct: i32, most: i32| if a.h < BOXES_MIN_H { 0 } else { ((a.h * pct / 100 - BOX_HEAD) / ROW).clamp(3, most) };
     let (fig_rows, jit_rows) = (rows(28, 8), rows(42, 16));
     let box_h = |r: i32| if r == 0 { 0 } else { BOX_HEAD + r * ROW };
+    if let Some(l) = layout_tall(a, box_h) {
+        return l;
+    }
     let (fh, jh) = (box_h(fig_rows), box_h(jit_rows));
     let fig = Rect::new(a.x, bottom - fh, lw, fh);
     let jit = Rect::new(rx, bottom - jh, rw, jh);
@@ -216,7 +222,73 @@ pub(super) fn layout(a: Rect, fill: bool) -> Layout {
             (c.h - CHART_TITLE - CHART_FOOT).max(1),
         )
     });
-    Layout { eye, plot, head, charts, plots, fig, jit, fig_rows, jit_rows }
+    Layout { eye, plot, head, charts, plots, fig, jit, fig_rows, jit_rows, key: Rect::new(a.x, bottom, 0, 0) }
+}
+
+/// Rows of the tables of a tall pane: every figure of the eye and of the jitter breakdown.
+const TALL_FIG_ROWS: i32 = 7;
+const TALL_JIT_ROWS: i32 = 16;
+/// Height from which a pane has the eye on top: more than any pane of the panel.
+const TALL_MIN_H: i32 = 540;
+
+/// A large pane (an external display): as on the panel, the eye is on top across the whole width, the four charts
+/// are one row under it, and both tables stand side by side at the bottom, with every row where the pane is tall
+/// enough. None on a pane no taller than the panel's (which keeps the eye beside the charts) or when the eye would get
+/// less than 35 % of the height.
+fn layout_tall(a: Rect, box_h: impl Fn(i32) -> i32) -> Option<Layout> {
+    if a.h < TALL_MIN_H {
+        return None;
+    }
+    let th = box_h(TALL_JIT_ROWS).min(a.h * 30 / 100);
+    let jit_rows = (th - BOX_HEAD) / ROW;
+    let ch = (a.h / 5).clamp(120, 220);
+    let eye_h = a.h - th - ch - 2 * GAP;
+    if jit_rows < 5 || eye_h < a.h * 35 / 100 {
+        return None;
+    }
+    let eye = Rect::new(a.x, a.y, a.w, eye_h);
+    let plot = Rect::new(
+        eye.x + EYE_GUTTER,
+        eye.y + EYE_TITLE,
+        eye.w - EYE_GUTTER - 10 - (TAB_W - 4),
+        eye.h - EYE_TITLE - EYE_FOOT,
+    );
+    let gy = eye.y + eye.h + GAP;
+    let cw = (a.w - 3 * GAP) / 4;
+    let charts: [Rect; 4] = std::array::from_fn(|k| {
+        let x = a.x + k as i32 * (cw + GAP);
+        Rect::new(x, gy, if k == 3 { a.x + a.w - x } else { cw }, ch)
+    });
+    let plots = charts.map(|c| {
+        Rect::new(
+            c.x + CHART_GUTTER,
+            c.y + CHART_TITLE,
+            c.w - CHART_GUTTER - 10,
+            (c.h - CHART_TITLE - CHART_FOOT).max(1),
+        )
+    });
+    let ty = gy + ch + GAP;
+    // the eye figures have three groups of columns, the jitter breakdown two: about 500 and 300 pixels at the least
+    let fw = (a.w * 55 / 100).max(500).min(a.w - 300 - GAP);
+    let fig = Rect::new(a.x, ty, fw, a.y + a.h - ty);
+    let jit = Rect::new(a.x + fw + GAP, ty, a.w - fw - GAP, a.y + a.h - ty);
+    Some(Layout {
+        eye,
+        plot,
+        head: Rect::new(a.x, a.y, 0, 0),
+        charts,
+        plots,
+        fig,
+        jit,
+        fig_rows: TALL_FIG_ROWS.min(jit_rows),
+        jit_rows,
+        key: Rect::new(a.x, a.y + a.h, 0, 0),
+    })
+}
+
+/// The charts stand under the eye (a narrow pane, a large one), not in a column beside it.
+fn charts_below(l: &Layout) -> bool {
+    l.charts[0].y > l.eye.y
 }
 
 /// `open` is how far the right column is in: 1 is `layout`, 0 has slid it off the right edge and given its room to the eye.
@@ -226,11 +298,12 @@ fn placed(a: Rect, open: f32) -> Layout {
     if open >= 0.999 {
         return home;
     }
-    if a.w < 700 {
-        // In a narrow side pane the charts are below the eye. Slide them out sideways,
-        // and return their vertical space to the eye instead of widening an already full-width eye.
+    if charts_below(&home) {
+        // When the charts are below the eye, slide them out sideways
+        // and return their height to the eye instead of widening an already full-width eye.
         let shift = ((1.0 - open) * a.w as f32).round() as i32;
-        let grow = ((1.0 - open) * (a.y + a.h - home.eye.y - home.eye.h).max(0) as f32).round() as i32;
+        let below = home.charts.iter().map(|c| c.y + c.h).max().unwrap_or(home.eye.y + home.eye.h);
+        let grow = ((1.0 - open) * (below - home.eye.y - home.eye.h).max(0) as f32).round() as i32;
         let slide = |r: Rect| Rect::new(r.x + shift, r.y, r.w, r.h);
         return Layout {
             eye: Rect::new(home.eye.x, home.eye.y, home.eye.w, home.eye.h + grow),
@@ -238,6 +311,7 @@ fn placed(a: Rect, open: f32) -> Layout {
             head: slide(home.head),
             charts: home.charts.map(slide),
             plots: home.plots.map(slide),
+            key: slide(home.key),
             ..home
         };
     }
@@ -257,6 +331,7 @@ fn placed(a: Rect, open: f32) -> Layout {
         jit: slide(home.jit),
         fig_rows: home.fig_rows,
         jit_rows: home.jit_rows,
+        key: home.key,
     }
 }
 
@@ -267,7 +342,8 @@ fn charts_shown(l: &Layout, big: Option<u8>) -> ([Rect; 4], [Rect; 4]) {
     if let Some(k) = big {
         let k = (k as usize).min(3);
         let (x0, y0) = (l.charts[0].x, l.charts[0].y);
-        let (x1, y1) = (l.charts[1].x + l.charts[1].w, l.charts[2].y + l.charts[2].h);
+        let x1 = l.charts.iter().map(|c| c.x + c.w).max().unwrap_or(x0);
+        let y1 = l.charts.iter().map(|c| c.y + c.h).max().unwrap_or(y0);
         charts[k] = Rect::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1));
         plots[k] = Rect::new(
             charts[k].x + CHART_GUTTER,
@@ -283,26 +359,32 @@ fn charts_shown(l: &Layout, big: Option<u8>) -> ([Rect; 4], [Rect; 4]) {
 fn eye_tab_at(a: Rect, l: &Layout) -> Rect {
     let edge = l.eye.x + l.eye.w;
     let x = (edge - TAB_W).clamp(a.x, (a.x + a.w - TAB_W).max(a.x));
-    let (y0, y1) = (l.charts[0].y, l.charts[2].y + l.charts[2].h);
-    // a narrow pane keeps the charts under the eye: the tab sits in the right margin of the eye, not over a chart
-    let mid = if a.w < 700 { l.eye.y + (l.eye.h - TAB_H) / 2 } else { y0 + (y1 - y0 - TAB_H) / 2 };
+    let (y0, y1) = (l.charts[0].y, l.charts.iter().map(|c| c.y + c.h).max().unwrap_or(l.charts[0].y));
+    // with the charts under the eye the tab sits in the right margin of the eye, not over a chart
+    let mid = if charts_below(l) { l.eye.y + (l.eye.h - TAB_H) / 2 } else { y0 + (y1 - y0 - TAB_H) / 2 };
     let y = mid.clamp(a.y + HEAD_H, (a.y + a.h - TAB_H).max(a.y + HEAD_H));
     Rect::new(x, y, TAB_W, TAB_H)
 }
 
-/// Eye across the pane, charts in a block under it. The figure tables stay on the wide page.
+/// Height of the line of key figures of a narrow pane.
+const KEY_H: i32 = 20;
+
+/// Eye across the pane, a line of key figures and the charts in a block under it. The figure tables stay on the wide
+/// page.
 fn layout_stacked(a: Rect) -> Layout {
     let bottom = a.y + a.h;
     let charts_on = a.w >= 280 && a.h >= 240;
     let ch = if charts_on { (a.h * 42 / 100).clamp(120, 200) } else { 0 };
-    let eye = Rect::new(a.x, a.y, a.w, (a.h - ch - if ch > 0 { GAP } else { 0 }).max(1));
+    let key_h = if charts_on { KEY_H } else { 0 };
+    let eye = Rect::new(a.x, a.y, a.w, (a.h - ch - key_h - if ch > 0 { GAP } else { 0 }).max(1));
+    let key = Rect::new(a.x, eye.y + eye.h, a.w, key_h);
     let plot = Rect::new(
         eye.x + EYE_GUTTER,
         eye.y + EYE_TITLE,
         (eye.w - EYE_GUTTER - 10 - if charts_on { TAB_W - 4 } else { 0 }).max(1),
         (eye.h - EYE_TITLE - EYE_FOOT).max(1),
     );
-    let gy = eye.y + eye.h + if ch > 0 { GAP } else { 0 };
+    let gy = key.y + key.h + if ch > 0 { GAP } else { 0 };
     let (cw, rh) = if ch > 0 { ((a.w - GAP) / 2, (ch - GAP) / 2) } else { (0, 0) };
     let cell = |c: i32, r: i32| {
         if ch == 0 {
@@ -335,6 +417,7 @@ fn layout_stacked(a: Rect) -> Layout {
         jit: Rect::new(a.x, bottom, 0, 0),
         fig_rows: 0,
         jit_rows: 0,
+        key,
     }
 }
 

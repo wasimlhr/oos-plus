@@ -831,3 +831,91 @@ fn the_rate_of_a_burst_in_a_long_idle_record_is_read_from_the_burst() {
     let found = super::automatic::probe_rate(&v, dt).expect("a rate");
     assert!((found / rate - 1.0).abs() < 0.05, "{found}");
 }
+
+/// A large pane (an external display) looks like the panel: the eye on top across the whole width, the four charts one
+/// row under it, and both tables side by side at the bottom with all their rows.
+#[test]
+fn a_large_pane_has_the_eye_on_top_and_every_row_of_the_tables() {
+    let a = Rect::new(0, 66, 1300, 968);
+    let l = layout(a, false);
+    assert_eq!((l.eye.x, l.eye.y, l.eye.w), (a.x, a.y, a.w));
+    assert!(l.eye.h >= a.h * 35 / 100, "{:?}", l.eye);
+    assert!(l.charts.iter().all(|c| c.y == l.eye.y + l.eye.h + GAP && c.h == l.charts[0].h), "{:?}", l.charts);
+    assert!(l.charts.windows(2).all(|p| p[1].x == p[0].x + p[0].w + GAP), "{:?}", l.charts);
+    assert_eq!((l.charts[0].x, l.charts[3].x + l.charts[3].w), (a.x, a.x + a.w));
+    assert_eq!((l.fig_rows, l.jit_rows), (TALL_FIG_ROWS, TALL_JIT_ROWS));
+    assert_eq!((l.fig.y, l.jit.y), (l.charts[0].y + l.charts[0].h + GAP, l.fig.y));
+    assert_eq!((l.fig.x, l.jit.x + l.jit.w, l.jit.y + l.jit.h), (a.x, a.x + a.w, a.y + a.h));
+    assert!(l.jit.h >= BOX_HEAD + TALL_JIT_ROWS * ROW);
+    // hiding the charts gives their height to the eye; an open plot takes the whole row
+    let hidden = placed(a, 0.0);
+    assert_eq!(hidden.eye.h, l.charts[0].y + l.charts[0].h - l.eye.y);
+    assert!(hidden.charts.iter().all(|c| c.x >= a.x + a.w));
+    let (charts, _) = charts_shown(&l, Some(2));
+    assert_eq!((charts[2].x, charts[2].w), (a.x, a.w));
+    // a full view on a 1920 x 1080 or 1280 x 720 monitor has the eye on top too, with fewer rows on the smaller one
+    for (w, h) in [(1920, 930), (1280, 570)] {
+        let l = layout(Rect::new(0, 66, w, h), false);
+        assert_eq!((l.eye.w, l.charts[0].y), (w, l.eye.y + l.eye.h + GAP), "{}x{}", w, h);
+        assert!(l.jit_rows >= 5 && l.fig_rows >= 5, "{}x{}: {} {}", w, h, l.fig_rows, l.jit_rows);
+    }
+    // the eye pane beside the waveform on a Full HD monitor: the eye figures keep room for their three groups
+    let side = layout(Rect::new(1116, 66, 800, 870), false);
+    assert!(side.fig.w >= 490 && side.jit.w >= 300, "{:?} {:?}", side.fig, side.jit);
+    let panel = layout(Rect::new(0, 66, W, 488), false);
+    assert_ne!(panel.charts[3].x, panel.charts[2].x, "the panel keeps two charts a row");
+}
+
+/// A narrow pane has no room for the tables: one line of key figures stands between the eye and the charts, and
+/// goes with the charts when the column is hidden.
+#[test]
+fn a_narrow_pane_shows_the_key_figures_between_the_eye_and_the_charts() {
+    let a = Rect::new(0, 66, 690, 486);
+    let l = layout(a, false);
+    assert_eq!((l.key.y, l.key.h, l.key.w), (l.eye.y + l.eye.h, KEY_H, a.w));
+    assert!(l.charts.iter().all(|c| c.y >= l.key.y + l.key.h + GAP));
+    assert!(placed(a, 0.0).key.x >= a.x + a.w);
+    let mut ui = page(CLEAN, 3);
+    let mut cv = Canvas::new(W, H);
+    ui.render(&mut cv);
+    assert!(ui.azr.page.eye_model.iter().any(|c| c.label == "Height" && c.kind == Kind::Model));
+}
+
+/// A rate found from the record follows the records: a set-up keeps "from record" but not the automatic setup, and a
+/// rate kept within 5 % of an old estimate showed 9.99 Mb/s for a 10.000 Mb/s signal on a unit.
+#[test]
+fn a_rate_from_the_record_follows_the_records() {
+    let mut ui = crate::ui::testkit::demo_ui();
+    ui.step(0.05);
+    ui.m.run = RunState::Stop;
+    ui.m.view = AView::Eye;
+    ui.m.eye_from_record = true;
+    ui.m.eye_rate = CLEAN.rate * 0.9989;
+    ui.azr.eye_auto.enabled = false;
+    ui.relayout();
+    let mut n = Noise(7);
+    for _ in 0..3 {
+        ui.last[0] = Some(record(CLEAN, &mut n));
+        ui.measure_last();
+        ui.analyzer_update();
+        ui.now += REFRESH;
+    }
+    assert!(ui.azr.eye_auto.enabled);
+    assert!((ui.m.eye_rate / CLEAN.rate - 1.0).abs() < 1e-4, "{}", ui.m.eye_rate);
+    assert_eq!(ui.azr.page.records, 3, "a new estimate of the rate does not restart the eye");
+}
+
+/// Records of another time base start the eye and its figures again: an eye kept across a change of the settings
+/// held the traces of the records around it.
+#[test]
+fn another_time_base_starts_the_eye_again() {
+    let mut ui = page(CLEAN, 3);
+    assert_eq!(ui.azr.page.records, 3);
+    ui.m.tscale += 1;
+    let mut n = Noise(9);
+    ui.last[0] = Some(record(CLEAN, &mut n));
+    ui.measure_last();
+    ui.analyzer_update();
+    assert_eq!(ui.azr.page.records, 1);
+    assert_eq!(ui.azr.eye.as_ref().map(|e| e.records), Some(1), "the raster holds only the new record");
+}

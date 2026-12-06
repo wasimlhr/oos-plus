@@ -82,6 +82,8 @@ pub struct State {
     pub eye_key: (u8, usize, u8, usize, u32, u32, u64, i32, i32),
     /// the ref record already folded in, so a second pass does not count it again
     pub eye_ref: Option<(usize, u64)>,
+    /// the acquisition the eye was folded from (`Ui::eye_acquisition`): another one starts the eye and its figures again
+    pub eye_acq: Option<[u64; 5]>,
     pub eye_sim_revision: Option<(usize, u64)>,
     pub eye_res: Option<(eye::EyeMeas, eye::Jitter, f64)>,
     pub page: super::eyepage::Page,
@@ -132,7 +134,7 @@ impl State {
             ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut o.$f);)* };
         }
         swap!(spec, spec_avg, wf, dist, peaks, spec_stop, spec_t, limit, limit_n, limit_over, limit_worst, eye,
-              eye_auto, eye_key, eye_ref, eye_sim_revision, eye_res, page, power, mag, mag_note, dq, mech, inv_note,
+              eye_auto, eye_key, eye_ref, eye_acq, eye_sim_revision, eye_res, page, power, mag, mag_note, dq, mech, inv_note,
               dpt, dpt_loss, dpt_note, dpt_t, dpt_v, dpt_i, dpt_g);
         self.monitor = Some(o);
     }
