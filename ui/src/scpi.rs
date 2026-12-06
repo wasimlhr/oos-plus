@@ -103,6 +103,11 @@ pub struct Program {
     commands: std::collections::VecDeque<(String, bool)>,
     out: Vec<u8>,
     waiting: Option<crate::ui::Operations>,
+    /// `waiting` is a `:WAVeform` query held for the whole record of a STOP (`Scpi::wave_waits`), not a `*OPC?`: it
+    /// answers nothing of its own when the wait ends, the query runs then
+    wave_wait: bool,
+    /// a client of its own connection, which can wait (raw TCP, HiSLIP, VXI-11); the immediate adapter cannot
+    pub(crate) deferred: bool,
     separator: u8,
     pub bytes: usize,
     /// A completed query may legitimately produce zero payload bytes.
@@ -121,7 +126,7 @@ impl Program {
             }
             commands.push_back((command, first));
         }
-        Self { commands, separator: b';', bytes: text.len(), ..Self::default() }
+        Self { commands, separator: b';', bytes: text.len(), deferred: true, ..Self::default() }
     }
     fn append(&mut self, reply: &[u8]) {
         if self.has_reply {
@@ -642,7 +647,7 @@ impl Scpi {
         cv: &Canvas,
         line: &str,
     ) -> Result<(Vec<u8>, bool), &'static str> {
-        let mut program = Program::new(line);
+        let mut program = Program { deferred: false, ..Program::new(line) };
         match self.poll_program(ui, cv, &mut program) {
             Some(response) => Ok((response, program.has_reply)),
             None => {
@@ -699,6 +704,8 @@ impl Scpi {
         if let Some(fence) = &program.waiting {
             match fence.state(ui) {
                 crate::ui::OperationState::Pending => return None,
+                // a held `:WAVeform` query runs now, whatever ended the wait; it says itself what it cannot read
+                _ if program.wave_wait => (program.waiting, program.wave_wait) = (None, false),
                 crate::ui::OperationState::Complete => {
                     program.waiting = None;
                     if !self.append_program_reply(program, b"1") {
@@ -733,6 +740,11 @@ impl Scpi {
                 if !self.append_program_reply(program, b"1") {
                     break;
                 }
+            } else if program.deferred && self.wave_waits(ui) && is_waveform(&command) {
+                // the stored record of a STOP still being read whole: the query waits for it, as after a `*OPC?`
+                program.commands.push_front((command, new_line));
+                (program.waiting, program.wave_wait) = (Some(ui.scpi_operations().stop_only()), true);
+                return None;
             } else if let Some(response) = self.exec(ui, cv, &command) {
                 if !self.append_program_reply(program, &response) {
                     break;
@@ -774,6 +786,12 @@ impl Scpi {
             self.push_err("-350,\"Queue overflow\"".into());
         }
     }
+}
+
+/// Whether `command` is one of the `:WAVeform` subsystem (`Scpi::wave_waits`).
+fn is_waveform(command: &str) -> bool {
+    let h = command.trim_start().trim_start_matches(':');
+    h.get(..3).is_some_and(|w| w.eq_ignore_ascii_case("WAV"))
 }
 
 /// IEEE 488.2 definite-length block: #9 + 9 digits + data.

@@ -92,7 +92,7 @@ Stored Run searches successive qualifying windows through the immutable record a
 
 ### Operation completion
 
-`*OPC?` fences the finite operation current at the barrier: Autoset, a submitted SIM generation, an armed Single, and a STOP of the hardware until its record is in place (the thread holds and its last record is taken; at most 3 s). After `:STOP` and `*OPC?` the preamble and the data describe the same record (#24). Continuous Run and background measurement/Math/decode/Eye calculations are not drained by OPC. Use their readiness/value interfaces separately. Operation completion is not a statement that a result is valid; inspect the error queue and trigger status.
+`*OPC?` fences the finite operation current at the barrier: Autoset, a submitted SIM generation, an armed Single, and a STOP of the hardware until its record is in place (the thread holds and its last record is taken, at most 3 s; then the whole stored record read again when the thread reads it, at most 10 s more). After `:STOP` and `*OPC?` the preamble and the data describe the same record (#24), and RAW reads every sample of it ([waveform](scpi/waveform.md)). Continuous Run and background measurement/Math/decode/Eye calculations are not drained by OPC. Use their readiness/value interfaces separately. Operation completion is not a statement that a result is valid; inspect the error queue and trigger status.
 
 Raw TCP and HiSLIP retain a bounded per-client continuation while waiting, allowing UI progress and other clients. Commands after the barrier execute after it completes; earlier writes are not repeated. A Single with no matching event can wait indefinitely, so choose a client timeout appropriate to the test. Cancellation/rearming invalidates the old operation rather than silently waiting on a newer arm. See the interpreter's cancellation errors in `:SYST:ERR?`.
 
@@ -226,7 +226,7 @@ a command does not take is refused with `-224`. The memory depth
 | Command | Meaning |
 | --- | --- |
 | `:WAVeform:SOURce[?]` | Select `CHANn|Rn` for transfer; does not select the acquisition trigger. |
-| `:WAVeform:MODE[?]` | `NORMal|MAXimum|RAW`. MAX uses the CH screen while running and native memory while stopped. |
+| `:WAVeform:MODE[?]` | `NORMal|MAXimum|RAW`. MAX uses the CH screen while running and native memory while stopped. RAW while stopped is the whole stored record or -221 with 0 points ([waveform](scpi/waveform.md)). |
 | `:WAVeform:FORMat[?]` | `BYTE|WORD|ASCii`. Invalid formats are rejected without changing the selection. |
 | `:WAVeform:STARt[?]` / `:STOP[?]` | One-based inclusive transfer page; default start 1, stop through the last available point. Setting either keeps start <= stop. |
 | `:WAVeform:POINts[?]` | Query actual points in the page; set the requested count starting at STARt. Pages clip at the available data boundary. |
@@ -234,7 +234,7 @@ a command does not take is refused with `-224`. The memory depth
 | `:WAVeform:DATA?` | IEEE definite-length binary block; ASCII format also uses a block. |
 | `:DISPlay:DATA? [BMP|PNG]` | IEEE block containing a screenshot; default 24-bit BMP. |
 
-For CH inputs, NORM reads the interpolated display record, after a STOP also when the view of a deep record is drawn from the stored record read again while the raw frame of the STOP stays the record measured; RAW uses retained native acquisition memory when available, including points outside the screen. If no native record exists, it falls back to the available processed record. References use their native arrays in all three modes, restricted by the chosen transfer page. Do not assume `:ACQ:SRAT?` describes a reference: read its preamble. RAW is permitted while running in OOS; stock Rigol stop-only transfer assumptions differ. Multiple queries while running can observe different accepted captures; Stop first when metadata and data must match.
+For CH inputs, NORM reads the interpolated display record, after a STOP also when the view of a deep record is drawn from the stored record read again while the raw frame of the STOP stays the record measured; RAW uses retained native acquisition memory when available, including points outside the screen. Stopped, RAW is the whole stored record of the hardware or nothing: a STOP reads it again, `:WAVeform` queries of the memory wait for it, and when only a part of the memory is kept POINts answers 0 and DATA/PREamble queue -221 (MAX reads that part). If no native record exists (demo, replay), it falls back to the available processed record. References use their native arrays in all three modes, restricted by the chosen transfer page. Do not assume `:ACQ:SRAT?` describes a reference: read its preamble. RAW is permitted while running in OOS; stock Rigol stop-only transfer assumptions differ. Multiple queries while running can observe different accepted captures; Stop first when metadata and data must match.
 
 Preamble fields:
 

@@ -223,6 +223,10 @@ pub(super) struct Stop {
     pub final_req: u64,
     /// waiting for the final frame: until when (`STOP_FINAL_WAIT`)
     pub final_until: Option<f64>,
+    /// after the final frame, waiting for the whole stored record the thread reads again (`Shared::stop_whole`): until
+    /// when (`STOP_WHOLE_WAIT`). The STOP's `*OPC?` is answered when it is in place, so that a RAW read after it gets
+    /// every native sample, not the window or the pairs of the live read
+    pub whole_until: Option<f64>,
     /// the software trigger of the record shown at the stop (s from the hardware trigger point), kept for the
     /// records read again
     pub ti_off: Option<f64>,
@@ -411,9 +415,10 @@ impl Ui {
             // only an answered request is a STOP in place: after the time limit a `*OPC?` waiting for it is cancelled
             // (-410), not told `1` about a record the thread did not confirm
             if self.m.run == RunState::Stop && final_done {
-                self.scpi_finish_operation(OperationToken::Stop(self.stop.final_req));
+                self.stop_whole_begin();
             }
         }
+        self.stop_whole_tick();
         if self.m.run == RunState::Stop {
             if !self.record_mode() {
                 self.m.status = TrigStatus::Stop;
@@ -509,6 +514,8 @@ impl Ui {
             // the final-frame request of the next STOP, counted here so that a `*OPC?` taken with the STOP, before
             // this step sees it, waits for it (`OperationToken::Stop`)
             self.stop.final_req += 1;
+            // a STOP still waiting for its whole record is over: a `*OPC?` waiting for it is cancelled
+            self.stop.whole_until = None;
         }
         if running && !self.seen.running && self.m.segments > 0 {
             self.seg.n = 0;
@@ -526,7 +533,7 @@ impl Ui {
             if self.stop_wants_final() {
                 self.stop.final_until = Some(self.now + STOP_FINAL_WAIT);
             } else {
-                self.scpi_finish_operation(OperationToken::Stop(self.stop.final_req));
+                self.stop_whole_begin();
             }
         }
         // held while stopped, unless the screen still waits for a first record (a source started in STOP, as the
@@ -1308,15 +1315,51 @@ impl Ui {
         (self.m.trig_type == TrigType::Bus && self.m.trig_mode != TrigMode::Auto) || zones
     }
 
-    fn stop_replay(&mut self) {
-        let ok = self.src.is_hw()
+    /// Whether the records after a STOP are read again from the stored record (`stop_replay`).
+    fn stop_replay_ok(&self) -> bool {
+        self.src.is_hw()
             && board().slow_mode(&self.m) == crate::board::Slow::Off
             && !self.m.la_on()
             && self.m.segments == 0
             && self.history.pos.is_none()
             && !self.records_refused()
             && !self.loaded_record
-            && self.last[0].as_ref().is_some_and(|r| r.raw.is_some());
+            && self.last[0].as_ref().is_some_and(|r| r.raw.is_some())
+    }
+
+    /// STOP, the final frame in place: from here the STOP waits for the whole stored record when the thread reads it
+    /// (`stop_whole_tick`).
+    fn stop_whole_begin(&mut self) {
+        self.stop.whole_until = Some(self.now + STOP_WHOLE_WAIT);
+        self.stop_whole_tick();
+    }
+
+    /// STOP: a whole record of every native sample is still to come from the thread (`Shared::stop_whole`): the views
+    /// are read again, the record of the STOP does not hold the whole acquisition yet, and the thread has said it reads
+    /// it (or has not said anything for this STOP yet).
+    pub(super) fn stop_whole_waits(&self) -> bool {
+        self.m.run == RunState::Stop
+            && self.stop_replay_ok()
+            // the record of the STOP, or before the views took it (`stop_replay`), the record it will be
+            && !self.stop.raw.as_ref().or(self.last[0].as_ref()).is_some_and(raw_whole)
+            && self.src.hw_stop_whole(self.stop.final_req) != Some(false)
+    }
+
+    /// STOP waiting for its whole record (`Stop::whole_until`): the STOP's operation ends when it is in place or none
+    /// comes; at the time limit the wait ends unanswered, and a `*OPC?` still waiting is cancelled (-410), as at the
+    /// final frame.
+    fn stop_whole_tick(&mut self) {
+        let Some(t) = self.stop.whole_until else { return };
+        if !self.stop_whole_waits() {
+            self.stop.whole_until = None;
+            self.scpi_finish_operation(OperationToken::Stop(self.stop.final_req));
+        } else if self.now > t {
+            self.stop.whole_until = None;
+        }
+    }
+
+    fn stop_replay(&mut self) {
+        let ok = self.stop_replay_ok();
         if !ok {
             self.src.hw_stop(None);
             self.stop.ti_off = None;

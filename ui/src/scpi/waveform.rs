@@ -37,9 +37,34 @@ impl Scpi {
         self.wav_mode == 2 || (self.wav_mode == 1 && ui.m.run == RunState::Stop)
     }
 
+    /// RAW while stopped, on a channel: why its record cannot be read whole (`Ui::raw_refusal`), None when it can.
+    pub(super) fn raw_refusal(&self, ui: &Ui) -> Option<String> {
+        match self.wav_src {
+            WaveId::Ch(c) if self.wav_math.is_none() && self.wav_mode == 2 && ui.m.run == RunState::Stop => {
+                ui.raw_refusal(c)
+            }
+            _ => None,
+        }
+    }
+
+    /// `raw_refusal`, queued as the error of the query that met it. True when the query reads nothing.
+    pub(super) fn raw_refused(&mut self, ui: &Ui) -> bool {
+        let Some(e) = self.raw_refusal(ui) else { return false };
+        self.push_err(e);
+        true
+    }
+
+    /// Whether a query of `:WAVeform` waits for the record of a STOP not in place yet (`Ui::stop_reading`):
+    /// a read of the stored record of a channel (RAW, or MAXimum while stopped). The record then does not change
+    /// between the pages of one stopped acquisition.
+    pub(crate) fn wave_waits(&self, ui: &Ui) -> bool {
+        matches!(self.wav_src, WaveId::Ch(_)) && self.wav_math.is_none() && self.wave_memory(ui) && ui.stop_reading()
+    }
+
     pub(super) fn wave_len(&self, ui: &Ui) -> u64 {
         if let Some(k) = self.wav_math { return ui.math_view(k).map_or(0, |(v, _, _)| v.len() as u64); }
         match self.wav_src {
+            WaveId::Ch(_) if self.raw_refusal(ui).is_some() => 0,
             WaveId::Ch(c) => ui.channel_points(c, self.wave_memory(ui)) as u64,
             WaveId::Ref(i) => ui.ref_info(i).map(|(n, _, _, _, _)| n as u64).unwrap_or(0),
         }
@@ -140,6 +165,9 @@ impl Scpi {
             1 => 2,
             _ => 14,
         };
+        if self.raw_refused(ui) {
+            return None;
+        }
         if self.page_count(ui).saturating_mul(width).saturating_add(11) > RESP_MAX as u64 {
             self.push_err("-223,\"Too much data; select a shorter waveform page\"".into());
             return None;

@@ -389,6 +389,9 @@ const LEVEL_LINE_S: f64 = 1.5;
 /// Longest wait of a STOP for the hardware's final frame (`Stop::final_until`): a batch in progress, its read and the
 /// raw read of the newest frame.
 const STOP_FINAL_WAIT: f64 = 3.0;
+/// After the final frame: how long the STOP waits for the whole stored record the thread reads again
+/// (`Stop::whole_until`); a `*OPC?` still waiting then is cancelled
+const STOP_WHOLE_WAIT: f64 = 10.0;
 /// LA words a history entry keeps: above this only the newest record has its LA (200 x 1 M words = 400 MB at most).
 const HISTORY_LA_WORDS: usize = 1_000_000;
 /// Segment counts of the segmented recording (0 = off); the menu offers those within the limit of the set-up

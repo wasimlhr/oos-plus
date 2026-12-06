@@ -689,6 +689,15 @@ impl Source {
         None
     }
 
+    /// Hardware source in STOP: whether the thread reads the whole stored record again for the STOP of the final-frame
+    /// request `req` (`board::Shared::stop_whole`); None while it has not said so yet, and for the other sources.
+    pub fn hw_stop_whole(&self, req: u64) -> Option<bool> {
+        match self {
+            Source::Hw { shared, .. } => hw(shared).stop_whole.filter(|(r, _)| *r == req).map(|(_, w)| w),
+            _ => None,
+        }
+    }
+
     /// Hardware source: every frame of a batch decoded again (the record path, which takes them one by one).
     pub fn hw_take_all(&mut self) {
         if let Source::Hw { shared, .. } = self {

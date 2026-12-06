@@ -127,6 +127,30 @@ Verified before the change on a DHO924S: a completed 10 M single acquisition exp
 Host regression: `stopped_native_keeps_full_record_at_every_zoom_and_bounds_all_channels`
 checks two-channel 10 M reads at wide and narrow views, the allocation bound, and the off path.
 
+### Waiting for it, and RAW without it
+
+The whole read comes some passes after the final frame, asynchronously: a client that queried right after a plain
+`:STOP` got the live frame (the screen window and its margin at short time bases, 20 704 points at 1 us/div; min/max
+pairs zoomed out, then the 3600 points of the screen record), and once the whole record (1 M points at 1 ms/div, not
+reproducible). Now:
+
+- The thread says, on every held pass, whether the views read the whole stored record again for this STOP
+  (`Shared::stop_whole`: the final-frame request and `bounded_stop_native` of the retained batch).
+- The STOP's operation (`OperationToken::Stop`, `*OPC?`) does not end at the final frame while that whole record is
+  still to come (`Stop::whole_until`, `Ui::stop_whole_tick`): it ends when the record of the STOP holds every point
+  of the memory (`raw_whole`), or the thread says none comes, or after `STOP_WHOLE_WAIT` = 10 s (a waiting `*OPC?`
+  is then cancelled, -410, as at the final frame). RUN cancels it.
+- A `:WAVeform` query of a channel's memory (RAW, or MAXimum while stopped) on a connection that can wait is held
+  until that operation has ended (`Scpi::wave_waits`), as after a `*OPC?`. The record then does not change between
+  the pages of one stopped acquisition: once in place it stays the record of the STOP until RUN or Clear.
+- RAW while stopped is the whole record or nothing (`Ui::raw_refusal`): a record of the STOP that holds only a part
+  of the memory (`Frame::acq` larger than its points, or min/max pairs) answers 0 points and queues -221 for
+  `:WAVeform:DATA?`, `:PREamble?` and `:POINts?`; while it is still being read, an immediate caller (HTTP) gets
+  -230. MAXimum reads what is kept. Sources without a deeper memory (demo, replay: `acq` 0) read as before.
+
+Host: `ui/src/scpi/tests/raw_stop.rs` (`raw_after_stop_waits_for_the_whole_record_and_reads_it`,
+`raw_after_stop_without_a_whole_record_says_so`).
+
 ## STOP/disarm correctness
 
 The software policies and verification limits for ring ownership, STOP confirmation and recovery, request identity,

@@ -447,7 +447,16 @@ impl<P: port::Port> Loop<P> {
         if !self.start_gate(hold, &req.asked, stamp) {
             return;
         }
-        let stop_view = lock(&self.out).stop_view;
+        // held: whether the views read the whole stored record again, said for this STOP (`Shared::stop_whole`)
+        let stop_view = {
+            let mut g = lock(&self.out);
+            if hold {
+                let whole = mode == Slow::Off
+                    && self.armed.retained.as_ref().is_some_and(|(b, p, _)| plan::bounded_stop_native(b, p));
+                g.stop_whole = Some((final_req, whole));
+            }
+            g.stop_view
+        };
         match stop_view {
             Some(v) if hold && mode == Slow::Off && self.armed.retained.is_some() => {
                 if let Err(e) = self.stop.view::<P>(v, io!(self, stamp), &self.armed, &mut self.lines, &mut self.cores)

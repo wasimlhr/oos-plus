@@ -232,6 +232,26 @@ impl Ui {
             .then(|| (v.as_slice(), raw.frame.dt, raw.t0 - raw.i0 as f64 * raw.frame.dt))
     }
 
+    /// Stopped, `:WAVeform:MODE RAW` on channel `c`: why its native record cannot be read as the whole acquisition, or
+    /// None when it can (or the source keeps no deeper record than the screen's). RAW is every native sample of the
+    /// memory or an error, never a window of it or the screen record in its place; MAXimum takes what there is.
+    pub(crate) fn raw_refusal(&self, c: usize) -> Option<String> {
+        if self.stop_reading() {
+            return Some("-230,\"Data corrupt or stale\" the whole record of the STOP is still being read; wait with *OPC?".into());
+        }
+        let rec = self.stop.raw.as_ref().filter(|_| self.history.pos.is_none()).or(self.last[0].as_ref())?;
+        let f = &rec.raw.as_ref()?.frame;
+        let n = f.ch.get(c).map_or(0, Vec::len);
+        if f.acq.1 == 0 || n == 0 || whole_frame(f) {
+            return None;
+        }
+        let held = if f.envelope { "min/max pairs".to_string() } else { format!("{} of its points", n) };
+        Some(format!(
+            "-221,\"Settings conflict\" the record of {} points was read as {}: RAW is the whole memory only for a              Normal acquisition up to 128 MiB of samples (MAXimum reads what is kept)",
+            f.acq.1, held
+        ))
+    }
+
     /// The first `max` samples of channel `c`'s native record and its dt, never the screen record (`:SYSTem:DEBug:CORes?`).
     pub fn channel_raw(&self, c: usize, max: usize) -> Option<(Vec<f32>, f64)> {
         let (v, dt, _) = self.native_view(c)?;

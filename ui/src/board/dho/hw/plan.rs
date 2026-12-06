@@ -474,8 +474,9 @@ fn widest_window(s: &Settings, p: &hz::Params, cap: i64) -> Option<(u32, i64)> {
 /// the trigger point `p.pre` at `p.rate`, so any part of it can be read, the trigger need not be in the window.
 /// The whole native record after STOP, always (no switch: verified on a DHO924S at 10 M and 25 M points). Only
 /// Normal acquisitions without logic channels, and only while the retained float samples stay within 128 MiB across
-/// all enabled channels; anything else keeps the bounded view read below.
-fn bounded_stop_native(b: &Settings, p: &hz::Params) -> bool {
+/// all enabled channels; anything else keeps the bounded view read below. The thread tells the UI which it is
+/// (`Shared::stop_whole`), so that a `*OPC?` after the STOP waits for the whole record.
+pub(super) fn bounded_stop_native(b: &Settings, p: &hz::Params) -> bool {
     b.la.is_none() && matches!(b.mode, oos_hal::dho::acq::Mode::Normal)
         && u64::from(p.memsel) * u64::from(p.ratio.max(1)) * 4 <= 128 * 1024 * 1024
 }

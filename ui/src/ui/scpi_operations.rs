@@ -55,6 +55,11 @@ pub(crate) struct Operations {
     stop: Option<u64>,
 }
 impl Operations {
+    /// The STOP of this fence alone: what a read of the stored record waits for (`Scpi::advance_program`).
+    pub(crate) fn stop_only(self) -> Self {
+        Self { auto: None, sim: None, single: None, ..self }
+    }
+
     pub(crate) fn state(&self, ui: &Ui) -> OperationState {
         use OperationState::*;
         if self.epoch != ui.workflow_epoch {
@@ -103,6 +108,12 @@ impl Ui {
     pub(crate) fn scpi_arm_operation(&mut self) {
         self.ops.arm_single();
     }
+    /// A STOP of the hardware whose record is not in place yet: the final frame, or the whole stored record read again
+    /// (`Stop::whole_until`). A read of the stored record waits for it (`Scpi::wave_waits`).
+    pub(crate) fn stop_reading(&self) -> bool {
+        self.scpi_operations().stop_only().state(self) == OperationState::Pending
+    }
+
     pub(crate) fn scpi_operations(&self) -> Operations {
         Operations {
             epoch: self.workflow_epoch,
@@ -110,10 +121,11 @@ impl Ui {
             sim: self.sim_operation(),
             single: (self.m.trig_mode == TrigMode::Single && self.m.run == RunState::Run)
                 .then(|| (self.ops.single, self.record_mode())),
-            // a STOP of the hardware not yet taken by the step, or waiting for its last record (`Stop::final_until`)
+            // a STOP of the hardware not yet taken by the step, waiting for its last record (`Stop::final_until`) or
+            // for the whole stored record read again (`Stop::whole_until`)
             stop: (self.src.is_hw()
                 && self.m.run == RunState::Stop
-                && (self.seen.running || self.stop.final_until.is_some()))
+                && (self.seen.running || self.stop.final_until.is_some() || self.stop.whole_until.is_some()))
             .then_some(self.stop.final_req),
         }
     }

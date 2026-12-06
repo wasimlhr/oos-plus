@@ -17,6 +17,7 @@ use crate::ui::testkit::{q as line, scpi_session as session};
 
 mod decode;
 mod measure;
+mod raw_stop;
 mod reference;
 mod settings;
 mod table;
