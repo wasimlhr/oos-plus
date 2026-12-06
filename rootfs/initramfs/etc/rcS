@@ -18,8 +18,9 @@ st ok Linux "$(uname -r)"
 if [ -x /bin/oos-update ]; then
 	/bin/oos-update boot >> /tmp/oos-update.log 2>&1
 	if [ "$?" = 10 ]; then
-		# The install was read back and OOS armed. Warm restart is opt-in until verified on hardware.
-		if [ "$(/bin/oos-conf update.warm_restart)" = on ]; then
+		# The install was read back and OOS armed: restart warm into the trial start, unless update.warm_restart = off
+		# (then the install kernel waits here for a power cycle, with nothing on the screen that says so)
+		if [ "$(/bin/oos-conf update.warm_restart)" != off ]; then
 			/bin/oos-data-close close >> /tmp/oos-update.log 2>&1
 			# Retry a failed orderly restart once without the orderly stop.
 			reboot >> /tmp/oos-update.log 2>&1 || reboot -f >> /tmp/oos-update.log 2>&1 || \

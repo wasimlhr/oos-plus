@@ -16,12 +16,13 @@ curl --data-binary @oos-<version>.oosupd http://<scope>:8080/update
 
 The scope first restarts into the new build by itself (kexec), and the new build installs itself from there;
 a capable candidate is first verified, written to the rollback slot and read back while recovery stays intact.
-Legacy whole-package handoffs write no image before the kexec restart. After a successful install, power-cycle
-into the trial start. Acquisition stays off in the install kernel. Automatic warm restart is host-tested, not yet
-verified on hardware, and off by default.
-Set `update.warm_restart = on` in `/oos/system.conf` to opt in. If the screen stays dark or shows a kernel
-panic during the kexec start, switch off at the mains, wait 30 seconds and switch on: the previous OOS build starts
-(stock in one-shot mode). Coming from 0.1.0, which installs directly: power-cycle after the install too.
+Legacy whole-package handoffs write no image before the kexec restart. After a successful install, the scope
+restarts warm by itself into the trial start (about a minute and a half from the upload to the confirmed start).
+Acquisition stays off in the install kernel. `update.warm_restart = off` in `/oos/system.conf` (and builds before
+20261206) stop there instead, with the kernel's text on the screen: power-cycle into the trial start. If the screen
+stays dark or shows a kernel panic during the kexec start, switch off at the mains, wait 30 seconds and switch on: the
+previous OOS build starts (stock in one-shot mode). Coming from 0.1.0, which installs directly: power-cycle after
+the install too.
 
 **From 0.1.6 or older, install 0.1.7 first** (its file is in the [0.1.7 release](https://github.com/dekajoule/oos/releases/tag/v0.1.7)), then the latest. From 0.1.8 on the image brings another device tree (the GPU and the video encoder on). 0.1.7 and later start such an image by kexec with its own tree before they install it; 0.1.6 cannot and refuses it. The USB stick ([[Installation]]) writes a version newer than the card's directly; for an older one see below.
 
