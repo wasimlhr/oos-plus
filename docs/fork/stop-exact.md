@@ -151,6 +151,12 @@ reproducible). Now:
 Host: `ui/src/scpi/tests/raw_stop.rs` (`raw_after_stop_waits_for_the_whole_record_and_reads_it`,
 `raw_after_stop_without_a_whole_record_says_so`).
 
+**Verified on the unit** (DHO924S, 2026-12-06, one channel, 25 M points, Normal, 1.25 GSa/s): at 1 us/div, 1 ms/div
+and 2 ms/div, `:STOP;*OPC?` answered after 1.0 to 1.2 s and `:WAVeform:POINts?` right after it was 25 000 000 in 9 of
+9 runs (before: 20 704, 3600, once 1 000 000); a plain `:STOP` with `:WAVeform:POINts?` right after it waited 1.0 to
+1.3 s and answered 25 000 000; seven pages read one after the other were byte for byte the record read in one block, at
+each of the three time bases. Four channels of 25 M (above 128 MiB): RAW answered 0 points and -221, MAXimum 3600.
+
 ## STOP/disarm correctness
 
 The software policies and verification limits for ring ownership, STOP confirmation and recovery, request identity,

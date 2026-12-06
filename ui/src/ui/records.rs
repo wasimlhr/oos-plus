@@ -237,7 +237,8 @@ impl Ui {
     /// memory or an error, never a window of it or the screen record in its place; MAXimum takes what there is.
     pub(crate) fn raw_refusal(&self, c: usize) -> Option<String> {
         if self.stop_reading() {
-            return Some("-230,\"Data corrupt or stale\" the whole record of the STOP is still being read; wait with *OPC?".into());
+            let e = "the whole record of the STOP is still being read; wait with *OPC?";
+            return Some(format!("-230,\"Data corrupt or stale\" {e}"));
         }
         let rec = self.stop.raw.as_ref().filter(|_| self.history.pos.is_none()).or(self.last[0].as_ref())?;
         let f = &rec.raw.as_ref()?.frame;
@@ -247,7 +248,8 @@ impl Ui {
         }
         let held = if f.envelope { "min/max pairs".to_string() } else { format!("{} of its points", n) };
         Some(format!(
-            "-221,\"Settings conflict\" the record of {} points was read as {}: RAW is the whole memory only for a              Normal acquisition up to 128 MiB of samples (MAXimum reads what is kept)",
+            "-221,\"Settings conflict\" the record of {} points was read as {}: RAW is the whole memory only for a \
+             Normal acquisition up to 128 MiB of samples (MAXimum reads what is kept)",
             f.acq.1, held
         ))
     }
