@@ -1206,14 +1206,14 @@ pub fn time_outside(a: &Analysis, mode: Outside) -> f64 {
     }
 }
 
-/// Unit interval from edge times alone. P = the shortest same-polarity period (edge to the edge two later); the mean
-/// of the edge intervals shorter than 0.75 P is the first guess u0. Each interval then counts as 1, 2 or 3 bits (below
+/// Unit interval from edge times alone. P = the shortest same-polarity period (edge to the edge two later, rising or
+/// falling); the mean of the edge intervals shorter than 0.75 P is the first guess u0. Each interval then counts as 1, 2 or 3 bits (below
 /// 1.5, 2.5, 3.5 u0; longer ones are left out), and the UI is the counted time over the counted bits.
 pub fn estimated_ui(t: &[f64]) -> f64 {
     if t.len() < 3 {
         return f64::NAN;
     }
-    let p = t.windows(3).step_by(2).map(|w| w[2] - w[0]).fold(f64::INFINITY, f64::min);
+    let p = t.windows(3).map(|w| w[2] - w[0]).fold(f64::INFINITY, f64::min);
     let d: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
     let u0 = mean(&d.iter().copied().filter(|&x| x < 0.75 * p).collect::<Vec<_>>());
     let (mut time, mut bits) = (0.0, 0.0);
