@@ -517,14 +517,18 @@ impl Ui {
             // a STOP still waiting for its whole record is over: a `*OPC?` waiting for it is cancelled
             self.stop.whole_until = None;
         }
-        if running && !self.seen.running && self.m.segments > 0 {
+        // segments switched on or set to another count while running start a new set too: the count of an earlier
+        // set would end this one at its first record
+        let new_count = std::mem::replace(&mut self.seg.set_for, self.m.segments) != self.m.segments;
+        if running && self.m.segments > 0 && (!self.seen.running || new_count) {
             self.seg.n = 0;
             self.history.recs.clear();
             self.history.pos = None;
+            self.seg.times.clear();
+            self.seg.sw_t0 = None;
             if hw_seg {
                 self.seg.run += 1;
                 (self.seg.pos, self.seg.view) = (None, None);
-                self.seg.times.clear();
             }
         }
         // STOP of a deep record on pairs with raw deep measurements: the hardware reads the newest frame raw and
@@ -984,6 +988,12 @@ impl Ui {
         self.counts.records += 1;
         if self.m.segments > 0 {
             self.seg.n += 1;
+            if !hw_seg {
+                // software segments: the time the record came in, since the first one (to the step of this loop)
+                let now = std::time::Instant::now();
+                let t0 = *self.seg.sw_t0.get_or_insert(now);
+                self.seg.times.push(Some(now.duration_since(t0).as_secs_f64()));
+            }
             // hardware segments end when the thread has read them all back (`seg_poll`)
             if !hw_seg && self.seg.n >= self.seg_count() {
                 if self.m.trig_mode == TrigMode::Single {

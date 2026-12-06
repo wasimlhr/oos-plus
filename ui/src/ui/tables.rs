@@ -310,7 +310,7 @@ impl Ui {
         self.close_menu();
     }
 
-    /// One row per hardware segment read back: time since the first trigger (NaN without a stamp), number, step.
+    /// One row per segment (hardware: read back; software: recorded): time since the first trigger (NaN without a stamp), number, step.
     fn segment_rows(&self) -> Vec<EventRow> {
         let t = &self.seg.times;
         (0..t.len())
@@ -602,7 +602,12 @@ impl Ui {
         } else if y >= r.y + self.head_h(r) {
             let i = self.table.top + ((y - r.y - self.head_h(r)) / ROW_H) as usize;
             if k == TableKind::Segments && i < rows.len() {
-                self.seg_show(i);
+                if self.seg_hw_on() {
+                    self.seg_show(i);
+                } else {
+                    // software segments are the history, one record per row
+                    self.history_show(i + 1);
+                }
             } else if let Some(t) =
                 events.as_ref().and_then(|events| events.get(i).copied()).or_else(|| rows.get(i).map(|event| event.t))
             {
