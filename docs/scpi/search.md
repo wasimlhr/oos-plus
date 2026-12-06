@@ -1,6 +1,6 @@
 # Search (mark events)
 
-Mark the events of a trigger-like condition and walk through them. The first set of a source, level or slope adds Search 1 like the Add rail does. Studio has up to three searches: `:SEARch<n>:...` with `<n>` 1 to 3 is Search n, and without a number the command is of Search 1 (`STATe` and `MODE` are the same with any number; `VALue` takes none). The first set of `:SEARch2:EDGE:SOURce` adds Search 2; `:SEARch2:EVENt` goes to an event of Search 2 and `:SEARch2:TABLe ON` shows its event list, and both make it the selected search of the screen; the other commands leave the screen's choice alone. A search of Studio is of one of seven types, `EDGE`, `PULSe`, `SLOPe`, `TIMeout`, `RUNT`, `WINDow` and `BUS`, with the settings the trigger has for that type under the same names (`:SEARch:PULSe:WHEN` as `:TRIGger:PULSe:WHEN`). A `BUS` search has no source and no levels: it marks the packets of the active decoder (the one the Decode menu edits, which must be on) that the bus trigger's condition accepts, at the end of each packet, found by the decoder's own `ModuleInfo::trigger_match` (a frame, an ID or address, data, an error); `:SEARch:BUS:WHEN` and `:SEARch:BUS:VALue` are `:TRIGger:BUS:WHEN` and `:TRIGger:BUS:VALue`. A search has one set of settings, as the trigger has: a set under a type makes the search of that type, a query answers the setting whatever the type is, and `:SEARch:MODE` changes the type alone. The events are found in the samples by the software trigger, with a hysteresis of a tenth of a division. The events of the decoders have their own commands in [decode](decode.md).
+Mark the events of a trigger-like condition and walk through them. The first set of a source, level or slope adds Search 1 like the Add rail does. Studio has up to three searches: `:SEARch<n>:...` with `<n>` 1 to 3 is Search n, and without a number the command is of Search 1 (`STATe` and `MODE` are the same with any number). The first set of `:SEARch2:EDGE:SOURce` adds Search 2; `:SEARch2:EVENt` goes to an event of Search 2 and `:SEARch2:TABLe ON` shows its event list, and both make it the selected search of the screen; the other commands leave the screen's choice alone. A search of Studio is of one of seven types, `EDGE`, `PULSe`, `SLOPe`, `TIMeout`, `RUNT`, `WINDow` and `BUS`, with the settings the trigger has for that type under the same names (`:SEARch:PULSe:WHEN` as `:TRIGger:PULSe:WHEN`). A `BUS` search has no source and no levels: it marks the packets of the active decoder (the one the Decode menu edits, which must be on) that the bus trigger's condition accepts, at the end of each packet, found by the decoder's own `ModuleInfo::trigger_match` (a frame, an ID or address, data, an error); `:SEARch:BUS:WHEN` and `:SEARch:BUS:VALue` are `:TRIGger:BUS:WHEN` and `:TRIGger:BUS:VALue`. A search has one set of settings, as the trigger has: a set under a type makes the search of that type, a query answers the setting whatever the type is, and `:SEARch:MODE` changes the type alone. The events are found in the samples by the software trigger, with a hysteresis of a tenth of a division. The events of the decoders have their own commands in [decode](decode.md).
 
 Menu location: Decode and bus > Mark events, Search (type, source, slope or polarity, levels, 50 %, time condition, from / to trigger, event, event list, save events, remove).
 
@@ -52,13 +52,32 @@ Part of the [SCPI reference](README.md).
 | `:SEARch:DISPlay` | Set / Query | The marks of the search are drawn (`1`) or hidden (`0`); a hidden search keeps its events, its count, its badge and its list | `1` | Search > Marks | name not verified against the DHO guide |
 | `:SEARch:COPY:TO` | Action | `TRIGger` `TRIGger`: copy the search to the trigger. | - | Decode and bus > To trigger | name not verified against the DHO guide |
 | `:SEARch:COPY:FROM` | Action | `TRIGger` `TRIGger`: copy the trigger to the search. | - | Decode and bus > From trigger | name not verified against the DHO guide |
-| `:SEARch:COUNt` | Query | Number of events in the record shown | `1` | - | name not verified against the DHO guide |
+| `:SEARch:COUNt` | Query | Number of events of the search in the newest record (see [What a search reads](#what-a-search-reads)); the number of rows `:SEARch:DATA?` answers for the same record | `1` | - | name not verified against the DHO guide |
 | `:SEARch:EVENt` | Set / Query | Go to event `1`..count (the view moves there); the query answers the current one | `1` | Decode and bus > Event | name not verified against the DHO guide |
 | `:SEARch:DATA` | Query | Rows `time,source #n,type,ok`, one per line, like `:DECode:EVENts?` | - | Decode and bus > Event list | name not verified against the DHO guide |
 | `:SEARch:TABLe` | Set / Query | `ON` / `1` shows the event list of the search on the screen (docked in Studio as `TABL`, see `:DOCK`), `OFF` / `0` closes it; the list is of the selected search. Without a search `ON` is refused | `0` | Search > Event list | fork command; name not verified against the DHO guide | Opens or closes the list of the events a search found (the event table) on the screen, beside the waveform. | `:SEARch:DATA`, `:TABLe:DATA`, `:DOCK:MOVE` |
 | `:SEARch:SAVE` | Action | Save the events as CSV (`events-*.csv` in the save folder) | - | Decode and bus > Save events | name not verified against the DHO guide |
 | `:SEARch:REMove` | Action | Remove the search (Search 1 without a number) | - | Decode and bus > Remove | name not verified against the DHO guide |
-| `:SEARch:VALue` | Query | Time of event `n` in seconds (`n` empty: the event last gone to) | - | - | fork command; name not verified against the DHO guide |
+| `:SEARch:VALue` | Query | Time of event `n` in seconds, relative to the trigger (`n` empty: the event last gone to); `9.9E37` while the record has no event | - | - | fork command; name not verified against the DHO guide |
+
+## What a search reads
+
+A search reads one record and finds its events once: `:SEARch:COUNt?`, `:SEARch:DATA?`, `:SEARch:EVENt` and
+`:SEARch:VALue?`, the marks and the event list all read that one list, so on the same record the count is the number of
+rows of `:SEARch:DATA?`.
+
+- **The span.** A search of a channel reads every sample of the frame behind the record when the scope has one with
+  single samples (not a min/max envelope, not roll or scan, not High res): that is the screen window with the margin the
+  scope reads, or, after Stop and for a deep record, the part of the record the scope read (`stop_plan`). The top bar of
+  Studio writes such a part as "24000 in 300 us", the event list as "24000 in 300 us of 800 us". Where the frame has
+  no single samples, the search reads the screen record, a few thousand points: at a slow time base that is a decimated
+  record and finds only the events that last longer than its step. The trigger's search (`:SEARch:STATe 1` without a
+  search of Studio) reads the same span as Studio's search. A search of a reference reads the whole reference; a `BUS`
+  search of Studio reads the packets of the decoder.
+- **Running.** While the scope runs a new record comes many times a second, and each query reads the newest one: a
+  `:SEARch:COUNt?` and the `:SEARch:DATA?` after it can be of two records, and the frames the scope reads alternate
+  between single samples and min/max envelopes, so the span (and with it the count) can change from one query to the
+  next. For numbers that belong together, `:STOP` first, or `:SINGle` and wait for it.
 
 ## Examples
 

@@ -282,8 +282,6 @@ pub struct Scpi {
     error_serial: u64,
     last_error: Option<String>,
     opc_events: Vec<crate::ui::Operations>,
-    /// The search event last jumped to, 1-based. 0 means none.
-    search_at: u32,
     /// The SCPI recorder while it is on (scpi/recorder.rs), and the lines of the recording before.
     rec: Option<Box<recorder::Recorder>>,
     rec_last: Vec<String>,
@@ -394,7 +392,6 @@ impl Scpi {
             wav_start: WAV_DEFAULT.3,
             wav_stop: WAV_DEFAULT.4,
             err: Vec::new(),
-            search_at: 0,
             event_status: 0,
             event_enable: 0,
             service_enable: 0,

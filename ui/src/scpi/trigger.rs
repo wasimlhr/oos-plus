@@ -6,7 +6,7 @@
 //! with `:RECord`, `:NAVigate` and `:SEARch`. Upstream OOS has none of these; they came from oos-plus's scpi.rs and
 //! are wired from `exec_cmd` (scpi/dispatch.rs). Each has its line in docs/scpi.md.
 
-use super::decode::{names_trigger, parse_proto, trig_token};
+use super::decode::{parse_proto, trig_token};
 use super::{e, kw, num, parse_bool, parse_ch, Scpi};
 use crate::model::*;
 use crate::ui::Ui;
@@ -953,83 +953,6 @@ impl Scpi {
         };
         ui.history_show(frame);
         ui.mark_changed();
-        None
-    }
-
-    /// Mark events of the trigger already set. The screen has no separate search type.
-    pub(super) fn search_cmd(&mut self, ui: &mut Ui, n: &[&str], query: bool, arg: &str) -> Option<Vec<u8>> {
-        let t = |s: &str| Some(s.as_bytes().to_vec());
-        let which = n.first().copied().unwrap_or("");
-        if n.len() != 1 {
-            self.push_err(format!("-113,\"Undefined header\" :SEARch:{}", n.join(":")));
-            return None;
-        }
-        if kw(which, "STATe") {
-            if query {
-                return t(if ui.search_on { "1" } else { "0" });
-            }
-            let Some(on) = parse_bool(arg) else {
-                self.push_err(format!("-224,\"Illegal parameter value\" {}", arg));
-                return None;
-            };
-            ui.search_on = on;
-            ui.mark_changed();
-            return None;
-        }
-        if kw(which, "COUNt") && query {
-            let n = if ui.search_on { ui.search_events().len() } else { 0 };
-            return t(&n.to_string());
-        }
-        if kw(which, "MODE") {
-            if query {
-                return t(&trig_token(ui));
-            }
-            if names_trigger(ui, arg) {
-                return None;
-            }
-            self.push_err("-224,\"Illegal parameter value\" search uses the trigger".into());
-            return None;
-        }
-        let events = if ui.search_on { ui.search_events() } else { Default::default() };
-        if kw(which, "EVENt") {
-            if query {
-                let shown = if events.is_empty() { "0".to_string() } else { self.search_at.to_string() };
-                return t(&shown);
-            }
-            if !ui.search_on {
-                self.push_err("-221,\"Settings conflict\" search is off".into());
-                return None;
-            }
-            let Some(k) = arg.trim().parse::<u32>().ok().map(|k| if k == 0 { 1 } else { k }) else {
-                self.push_err(format!("-224,\"Illegal parameter value\" {}", arg));
-                return None;
-            };
-            if k < 1 || k as usize > events.len() {
-                self.push_err(format!("-224,\"Illegal parameter value\" {}", arg));
-                return None;
-            }
-            if ui.m.run == RunState::Run {
-                self.push_err("-221,\"Settings conflict\" stop the scope".into());
-                return None;
-            }
-            ui.go_to_time(events[k as usize - 1]);
-            self.search_at = k;
-            ui.mark_changed();
-            return None;
-        }
-        if kw(which, "VALue") && query {
-            if !ui.search_on || events.is_empty() {
-                self.push_err("-221,\"Settings conflict\" no search events".into());
-                return t("9.9E37");
-            }
-            let k = if arg.trim().is_empty() { self.search_at } else { arg.trim().parse::<u32>().unwrap_or(0) };
-            if k < 1 || k as usize > events.len() {
-                self.push_err(format!("-224,\"Illegal parameter value\" {}", arg));
-                return t("9.9E37");
-            }
-            return t(&e(events[k as usize - 1]));
-        }
-        self.push_err(format!("-113,\"Undefined header\" :SEARch:{}", which));
         None
     }
 

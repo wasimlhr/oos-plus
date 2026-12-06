@@ -133,25 +133,6 @@ pub(super) fn trig_token(ui: &Ui) -> String {
     }
 }
 
-/// The search marks whatever trigger is already set. Only that name is legal.
-pub(super) fn names_trigger(ui: &Ui, arg: &str) -> bool {
-    match ui.m.trig_type {
-        TrigType::Edge => kw(arg, "EDGE"),
-        TrigType::Pulse => kw(arg, "PULSe"),
-        TrigType::Slope => kw(arg, "SLOPe"),
-        TrigType::Video => kw(arg, "VIDeo"),
-        TrigType::Pattern => kw(arg, "PATTern"),
-        TrigType::Duration => kw(arg, "DURation"),
-        TrigType::Timeout => kw(arg, "TIMeout"),
-        TrigType::Runt => kw(arg, "RUNT"),
-        TrigType::Window => kw(arg, "WINDow") || kw(arg, "WINDows"),
-        TrigType::Delay => kw(arg, "DELay"),
-        TrigType::SetupHold => kw(arg, "SETup") || kw(arg, "SHOLd"),
-        TrigType::NthEdge => kw(arg, "NEDGe"),
-        TrigType::Bus => parse_proto(arg) == Some(ui.m.dec_proto),
-    }
-}
-
 pub(super) fn parse_proto(arg: &str) -> Option<Proto> {
     let a = arg.trim();
     if kw(a, "PARallel") {

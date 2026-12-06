@@ -52,6 +52,7 @@ impl Ui {
             stop: acquire::Stop::default(),
             history: Default::default(),
             search_on: false,
+            search_cache: Default::default(),
             toast: None,
             dialog: None,
             sysinfo: sysinfo::Page::default(),

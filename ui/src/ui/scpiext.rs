@@ -152,7 +152,7 @@ pub(super) const T1: &[&str] = &[
     "SEARch:WINDow:SOURce", "SEARch:WINDow:POSition", "SEARch:WINDow:WHEN", "SEARch:WINDow:TIME", "SEARch:WINDow:TUPPer", "SEARch:WINDow:ALEVel", "SEARch:WINDow:BLEVel", "SEARch:DISPlay",
     "SEARch:BUS:WHEN", "SEARch:BUS:VALue",
     "SEARch:RUNT:SOURce", "SEARch:RUNT:POLarity", "SEARch:RUNT:WHEN", "SEARch:RUNT:WUPPer", "SEARch:RUNT:WLOWer", "SEARch:RUNT:ALEVel", "SEARch:RUNT:BLEVel",
-    "SEARch:COPY:TO", "SEARch:COPY:FROM", "SEARch:COUNt", "SEARch:EVENt", "SEARch:DATA", "SEARch:TABLe", "SEARch:SAVE", "SEARch:REMove",
+    "SEARch:COPY:TO", "SEARch:COPY:FROM", "SEARch:COUNt", "SEARch:EVENt", "SEARch:VALue", "SEARch:DATA", "SEARch:TABLe", "SEARch:SAVE", "SEARch:REMove",
 ];
 
 impl Ui {
@@ -384,6 +384,18 @@ impl Ui {
                 self.studio.search_at[self.studio.search_sel] = v - 1;
                 self.go_to_time(at);
                 DONE
+            }
+            // the time of event n, or of the event gone to last; 9.9E37 where there is none
+            "SEARch:VALue" => {
+                if !q { return Err(undefined(key)); }
+                let ev = self.search_events();
+                let at = self.studio.search_at[self.studio.search_sel].min(ev.len().saturating_sub(1)) + 1;
+                let k = if arg.trim().is_empty() { Some(at) } else { arg.trim().parse::<usize>().ok() };
+                match k.filter(|k| (1..=ev.len()).contains(k)) {
+                    Some(k) => t(en(ev[k - 1])),
+                    None if ev.is_empty() => t("9.9E37"),
+                    None => Err(bad(arg)),
+                }
             }
             "SEARch:DATA" => {
                 if !q { return Err(undefined(key)); }

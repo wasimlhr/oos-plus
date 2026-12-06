@@ -43,6 +43,8 @@ mod search_dense_tests;
 #[cfg(test)]
 mod search_several_tests;
 #[cfg(test)]
+mod search_record_tests;
+#[cfg(test)]
 mod search_types_tests;
 #[cfg(test)]
 mod search_zoom_tests;
@@ -1035,6 +1037,9 @@ pub struct Ui {
     history: records::History,
     /// mark all trigger events in the record (search)
     pub(crate) search_on: bool,
+    /// the events of the trigger search for the record they were found in (`search_events`): every query and every
+    /// picture of one record reads the same list
+    search_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<f64>>)>>,
     /// the measurements (oos-dsp) of the last record per channel and of each ref slot (analysis/measure.rs)
     measured: analysis::Measured,
     /// the measurements in the background (records.rs)

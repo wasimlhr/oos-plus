@@ -167,9 +167,6 @@ impl Scpi {
         if kw(n0, "TRIGger") && nodes.len() == 3 && kw(suffix(nodes[1]).0, "ZONE") {
             return self.trigger_zone(ui, suffix(nodes[1]).1, nodes[2], query, arg);
         }
-        if kw(n0, "SEARch") {
-            return self.search_cmd(ui, &nodes[1..], query, arg);
-        }
         if kw(n0, "RECord") {
             return self.record_cmd(ui, &nodes[1..], query, arg);
         }
