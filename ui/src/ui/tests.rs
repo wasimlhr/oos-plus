@@ -423,6 +423,17 @@ fn segmented_recording_stops_after_n_records() {
     ui.step(0.02);
     assert!(ui.seg.n <= 6 && ui.history.recs.len() == ui.seg.n);
     assert_eq!(ui.seg.times.len(), ui.seg.n);
+    // segments off, running, then on again (SCPI without a STOP between): a new set, not the end of the old one
+    for _ in 0..20 {
+        ui.step(0.02);
+    }
+    ui.m.segments = 0;
+    ui.m.run = RunState::Run;
+    ui.step(0.02);
+    ui.m.segments = 10;
+    ui.step(0.02);
+    assert_eq!(ui.m.run, RunState::Run, "the set of 10 ended at its first record");
+    assert!(ui.seg.n >= 1 && ui.seg.n < 10 && ui.seg.times.len() == ui.seg.n);
 }
 
 #[test]

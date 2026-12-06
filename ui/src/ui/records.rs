@@ -49,6 +49,8 @@ pub(super) struct Segments {
     pub pos: Option<usize>,
     pub times: Vec<Option<f64>>,
     pub sw_t0: Option<std::time::Instant>,
+    /// the segment count of the last step: another count (on from off too) while running starts a new set
+    pub set_for: usize,
 }
 
 impl Ui {

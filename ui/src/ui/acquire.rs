@@ -510,7 +510,10 @@ impl Ui {
             // this step sees it, waits for it (`OperationToken::Stop`)
             self.stop.final_req += 1;
         }
-        if running && !self.seen.running && self.m.segments > 0 {
+        // segments switched on or set to another count while running start a new set too: the count of an earlier
+        // set would end this one at its first record
+        let new_count = std::mem::replace(&mut self.seg.set_for, self.m.segments) != self.m.segments;
+        if running && self.m.segments > 0 && (!self.seen.running || new_count) {
             self.seg.n = 0;
             self.history.recs.clear();
             self.history.pos = None;
