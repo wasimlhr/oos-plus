@@ -38,7 +38,9 @@ pub(super) struct History {
 }
 
 /// Segmented recording (ADR 0062): the records since the acquisition started (in software); for hardware segments the
-/// recording number told to the thread, its state, the segment shown (browsing) and the trigger times read back.
+/// recording number told to the thread, its state, the segment shown (browsing). `times` are the trigger times read
+/// back from the FPGA with hardware segments, and with software segments the time each record came in, since the
+/// first one (`sw_t0`).
 #[derive(Default)]
 pub(super) struct Segments {
     pub n: usize,
@@ -46,6 +48,7 @@ pub(super) struct Segments {
     pub view: Option<crate::wave::SegView>,
     pub pos: Option<usize>,
     pub times: Vec<Option<f64>>,
+    pub sw_t0: Option<std::time::Instant>,
 }
 
 impl Ui {
@@ -348,7 +351,8 @@ impl Ui {
         s
     }
 
-    /// Hardware segments: the trigger times since the first trigger, comma separated, in seconds (9.9E37: no stamp).
+    /// The segment times, comma separated, in seconds (9.9E37: no stamp): with hardware segments the trigger times
+    /// since the first trigger, with software segments the time each record came in since the first one.
     pub fn seg_times_text(&self) -> String {
         self.seg
             .times
@@ -383,14 +387,9 @@ impl Ui {
             self.toast("History empty");
             return false;
         }
-        self.m.run = RunState::Stop;
         let cur = self.history.pos.unwrap_or(n - 1) as i32;
         let i = if d == 0 { n as i32 - 1 } else { (cur + d).clamp(0, n as i32 - 1) } as usize;
-        self.history.pos = Some(i);
-        self.last[0] = Some(self.history.recs[i].clone());
-        self.measure_last();
-        self.toast(&format!("History {}/{}", i + 1, n));
-        true
+        self.history_show(i + 1)
     }
 
     /// Recomputes the measurements of the record shown, and of every loaded ref, at once (a result from the

@@ -119,7 +119,7 @@ print(scope.query('*IDN?'))
 | `:ACQuire:AVERages[?]` | averaging count, rounded to the powers of two the menu offers |
 | `:ACQuire:AVERages:HARDware[?]` | OOS: averaging in the FPGA, `ON\|OFF` |
 | `:ACQuire:ULTRa:MAXFrame[?]` | segment count of UltraAcquire (not the stock capture rate) |
-| `:ACQuire:SEGMents[?] <n>\|OFF` | OOS: segmented recording; `:SEGMents:HARDware[?]`, `:SEGMents:INTerval[?] <s>`, `:SEGMents:TIMes?` (trigger times since the first segment, s) |
+| `:ACQuire:SEGMents[?] <n>\|OFF` | OOS: segmented recording; `:SEGMents:HARDware[?]`, `:SEGMents:INTerval[?] <s>`, `:SEGMents:TIMes?` (times since the first segment, s; software segments: when each record came in) |
 | `:ACQuire:CORes[?] MATCh\|RAW` | OOS: ADC cores matched in software, or the raw words (Acquire > ADC cores) |
 
 ## Channels, timebase and trigger

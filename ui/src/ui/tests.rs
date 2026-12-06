@@ -414,10 +414,15 @@ fn segmented_recording_stops_after_n_records() {
         ui.step(0.02);
     }
     assert_eq!((ui.m.run, ui.seg.n, ui.history.recs.len()), (RunState::Stop, 10, 10));
+    // every software segment has the time it came in, from 0 and never going back (`:ACQuire:SEGMents:TIMes?`)
+    let times: Vec<f64> = ui.seg_times_text().split(',').map(|x| x.parse().unwrap()).collect();
+    assert_eq!((times.len(), times[0]), (10, 0.0));
+    assert!(times.windows(2).all(|w| w[1] >= w[0]), "{:?}", times);
     // RUN again: a new set
     ui.key(key::RUNSTOP);
     ui.step(0.02);
     assert!(ui.seg.n <= 6 && ui.history.recs.len() == ui.seg.n);
+    assert_eq!(ui.seg.times.len(), ui.seg.n);
 }
 
 #[test]
