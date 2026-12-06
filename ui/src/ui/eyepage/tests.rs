@@ -916,4 +916,3 @@ fn another_time_base_starts_the_eye_again() {
     assert_eq!(ui.azr.page.records, 1);
     assert_eq!(ui.azr.eye.as_ref().map(|e| e.records), Some(1), "the raster holds only the new record");
 }
-
