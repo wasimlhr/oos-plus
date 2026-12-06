@@ -389,7 +389,7 @@ impl Ui {
         for (i, (head, cells)) in cols.iter().enumerate() {
             let x = r.x + 8 + i as i32 * cw;
             let tone = if *head == "Model" { MODELLED } else { LABEL };
-            let name = if i == 0 { format!("{}: {}", title, head) } else { head.to_string() };
+            let name = if i == 0 { box_heading(title, head, cw - 10, |t| f.sb.width(t)) } else { head.to_string() };
             cv.text(&f.sb, x, r.y + 15, &name, tone);
             if cells.is_empty() {
                 cv.text(&f.s, x, r.y + BOX_HEAD + 10, "no data yet", DIM);
@@ -411,4 +411,14 @@ impl Ui {
             }
         }
     }
+}
+
+/// The heading of the first column of a table, `title: head`, made shorter until it fits `room` pixels (`width`
+/// measures a text): the first word of the title, then the column's name alone.
+pub(super) fn box_heading(title: &str, head: &str, room: i32, width: impl Fn(&str) -> i32) -> String {
+    let short = title.split(' ').next().unwrap_or(title);
+    [format!("{}: {}", title, head), format!("{}: {}", short, head)]
+        .into_iter()
+        .find(|t| width(t) <= room)
+        .unwrap_or_else(|| head.to_string())
 }
