@@ -328,6 +328,18 @@ impl<P: port::Port> Loop<P> {
         }
     }
 
+    /// The view the UI shows in STOP; held, the thread also says for this STOP (`final_req`) whether the views read the
+    /// whole stored record again (`Shared::stop_whole`), so that a `*OPC?` after the STOP waits for it.
+    fn stop_view(&self, hold: bool, final_req: u64, mode: Slow) -> Option<(f64, f64)> {
+        let mut g = lock(&self.out);
+        if hold {
+            let whole = mode == Slow::Off
+                && self.armed.retained.as_ref().is_some_and(|(b, p, _)| plan::bounded_stop_native(b, p));
+            g.stop_whole = Some((final_req, whole));
+        }
+        g.stop_view
+    }
+
     /// One pass of the loop: the board readings, a self-calibration asked for, the generator, the UI's request, STOP,
     /// the configuration on a change, the side jobs, then roll and scan, the segments or a batch. A `return` ends the
     /// pass where the loop's `continue` did.
@@ -447,7 +459,7 @@ impl<P: port::Port> Loop<P> {
         if !self.start_gate(hold, &req.asked, stamp) {
             return;
         }
-        let stop_view = lock(&self.out).stop_view;
+        let stop_view = self.stop_view(hold, final_req, mode);
         match stop_view {
             Some(v) if hold && mode == Slow::Off && self.armed.retained.is_some() => {
                 if let Err(e) = self.stop.view::<P>(v, io!(self, stamp), &self.armed, &mut self.lines, &mut self.cores)

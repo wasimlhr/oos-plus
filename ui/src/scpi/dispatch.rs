@@ -874,6 +874,7 @@ impl Scpi {
             }
             if kw(n1, "POINts") {
                 if query {
+                    self.raw_refused(ui);
                     return Some(t(&self.page_count(ui).to_string()));
                 }
                 // Rigol: the count to read, starting at STARt. stop 0 still means "the rest" until this sets it.
@@ -885,6 +886,7 @@ impl Scpi {
                 return Some(None);
             }
             if kw(n1, "PREamble") && query {
+                self.raw_refused(ui);
                 return Some(t(&self.wave_preamble(ui)));
             }
             // the scaling fields of the preamble one by one, as the stock firmware has them

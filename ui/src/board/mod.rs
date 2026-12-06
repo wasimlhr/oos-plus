@@ -453,6 +453,10 @@ pub struct Shared {
     pub hold: bool,
     pub final_req: u64,
     pub final_ack: u64,
+    /// STOP: for the final-frame request `.0`, whether the thread reads the whole stored record again for the views
+    /// (`.1`, `hw::plan::stop_plan`), so that the record of the STOP becomes every native sample; None until a held
+    /// pass has said it (`Source::hw_stop_whole`)
+    pub stop_whole: Option<(u64, bool)>,
     /// the UI reads records the model does not tell the board about (protocol watch, XY): no live compression
     pub needs_raw: bool,
     /// raw reads of deep records for the measurements, as the UI wants them (deepmeas.rs; None: off)
