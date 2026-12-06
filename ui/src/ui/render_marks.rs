@@ -540,6 +540,14 @@ impl Ui {
         }
     }
 
+    /// The red note of the status line while channels clip (`channel_clipping`), naming them in order; None while none
+    /// does.
+    pub(super) fn clipping_note(&self) -> Option<String> {
+        let clip: Vec<String> =
+            (0..NCH).filter(|&c| self.channel_clipping(c)).map(|c| format!("CH{}", c + 1)).collect();
+        (!clip.is_empty()).then(|| format!("Clipping: {} \u{b7} raise V/div or move the trace", clip.join(" ")))
+    }
+
     /// Status line inside the top of the plot: touch lock, history position and search count on the left; a source that
     /// is not the live hardware on the right.
     pub(super) fn draw_info(&self, cv: &mut Canvas) {
@@ -567,11 +575,9 @@ impl Ui {
             backed_text(cv, &f.s, self.full_btn().0.x - 16 - word - f.s.width(src), y, src, DIM);
         }
         let mut x = g.x + 8;
-        // a channel at the end of the ADC range: said in red, first on the line
-        let clip = self.clipping_channels();
-        if !clip.is_empty() {
-            let names: Vec<String> = clip.iter().map(|c| format!("CH{}", c + 1)).collect();
-            x = backed_text(cv, &f.sb, x, y, &format!("Clipping: {} \u{b7} raise V/div or move the trace", names.join(" ")), RED) + 16;
+        // a channel at an end of the range its samples can read: said in red, first on the line
+        if let Some(note) = self.clipping_note() {
+            x = backed_text(cv, &f.sb, x, y, &note, RED) + 16;
         }
         if self.m.touch_lock {
             let hint = if self.m.layout == Layout::Studio { "Touch locked \u{b7} tap the gear to unlock" } else { "Touch locked \u{b7} tap Unlock" };

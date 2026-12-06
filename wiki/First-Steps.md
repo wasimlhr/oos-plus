@@ -172,6 +172,8 @@ grade, Dots, Grid, Grid bright., Grid frame, and Clear), **Screen** (HDMI, HDMI 
 size, and Studio's switches) and **Lower** (the pane under the plot and, while it is Trend, its two charts). Monitor
 view is there only with HDMI = Layout and two or more views.
 
+- **Display > Grid:** choose Full, Light or None. Changing only the grid preserves accumulated measurement statistics
+  and an armed Single capture.
 - **Display > Dots:** how the samples are drawn. Off (the default in oos-plus) joins them with lines; On draws a dot for
   every sample. Auto draws lines, and once the samples lie 8 pixels or more apart (the fast time bases, where the line between
   them is interpolated) marks the samples the scope really took over the line; in XY it draws dots. The idea of Auto

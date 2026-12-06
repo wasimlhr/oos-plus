@@ -348,13 +348,13 @@ fn install(a: &Args) {
     }
 }
 
-/// The oos-ui loop of rcS, started again after a kexec start that failed.
+/// The oos-ui loop of rcS, started again after a kexec start that failed. Its process name is not "oos-ui", which
+/// `ui_pid` follows.
 #[cfg(target_os = "linux")]
-const UI_LOOP: &str =
-    "while [ ! -e /tmp/oos-ui.off ]; do /bin/oos-ui $(cat /tmp/oos-ui.args) >> /tmp/oos-ui.log 2>&1; sleep 2; done";
+const UI_LOOP: &str = "/bin/oos-ui-loop";
 
 /// What was stopped for the kexec start, to put back after a failure.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 struct Quiet {
     links: Vec<String>,
     routes: Vec<String>,
@@ -429,19 +429,113 @@ fn board_quiesce() -> Result<bool, String> {
     Ok(true)
 }
 
+/// What the way back from a kexec start that did not jump does on the system: the unit's files and commands
+/// (`System`), a fake in `undo_tests.rs`.
+#[cfg(any(target_os = "linux", test))]
+trait Undo {
+    /// The loaded kernel forgotten.
+    fn unload(&self) -> Result<(), String>;
+    /// /oos writable again after it was closed for the jump (`reopen_data`).
+    fn reopen(&self) -> Result<(), String>;
+    /// The handoff cleared from the state, `event` its last event.
+    fn clear(&self, event: &str) -> Result<(), String>;
+    /// The display subsystem bound again.
+    fn bind_display(&self) -> Result<(), String>;
+    /// One `ip` command.
+    fn ip(&self, args: &[&str]) -> Result<(), String>;
+    /// `/tmp/oos-ui.off` removed (one that is gone already is no failure).
+    fn ui_marker(&self) -> Result<(), String>;
+    /// `UI_LOOP` started again, in a session of its own.
+    fn ui_loop(&self) -> Result<(), String>;
+}
+
+/// The way back, in this order: the loaded kernel forgotten, /oos writable again (`reopen`), the handoff cleared
+/// from the state with `event`, then what `stop` stopped (`stopped`): the display, every link, every route (a link
+/// that went down took its routes along), oos-ui's marker and its loop. Every step runs, also after one that failed;
+/// each failure goes to `report` with its step's name, and Err names them all (`kexec::undo`).
+#[cfg(any(target_os = "linux", test))]
+fn back(
+    u: &impl Undo,
+    event: &str,
+    reopen: bool,
+    stopped: Option<&Quiet>,
+    report: impl FnMut(&str),
+) -> Result<(), String> {
+    use kexec::undo::step;
+    let mut steps = vec![step("unload the kernel", || u.unload())];
+    if reopen {
+        steps.push(step("reopen /oos", || u.reopen()));
+    }
+    steps.push(step("clear the handoff", || u.clear(event)));
+    if let Some(q) = stopped {
+        if q.display {
+            steps.push(step("bind the display", || u.bind_display()));
+        }
+        for n in &q.links {
+            steps.push(step(format!("link {} up", n), move || u.ip(&["link", "set", "dev", n, "up"])));
+        }
+        for r in &q.routes {
+            steps.push(step(format!("route {}", r), move || {
+                let mut a = vec!["route", "replace"];
+                a.extend(r.split_whitespace());
+                u.ip(&a)
+            }));
+        }
+        steps.push(step("remove /tmp/oos-ui.off", || u.ui_marker()));
+        steps.push(step("start oos-ui-loop", || u.ui_loop()));
+    }
+    kexec::undo::run(steps, report)
+}
+
+/// The unit's side of `back`, under the update lock `lock`.
 #[cfg(target_os = "linux")]
-fn restore(q: &Quiet) {
-    if q.display {
-        let _ = std::fs::write(format!("{}/bind", DRM), "display-subsystem");
+struct System<'a> {
+    lock: &'a update::Lock,
+    state: &'a Path,
+}
+
+#[cfg(target_os = "linux")]
+impl Undo for System<'_> {
+    fn unload(&self) -> Result<(), String> {
+        kexec::unload()
     }
-    for n in &q.links {
-        let _ = std::process::Command::new("ip").args(["link", "set", "dev", n, "up"]).status();
+    fn reopen(&self) -> Result<(), String> {
+        reopen_data()
     }
-    // a link that went down took its routes along
-    for r in &q.routes {
-        let mut a = vec!["route", "replace"];
-        a.extend(r.split_whitespace());
-        let _ = std::process::Command::new("ip").args(&a).status();
+    fn clear(&self, event: &str) -> Result<(), String> {
+        update::kexec_refused(self.lock, self.state, event)
+    }
+    fn bind_display(&self) -> Result<(), String> {
+        std::fs::write(format!("{}/bind", DRM), "display-subsystem").map_err(|e| format!("{}/bind: {}", DRM, e))
+    }
+    fn ip(&self, args: &[&str]) -> Result<(), String> {
+        ran("ip", std::process::Command::new("ip").args(args).status())
+    }
+    fn ui_marker(&self) -> Result<(), String> {
+        match std::fs::remove_file("/tmp/oos-ui.off") {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("/tmp/oos-ui.off: {}", e)),
+            _ => Ok(()),
+        }
+    }
+    fn ui_loop(&self) -> Result<(), String> {
+        std::process::Command::new("setsid")
+            .arg(UI_LOOP)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(drop)
+            .map_err(|e| format!("setsid {}: {}", UI_LOOP, e))
+    }
+}
+
+/// A command's exit: Err with its status when it did not succeed or did not start.
+#[cfg(target_os = "linux")]
+fn ran(what: &str, s: std::io::Result<std::process::ExitStatus>) -> Result<(), String> {
+    match s {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{}: {}", what, s)),
+        Err(e) => Err(format!("{}: {}", what, e)),
     }
 }
 
@@ -450,30 +544,19 @@ fn restore(q: &Quiet) {
 fn start_kexec(sp: &Path, mut s: update::Staged, f: kexec::Flags) {
     let short = update::short(&s.build).to_string();
     let lock = s.lock.take().expect("an executable handoff retains the update lock");
+    let sys = System { lock: &lock, state: sp };
+    // the way back (`back`), its failures told one by one; the combined error, if any, for the notice
+    let undone = |event: &str, reopen: bool, stopped: Option<&Quiet>| match back(&sys, event, reopen, stopped, tell) {
+        Ok(()) => String::new(),
+        Err(e) => format!("; {}", e),
+    };
     // stopped: None before oos-ui and the devices were stopped
     let undo = |why: &str, stopped: Option<&Quiet>| -> ! {
-        let _ = kexec::unload();
-        if stopped.is_some() {
-            reopen_data();
-        }
-        let _ = update::kexec_refused(
-            &lock,
-            sp,
-            &format!("kexec start of build {} failed ({}): nothing installed", short, why),
-        );
-        if let Some(q) = stopped {
-            restore(q);
-            let _ = std::fs::remove_file("/tmp/oos-ui.off");
-            let _ = std::process::Command::new("setsid")
-                .args(["sh", "-c", UI_LOOP])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
-        }
+        let event = format!("kexec start of build {} failed ({}): nothing installed", short, why);
+        let failed = undone(&event, stopped.is_some(), stopped);
         notice(&format!(
-            "Update {}: the kexec start failed ({}); nothing installed, this build keeps running",
-            short, why
+            "Update {}: the kexec start failed ({}); nothing installed, this build keeps running{}",
+            short, why, failed
         ));
         std::process::exit(1)
     };
@@ -486,56 +569,86 @@ fn start_kexec(sp: &Path, mut s: update::Staged, f: kexec::Flags) {
         undo(&e, None);
     }
     drop(s);
-    tell(&format!("build {} loaded; restarting into it by kexec, where it installs itself", short));
-    // under the update lock: a write of the start-up watcher (a rollback, the persist arm) finishes first, then the
-    // watcher is stopped, so no card write runs into the restart
-    stop_watcher();
-    stop_ui();
-    let q = quiesce();
-    // the FPGA link down before the next kernel reloads the FPGA; a driver that stays loaded refuses the kexec start,
-    // and with the link half down this build cannot go on: it restarts warm, nothing installed
-    let released = match board_quiesce() {
-        Ok(released) => released,
-        Err(why) => {
-            let _ = kexec::unload();
-            let event = format!("kexec start of build {} refused ({}): nothing installed", short, why);
-            let _ = update::kexec_refused(&lock, sp, &event);
+    // the hardware watchdog from its kicker (`boot.watchdog = on`) before anything is stopped, pinged after each step
+    // and last right before the jump: a kicker that does not let go, or a failed first ping, refuses the start here
+    // with nothing changed; a later failed ping ends it like a failed jump
+    let mut steps = Start { short: short.clone(), stopped: None };
+    match kexec::watchdog::run(kexec::watchdog::System { signal }, &mut steps) {
+        kexec::watchdog::Back::Refused(e) => undo(&e, None),
+        // the FPGA link down before the next kernel reloads the FPGA; a driver that stays loaded refuses the kexec
+        // start, and with the link half down this build cannot go on: it restarts warm, nothing installed
+        kexec::watchdog::Back::Board(why) => {
+            let failed =
+                undone(&format!("kexec start of build {} refused ({}): nothing installed", short, why), false, None);
             drop(lock);
-            notice(&format!(
+            let said = format!(
                 "Update {}: the FPGA link could not be stopped for the kexec start ({}); nothing installed, restarting",
                 short, why
-            ));
-            restart()
+            );
+            let said = said + &failed;
+            notice(&said);
+            restart(&said)
         }
-    };
-    // The read-only lock descriptor keeps the staged slot protected across the remount and kexec start.
-    // the kernel does not sync or unmount on kexec: the stick unmounted, everything synced, /oos read only
-    match oos_hal::fsutil::data_close("close") {
-        Ok(l) => out!("{}", l),
-        Err(e) => {
-            unsafe { libc::sync() };
-            out!("warning: {}; synced", e);
+        kexec::watchdog::Back::Failed { why, released: false } => undo(&why, steps.stopped.as_ref()),
+        kexec::watchdog::Back::Failed { why: e, released: true } => {
+            // the FPGA link is down by now (`board_quiesce`): oos-ui cannot run on it again, a warm restart brings it
+            // back. /oos may have gone read only for the jump: writable again first, or the mark stays and the next
+            // start reports a hang
+            let failed =
+                undone(&format!("kexec start of build {} failed ({}): nothing installed", short, e), true, None);
+            let said =
+                format!("Update {}: the kexec start failed ({}); nothing installed, restarting{}", short, e, failed);
+            notice(&said);
+            restart(&said)
         }
     }
-    let e = kexec::start();
-    if !released {
-        undo(&e, Some(&q));
-    }
-    // the FPGA link is down by now (`board_quiesce`): oos-ui cannot run on it again, a warm restart brings it back.
-    // /oos went read only for the jump: writable again first, or the mark stays and the next start reports a hang
-    let _ = kexec::unload();
-    reopen_data();
-    let event = format!("kexec start of build {} failed ({}): nothing installed", short, e);
-    if let Err(c) = update::kexec_refused(&lock, sp, &event) {
-        out!("warning: {}", c);
-    }
-    notice(&format!("Update {}: the kexec start failed ({}); nothing installed, restarting", short, e));
-    restart()
 }
 
-/// Retry a failed orderly restart once with BusyBox's forced restart, as rcS does after an install.
+/// The steps of a kexec start on the unit (`kexec::watchdog::Steps`); `stopped`: what `stop` stopped, for the undo.
 #[cfg(target_os = "linux")]
-fn restart() -> ! {
+struct Start {
+    short: String,
+    stopped: Option<Quiet>,
+}
+
+#[cfg(target_os = "linux")]
+impl kexec::watchdog::Steps for Start {
+    fn stop(&mut self) {
+        tell(&format!("build {} loaded; restarting into it by kexec, where it installs itself", self.short));
+        // under the update lock: a write of the start-up watcher (a rollback, the persist arm) finishes first, then
+        // the watcher is stopped, so no card write runs into the restart
+        stop_watcher();
+        stop_ui();
+        self.stopped = Some(quiesce());
+    }
+
+    fn board(&mut self) -> Result<bool, String> {
+        board_quiesce()
+    }
+
+    fn close(&mut self) {
+        // The read-only lock descriptor keeps the staged slot protected across the remount and kexec start.
+        // the kernel does not sync or unmount on kexec: the stick unmounted, everything synced, /oos read only
+        match oos_hal::fsutil::data_close("close") {
+            Ok(l) => out!("{}", l),
+            Err(e) => {
+                unsafe { libc::sync() };
+                out!("warning: {}; synced", e);
+            }
+        }
+    }
+
+    // the watchdog's last ping after the jump's own sync, right before reboot(KEXEC): its age counts against the next
+    // kernel's takeover (budget.rs); a failed ping refuses the jump
+    fn jump(&mut self, last: impl FnOnce() -> Result<(), String>) -> String {
+        kexec::start(last)
+    }
+}
+
+/// Retry a failed orderly restart once with BusyBox's forced restart, as rcS does after an install. `said`: the
+/// notice so far, which a failed restart keeps (`restart_notice`).
+#[cfg(target_os = "linux")]
+fn restart(said: &str) -> ! {
     let reboot = |force: bool| {
         let mut c = std::process::Command::new("reboot");
         if force {
@@ -543,19 +656,29 @@ fn restart() -> ! {
         }
         c.status().is_ok_and(|s| s.success())
     };
-    if !reboot(false) && !reboot(true) {
-        notice("Update: warm restart failed; power-cycle the scope, acquisition stays off");
+    if let Some(n) = restart_notice(said, reboot) {
+        notice(&n);
     }
     std::process::exit(1)
 }
 
-/// /oos writable again after `data_close("close")`, by a remount when the reopen fails.
-#[cfg(target_os = "linux")]
-fn reopen_data() {
-    if let Err(e) = oos_hal::fsutil::data_close("reopen") {
-        out!("warning: {}", e);
-        let _ = std::process::Command::new("mount").args(["-o", "remount,rw", "/oos"]).status();
+/// `reboot(false)`, then `reboot(true)` when that failed; when both failed, the notice: `said` (with the undo steps
+/// that failed) and the request to power-cycle after it.
+#[cfg(any(target_os = "linux", test))]
+fn restart_notice(said: &str, mut reboot: impl FnMut(bool) -> bool) -> Option<String> {
+    if reboot(false) || reboot(true) {
+        return None;
     }
+    Some(format!("{}; warm restart failed: power-cycle the scope, acquisition stays off", said))
+}
+
+/// /oos writable again after `data_close("close")`, by a remount when the reopen fails; Err when both failed.
+#[cfg(target_os = "linux")]
+fn reopen_data() -> Result<(), String> {
+    let Err(e) = oos_hal::fsutil::data_close("reopen") else { return Ok(()) };
+    out!("warning: {}", e);
+    ran("mount -o remount,rw /oos", std::process::Command::new("mount").args(["-o", "remount,rw", "/oos"]).status())
+        .map_err(|m| format!("{}; {}", e, m))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -645,15 +768,41 @@ fn kexec_check(_: &Args) {
     die("kexec-check runs on the unit only");
 }
 
-/// oos-ui off for the kexec start: no restart, no transfer of the acquisition hardware in flight.
+/// The process name of `UI_LOOP` (and of its timer).
+#[cfg(target_os = "linux")]
+const UI_LOOP_NAME: &str = "oos-ui-loop";
+
+/// oos-ui and its loop off for the kexec start: no restart, no transfer of the acquisition hardware in flight. The
+/// loop is stopped too: one that waits before a slower restart has no oos-ui to stop, and would start one next to
+/// the loop that a failed kexec start launches again.
 #[cfg(target_os = "linux")]
 fn stop_ui() {
     let _ = std::fs::write("/tmp/oos-ui.off", "");
-    for i in 0..50 {
-        let Some(pid) = ui_pid(None) else { return };
-        unsafe { libc::kill(pid as i32, if i < 30 { libc::SIGTERM } else { libc::SIGKILL }) };
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    let find = || {
+        let mut pids = oos_hal::procs::pids_where(|p| oos_hal::procs::comm_is(p, UI_LOOP_NAME)).unwrap_or_default();
+        pids.extend(ui_pid(None));
+        pids
+    };
+    if !stop_all(find, signal, || std::thread::sleep(std::time::Duration::from_millis(100))) {
+        tell("oos-ui or oos-ui-loop still runs after 5 s");
     }
+}
+
+/// Signals every process `find` lists, TERM for 30 rounds of `pause`, then KILL, for at most 50 rounds. The loop ends
+/// on TERM at once in its wait before a start, and after oos-ui otherwise. True when `find` lists none any more.
+#[cfg(any(target_os = "linux", test))]
+fn stop_all(mut find: impl FnMut() -> Vec<u32>, mut kill: impl FnMut(u32, i32), mut pause: impl FnMut()) -> bool {
+    for i in 0..50 {
+        let pids = find();
+        if pids.is_empty() {
+            return true;
+        }
+        for pid in pids {
+            kill(pid, if i < 30 { libc::SIGTERM } else { libc::SIGKILL });
+        }
+        pause();
+    }
+    find().is_empty()
 }
 
 /// The start-up watcher (`oos-update watch`) of this start: stopped before a kexec start (called with the lock held).
@@ -666,9 +815,15 @@ fn stop_watcher() {
         let args: Vec<&[u8]> = cmd.split(|&b| b == 0).collect();
         let is_update = args.first().is_some_and(|a0| a0.ends_with(b"oos-update"));
         if is_update && args.get(1) == Some(&&b"watch"[..]) {
-            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            signal(pid, libc::SIGKILL);
         }
     }
+}
+
+/// Sends `sig` to `pid`; a process that is gone already is no error here.
+#[cfg(target_os = "linux")]
+fn signal(pid: u32, sig: i32) {
+    unsafe { libc::kill(pid as i32, sig) };
 }
 
 /// rcS, in the start by kexec: this kernel reached rcS and found the card and /oos. Now the package is installed for
@@ -1226,6 +1381,39 @@ mod compatibility_tests {
         assert_eq!(image_identity(&st, Slot, 200, Some([2; 32])), "build installed");
     }
 
+    // The loop waiting before a slower restart (no oos-ui) is stopped and gone before stop_ui returns, so the loop
+    // that a failed kexec start launches again is the only one
+    #[test]
+    fn a_loop_waiting_before_a_restart_is_stopped_before_the_marker_goes() {
+        use std::cell::RefCell;
+        const LOOP: u32 = 10;
+        const UI: u32 = 11;
+        for running in [vec![LOOP], vec![LOOP, UI], vec![UI]] {
+            let table = RefCell::new(running.clone());
+            let sent = RefCell::new(Vec::new());
+            let done = stop_all(
+                || table.borrow().clone(),
+                |pid, sig| {
+                    sent.borrow_mut().push((pid, sig));
+                    // oos-ui ends on TERM; a loop that runs oos-ui ends after it, one that waits ends at once
+                    let mut t = table.borrow_mut();
+                    if pid == UI || !t.contains(&UI) {
+                        t.retain(|&p| p != pid);
+                    }
+                },
+                || {},
+            );
+            assert!(done && table.borrow().is_empty(), "{:?}", running);
+            assert!(sent.borrow().iter().all(|&(_, sig)| sig == libc::SIGTERM));
+            assert!(running.iter().all(|p| sent.borrow().iter().any(|&(q, _)| q == *p)));
+        }
+        // one that ignores TERM gets KILL after 30 rounds; one that survives that is reported
+        let sent = RefCell::new(Vec::new());
+        assert!(!stop_all(|| vec![LOOP], |pid, sig| sent.borrow_mut().push((pid, sig)), || {}));
+        let sent = sent.into_inner();
+        assert_eq!((sent.len(), sent[29].1, sent[30].1), (50, libc::SIGTERM, libc::SIGKILL));
+    }
+
     #[test]
     fn legacy_board_scripts_choose_direct_install_without_quiescing() {
         let dir = std::env::temp_dir().join(format!("oos-quiesce-capability-{}", std::process::id()));
@@ -1250,3 +1438,6 @@ mod compatibility_tests {
 #[path = "oos-update/boot_tests.rs"]
 #[cfg(test)]
 mod boot_tests;
+#[path = "oos-update/undo_tests.rs"]
+#[cfg(test)]
+mod undo_tests;

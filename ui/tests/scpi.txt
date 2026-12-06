@@ -14,6 +14,7 @@ scpi $S/scpi-answers.txt :CHANnel1:COUPling?
 scpi $S/scpi-answers.txt :CHANnel1:BWLimit?
 scpi $S/scpi-answers.txt :CHANnel1:PROBe?
 scpi $S/scpi-answers.txt :CHANnel1:INVert?
+scpi $S/scpi-answers.txt :CHANnel1:CLIPping?
 scpi $S/scpi-answers.txt :TIMebase:SCALe?
 scpi $S/scpi-answers.txt :TIMebase:OFFSet?
 scpi $S/scpi-answers.txt :ACQuire:SRATe?
@@ -417,7 +418,6 @@ scpi $S/scpi-answers.txt :MEASure:AREA?
 scpi $S/scpi-answers.txt :MEASure:STATistic:POPulation?
 scpi $S/scpi-answers.txt :DECode:EVENts:ERRors?
 scpi $S/scpi-answers.txt :CHANnel1:HIDE?
-scpi $S/scpi-answers.txt :CHANnel1:CLIPping?
 scpi $S/scpi-answers.txt :INVerter:HALL1:LINE?
 scpi $S/scpi-answers.txt :MAGnetic:AREA?
 scpi $S/scpi-answers.txt :CURSor:TRACk:AYValue?

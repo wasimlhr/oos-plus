@@ -21,11 +21,14 @@ fn the_trigger_count_runs_with_the_acquisition_and_a_clear_starts_it_over() {
     assert!(n > 0, "frames while running: {n}");
     assert!((t - 1.0).abs() < 0.01, "20 steps of 50 ms: {t}");
     q(&mut s, &mut ui, &cv, ":STOP");
-    let stopped = count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?"));
+    // the answer adds the process's dropped frames (`pipe::counters`), which the tests running beside this one add
+    // to as well: the frames of this UI and the time are what STOP holds
+    let stopped = (ui.counts.wfm_total, count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?")).1);
     for _ in 0..10 {
         ui.step(0.05);
     }
-    assert_eq!(count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?")), stopped, "STOP holds the count and the time");
+    let after = (ui.counts.wfm_total, count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?")).1);
+    assert_eq!(after, stopped, "STOP holds the count and the time");
     q(&mut s, &mut ui, &cv, ":CLEar");
     assert_eq!(count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?")), (0, 0.0));
 }

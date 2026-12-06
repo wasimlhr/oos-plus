@@ -18,6 +18,16 @@ tools/device-deploy.sh IP --restore                          # the installed oos
 `plan.txt` is `OOS_CAL_DIR=local/cal tools/plan-matrix.sh fpgad/target/release/oos-fpgad > plan.txt` on this
 computer, with the calibration files of the same unit.
 
+## The report, and a run without a scope
+
+Each run writes `report.md`, `results.json`, `run.log` and the screenshots of its tests into one directory: the one
+`--out DIR` names, else `device-test/<time>/` (`<time>` as `20261206-143000`). `--sim` runs the tests against
+`oos-ui --serve` from `ui/target/debug` on this computer, with no scope. Without `--out` it writes to a new
+`device-test/<time>-<suffix>/` with a random suffix, made for that run alone and readable by its owner only. Its
+`oos-ui` listens on SCPI and web ports the system has free when the run starts (`--scpi-port` and `--web-port` name
+them instead), so two simulator runs at the same time each test their own simulator and do not write into each
+other's report. A run against a scope and a run with `--out` keep the plain name.
+
 ## SSH on a bench unit
 
 Both tools reach the scope's shell over SSH only, with a trusted key and strict host key checking; there is no telnet
@@ -54,11 +64,14 @@ scope's update lock over SSH and holds it during the cut, so no update can begin
 `oos-update` runs, when the lock is taken, and when the scope does not answer. An install started by kexec has no SSH
 and must not lose power. `--force` only cuts a scope that does not answer at all. The lock is taken with busybox's
 `flock` on the scope (ADR 0092), which images up to 0.2.3 and builds of the tree before it do not have: against those
-the tool refuses every cut ("the update lock of the scope is taken, or flock is missing there"). With it, taking the
-lock, the call of the outlet's `off` while it is held, and the refusal when another session holds it ran on the unit
-(2026-11-29, with a stand-in outlet that switched nothing). A real outlet is not yet verified on hardware. The
-lock lasts as long as the tool: its end closes the SSH session, and the scope lets the lock go at once, also when no
-cut followed.
+the tool refuses every cut ("the update lock of the scope is taken, or flock or the lock file is missing there"). With
+it, taking the lock, the call of the outlet's `off` while it is held, and the refusal when another session holds it ran
+on the unit (2026-11-29, with a stand-in outlet that switched nothing). Since then the scope's shell holds the lock
+itself on a descriptor that the programs it starts do not get, so nothing they leave behind keeps it; in that form
+taking the lock, the `off` while it is held, the refusal when another session holds it (both paths), the refusals when
+the next power-on boots stock and the release at once ran on the unit (2026-12-01). A real outlet is not yet verified on
+hardware. The lock lasts as long as the tool: its end closes the SSH session, and the scope lets the lock go at once,
+also when no cut followed.
 
 Without an outlet, `OOS_POWER=mcu` power-cycles the scope through its own Restart (ADR 0093): under the update lock, the
 card brought to a clean state, then the restart frame to the front-panel MCU, which cuts the power and starts the
@@ -70,6 +83,22 @@ back, a start that was not clean or a start-up that aborted, so a run on the res
 the new one; `--timeout S` (default 240) ends the wait with exit 1. On the unit (2026-11-29): `cycle
 --until-started` took 38 s, down at once, up after 8 s, done after 29 s; a trial start made with the same restart by
 hand (the dialog through the web page) was confirmed.
+
+What the tool says when it cannot be sure (host-tested with stand-ins; on the unit, 2026-12-01, the restart and the
+next-boot check, and that a session that drops cannot stop the restart script half-way):
+
+- Every cut also needs the next power-on to be known to boot OOS (`oos-update status` on the scope). In one-shot
+  mode, the default, or after a start that was not confirmed, it boots stock, which has no SSH; a card that cannot be
+  read says nothing either. Then the tool refuses ("the next power-on is not known to boot OOS"). `--to-stock` cuts
+  anyway; the update lock and a running `oos-update` still refuse, and `--until-started` cannot go with it.
+- With `mcu`, a session that ends after the card was closed but before the scope said the frame was written gives
+  "not known whether the restart was sent". The scope finishes by itself, either the restart or the card writable
+  again after 3 s; `status` or `--until-started` tells which. A frame that could not be written to the port, and a
+  card that cannot be made writable again, are named (`/oos` then stays read-only until the next start).
+- `--until-started` counts a start as done only when it saw the start-up watcher run and end, and only with an
+  answer that holds the start-up's line; without one, exit 3, "the start could not be judged".
+- With an outlet, the scope keeps the lock until the tool ends, or at the latest the wait plus a minute, so a bench
+  computer that vanishes cannot keep it for ever.
 
 A run of the boot class with it:
 
@@ -161,12 +190,61 @@ Use `--triggered` to measure with Normal sweep on the same generator signal. Eve
 `:TRIGger:SWEep?` at the start and end of the timed interval. Both `acquired` and `used` must advance after
 settling. A missing or decreasing counter in any snapshot, a sweep other than Normal at either boundary, or a
 stalled counter fails the run with the view and repeat number. Check the generator wiring and trigger settings
-if acquisition stalls. The tool attempts to reset the scope and switch the generator off even on failure. With
-`--out`, a failed triggered repeat writes a result with `"valid": false`, complete views under `views`, and
-the failed view, one-based repeat number, reason and any earlier repeats of that view under `failure`.
-Cleanup errors are reported separately and also invalidate a triggered result. The failed run exits 1.
+if acquisition stalls. With `--out`, a failed triggered repeat writes a result with `"valid": false`, complete
+views under `views`, and the failed view, one-based repeat number, reason and any earlier repeats of that view
+under `failure`. A setup not restored in full (below) also invalidates a triggered result. The failed run exits 1.
 Successful output names the mode and its JSON adds `"mode": "triggered"`. Auto remains the default and supplies
 the release baseline.
+
+The run leaves the scope as it found it. Before the first view, before it changes anything, the tool queries every
+setting a run or its `*RST` changes that a remote command can set again: per channel the display, probe, unit, coupling,
+bandwidth limit, invert, scale, offset and bias, and the two switches of every channel, fine scale and the vertical
+expansion reference (`:CHANnel1:EXPand`); the time base's fine switch, scale, delay, zoom (on, scale, delay), XY mode
+and its Z input, expand point and Auto Roll; the acquisition type, the average count, the ADC cores and the configured
+memory depth (`:SYSTem:GET? mdepth`); the trigger type, the edge source, level and slope, the coupling, holdoff, noise
+reject and sweep; the display's persistence, waveform type, intensity, grid, grid brightness, grid frame and colour
+grade; the selected measurements (`meas`, `meas2`, `cat`); the generator's function, duty cycle, symmetry, frequency,
+amplitude, offset, modulation (depth, deviations, rate, shape, type, on or off) and output; and Run or Stop. A query the
+scope refuses (a channel or generator the model lacks) is left out, and the run does not touch it. At the end, after the
+last view, after a failure and after Ctrl-C, it opens a new connection (after a reply timeout the old one refuses every
+read, and after a Ctrl-C during a query it holds that query's late reply) and sets those values again in a safe order:
+the generator's output off first and read back, while a second Ctrl-C waits until it is, then the settings (the switches
+of every channel before the scales, a probe before its scale, a scale before its offset, the main time base before the
+zoom, the trigger source before its level), then Run or Stop. The generator's settings are set only once its output
+reads back off; when the scope refuses to switch it off or it still reads on, they stay as the run left them and are
+named as not restored, while the rest of the setup is restored. Then it reads every value back. An output that was on
+goes on again last, and only when every setting of the generator was taken and reads back as it was; otherwise it stays
+off and is named as not restored, so the run's waveform, or a part of it, never reaches what the output is wired to.
+
+`*RST` at the start of each view also resets everything this list leaves out; that stays as `*RST` left it, set it
+again by hand or load a saved setup. Among it:
+
+- math, decoders, cursors, references, the measurement settings (thresholds, gating, statistics), DVM and counter,
+  mask, histogram, the logic analyser, the rear AUX OUT, and the parameters of the trigger types other than Edge;
+- per channel the deskew (`:CHANnel<n>:TCALibrate`, refused above 10 us/div, where the views and the restored time
+  base may be) and the label (`:CHANnel<n>:LABel:SHOW`, `:CONTent`);
+- the views of Display > Views (`:DISPlay:VIEW`, `:COUNt`, `:MONitor`): each view keeps a setup of its own, which
+  `*RST` clears, so setting the count and the view back would show a setup that is not the user's;
+- the analyser page (`:VIEW`) and its settings;
+- segmented recording (`:ACQuire:SEGMents`, `:INTerval`, `:ULTRa:MAXFrame`) and the experimental hardware switches
+  `:ACQuire:AVERages:HARDware` and `:ACQuire:SEGMents:HARDware`: switching them back on starts a recording, or a
+  function not verified on the unit, that the user did not start;
+- the generator's arbitrary waveform (`:SOURce:ARB:DATA` has no query): when the saved function is `ARB`, the tool
+  names the waveform as not restored, and an output that was on stays off, since it would carry the default table.
+
+A restore is incomplete when no new connection can be made, a command is refused, a value read back differs, or the link
+drops or a second Ctrl-C stops it before every value is confirmed. The tool then names each such setting on stderr and
+in the result file (`"not_restored"`: one line each, the setting, what it should be and what it reads, or what was not
+confirmed), and exits 3, whatever the measurement did; set those settings by hand. With `--out` the result file is
+written however the run ends. The exit statuses of a measuring run:
+
+| Exit | Meaning |
+|---|---|
+| 0 | complete, setup restored (with `--baseline`: no step back) |
+| 1 | the measurement failed (a triggered repeat, or a link error in Auto, one line `link lost: ...`) or, with `--baseline`, a step back; setup restored |
+| 2 | results that cannot be compared (`--check`, `--compare`) |
+| 3 | the setup is not restored in full: the lines under `not_restored` name what needs attention |
+| 130 | interrupted with Ctrl-C; setup restored, the result is written with `"valid": false` |
 
 It is not part of the run for a pull request. It runs when a release is prepared, before its pull request
 (`tools/changelog.py --release`), with the build of main against the baseline of the board, and whenever the
