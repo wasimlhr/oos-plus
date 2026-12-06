@@ -66,7 +66,7 @@ fn the_watchdog_is_pinged_after_the_close_and_right_before_the_jump() {
 
 // Break it catches: a close whose time limits together reach the watchdog's timeout, so a kexec start with the
 // watchdog taken over (no keepalive between its checkpoints) could be reset while the card is still closing
-// (docs/update.md, "Kexec payload and watchdog margin": at most 7 s between the last two pings)
+// (docs/update.md, "Kexec payload and watchdog margin": at most 10 s between the last two pings)
 #[test]
 fn the_close_takes_far_less_than_the_watchdog_timeout() {
     let rel = format!("rootfs/initramfs{}", oos_hal::fsutil::DATA_CLOSE);
@@ -78,9 +78,11 @@ fn the_close_takes_far_less_than_the_watchdog_timeout() {
         .skip(1)
         .map(|t| t.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{}: {:?}", rel, t)))
         .collect();
-    assert_eq!(limits.len(), 3, "{}: stick, sync and remount each have a time limit", rel);
+    // oos-plus: the user's files on /data are remounted read only before /oos (#258), with a limit of their own: four
+    // limits, 10 s together, still a third of the watchdog's timeout (the last ping's age counts after the close)
+    assert_eq!(limits.len(), 4, "{}: stick, sync and the two remounts each have a time limit", rel);
     let total: u32 = limits.iter().sum();
-    assert!(total <= 7, "{}: the close takes at most {} s, docs/update.md says 7 s", rel, total);
+    assert!(total <= 10, "{}: the close takes at most {} s, docs/update.md says 10 s", rel, total);
     let kicker = read("rootfs/initramfs/bin/oos-watchdog");
     assert!(kicker.contains("watchdog -F -T 30 "), "oos-watchdog: the watchdog's timeout is 30 s");
     assert!(total < 30, "{}: below the watchdog's timeout", rel);

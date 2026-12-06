@@ -377,9 +377,9 @@ The handoff (`hal/src/update/kexec/watchdog.rs`), only while the kicker `oos-wat
    | 1 | the device was opened (step 1) | |
    | 2 | the watcher, oos-ui and its loop, the network links and the display stopped | oos-ui: TERM, then KILL, at most 5 s; the rest has no time limit of its own |
    | 3 | `oos-board kexec-quiesce` (the FPGA link down) | no time limit of its own |
-   | 4 | `oos-data-close close` and the jump's own sync; right before `reboot(KEXEC)`, nothing in between | at most 7 s (stick 1 s, sync 3 s, remount 3 s), then the jump's sync, which has no limit of its own and after the close finds nothing to write |
+   | 4 | `oos-data-close close` and the jump's own sync; right before `reboot(KEXEC)`, nothing in between | at most 10 s (stick 1 s, sync 3 s, remount of /data 3 s and of /oos 3 s; oos-plus keeps the user's files on /data), then the jump's sync, which has no limit of its own and after the close finds nothing to write |
 
-   The longest gap with a time limit is the 7 s of the close, well below the kicker's 30 s timeout (`-T 30`), which
+   The longest gap with a time limit is the 10 s of the close, well below the kicker's 30 s timeout (`-T 30`), which
    the device keeps: the kernel pings the hardware's shorter period on its own, up to 30 s after the last ping
    (reported, not yet verified on hardware here: [boot.md](boot.md#watchdog-and-panic-restart);
    `hal/tests/data_close.rs` keeps the order and the close's limits). A step that hangs longer than 30 s between
