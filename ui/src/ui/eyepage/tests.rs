@@ -859,6 +859,9 @@ fn a_large_pane_has_the_eye_on_top_and_every_row_of_the_tables() {
         assert_eq!((l.eye.w, l.charts[0].y), (w, l.eye.y + l.eye.h + GAP), "{}x{}", w, h);
         assert!(l.jit_rows >= 5 && l.fig_rows >= 5, "{}x{}: {} {}", w, h, l.fig_rows, l.jit_rows);
     }
+    // the eye pane beside the waveform on a Full HD monitor: the eye figures keep room for their three groups
+    let side = layout(Rect::new(1116, 66, 800, 870), false);
+    assert!(side.fig.w >= 490 && side.jit.w >= 300, "{:?} {:?}", side.fig, side.jit);
     let panel = layout(Rect::new(0, 66, W, 488), false);
     assert_ne!(panel.charts[3].x, panel.charts[2].x, "the panel keeps two charts a row");
 }

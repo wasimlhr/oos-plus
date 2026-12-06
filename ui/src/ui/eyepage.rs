@@ -268,7 +268,8 @@ fn layout_tall(a: Rect, box_h: impl Fn(i32) -> i32) -> Option<Layout> {
         )
     });
     let ty = gy + ch + GAP;
-    let fw = a.w * 55 / 100;
+    // the eye figures have three groups of columns, the jitter breakdown two: about 500 and 300 pixels at the least
+    let fw = (a.w * 55 / 100).max(500).min(a.w - 300 - GAP);
     let fig = Rect::new(a.x, ty, fw, a.y + a.h - ty);
     let jit = Rect::new(a.x + fw + GAP, ty, a.w - fw - GAP, a.y + a.h - ty);
     Some(Layout {
