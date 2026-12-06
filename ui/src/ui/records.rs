@@ -37,6 +37,14 @@ pub(super) struct History {
     pub pos: Option<usize>,
 }
 
+/// The search of the trigger's events (Mark events): on or off, and the events found in the record they were found in
+/// (`Ui::search_events`), with the key of that record and condition: every query and picture of one record reads them.
+#[derive(Default)]
+pub(crate) struct TriggerSearch {
+    pub(crate) on: bool,
+    pub cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<f64>>)>>,
+}
+
 /// Segmented recording (ADR 0062): the records since the acquisition started (in software); for hardware segments the
 /// recording number told to the thread, its state, the segment shown (browsing). `times` are the trigger times read
 /// back from the FPGA with hardware segments, and with software segments the time each record came in, since the
@@ -623,7 +631,7 @@ impl Ui {
             format!("{:?}|{:?}|{:?}|{:?}", self.m.dec_cfg(), self.m.trig_bus, self.m.trig_bus_val, self.m.ser).hash(&mut h);
         }
         let key = h.finish();
-        if let Some((k, ev)) = &*self.search_cache.borrow() {
+        if let Some((k, ev)) = &*self.search.cache.borrow() {
             if *k == key {
                 return ev.clone();
             }
@@ -639,7 +647,7 @@ impl Ui {
         times.sort_by(f64::total_cmp);
         times.truncate(super::addrail::SEARCH_MAX);
         let ev = std::sync::Arc::new(times);
-        *self.search_cache.borrow_mut() = Some((key, ev.clone()));
+        *self.search.cache.borrow_mut() = Some((key, ev.clone()));
         ev
     }
 

@@ -491,7 +491,7 @@ impl Ui {
         }
         // a step of the search switch changes no setting: no new acquisition, no statistics cleared
         if it == Item::SearchOn {
-            self.search_on = !self.search_on;
+            self.search.on = !self.search.on;
             return;
         }
         let _ = self.adjust_scope(it, d) || self.adjust_tools(it, d) || self.adjust_more(it, d);

@@ -588,7 +588,7 @@ impl Ui {
         } else if let Some(i) = self.history.pos {
             x = backed_text(cv, &f.sb, x, y, &format!("History {}/{}", i + 1, self.history.recs.len()), BLUE) + 16;
         }
-        if self.search_on {
+        if self.search.on {
             let events = self.search_events();
             let label = if self.m.trig_ref.is_some() && !self.reference_search_supported() {
                 "Search: condition needs hardware channels".into()
@@ -653,7 +653,7 @@ impl Ui {
                 let lines = (slot == self.studio.search_sel).then_some(self.plot.area.y + super::addrail::SEARCH_SLOTS as i32 * SEARCH_LANE_H);
                 self.draw_search_marks(cv, &events, top, super::addrail::SEARCH_COLS[slot], lines);
             }
-        } else if self.search_on {
+        } else if self.search.on {
             self.draw_search_marks(cv, &self.search_events(), self.plot.area.y, AMBER, Some(self.plot.area.y + SEARCH_LANE_H));
         }
     }
@@ -669,7 +669,7 @@ impl Ui {
         };
         if self.studio_search_marks().is_some() {
             for (slot, _) in self.studio.search_list().filter(|(_, s)| !s.hidden) { line(slot, &self.studio_search_events_of(slot), super::addrail::SEARCH_COLS[slot]); }
-        } else if self.search_on {
+        } else if self.search.on {
             line(0, &self.search_events(), AMBER);
         }
     }

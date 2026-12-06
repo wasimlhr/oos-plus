@@ -211,7 +211,7 @@ fn history_search(t: &mut T) {
     t.no(":ACQ:HIST:ENAB ON", "-221");
     // search: mark events
     t.rt(":SEAR:STAT ON", ":SEAR:STAT?", "1");
-    assert!(t.ui.search_on, "the Mark events item");
+    assert!(t.ui.search.on, "the Mark events item");
     t.shows(Item::SearchOn, "On");
     t.rt(":SEAR:MODE EDGE", ":SEAR:MODE?", "EDGE");
     t.go(":TRIG:EDGE:SOUR CHAN1;:TRIG:EDGE:SLOP POS;:TRIG:EDGE:LEV 0");
@@ -239,7 +239,11 @@ fn history_search(t: &mut T) {
     if n > 0 {
         t.rt(":SEAR:EVEN 1", ":SEAR:EVEN?", "1");
         assert_eq!(t.go(":SEAR:DATA?").lines().count(), n);
+        // the time of the event gone to, from the same list
+        let v: f64 = t.go(":SEAR:VAL?").parse().unwrap();
+        assert!((v - t.ui.search_events()[0]).abs() <= 1e-6 * v.abs().max(1e-12));
     } else {
+        assert_eq!(t.go(":SEAR:VAL?"), "9.9E37");
         t.no(":SEAR:EVEN 1", "-224");
         t.raw(":SEAR:EVEN 1");
     }

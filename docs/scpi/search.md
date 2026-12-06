@@ -75,9 +75,10 @@ rows of `:SEARch:DATA?`.
   search of Studio) reads the same span as Studio's search. A search of a reference reads the whole reference; a `BUS`
   search of Studio reads the packets of the decoder.
 - **Running.** While the scope runs a new record comes many times a second, and each query reads the newest one: a
-  `:SEARch:COUNt?` and the `:SEARch:DATA?` after it can be of two records, and the frames the scope reads alternate
-  between single samples and min/max envelopes, so the span (and with it the count) can change from one query to the
-  next. For numbers that belong together, `:STOP` first, or `:SINGle` and wait for it.
+  `:SEARch:COUNt?` and the `:SEARch:DATA?` after it can be of two records. A record whose frame came as min/max pairs
+  is searched in its screen record, so the span (and with it the count) can change from one query to the next. Queries
+  sent in one line, joined by `;`, read one record. For numbers that belong together, `:STOP` first, or
+  `:SINGle` and wait for it.
 
 ## Examples
 

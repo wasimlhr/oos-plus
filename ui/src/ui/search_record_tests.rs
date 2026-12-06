@@ -31,7 +31,7 @@ fn answers(u: &mut Ui) -> (usize, Vec<f64>) {
 fn trigger_search() -> Ui {
     let mut u = dense();
     u.m.layout = Layout::Default;
-    u.search_on = true;
+    u.search.on = true;
     u
 }
 

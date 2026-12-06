@@ -546,7 +546,7 @@ impl Ui {
             Item::TrigSrc => self.trigger_source_label(),
             Item::TrigLevel => si(m.trig_level as f64, m.unit(m.trig_src)),
             Item::TrigType => m.trig_type.name().into(),
-            Item::SearchOn => on_off(self.search_on),
+            Item::SearchOn => on_off(self.search.on),
             Item::TrigLevel2 => si(m.trig_level2 as f64, m.unit(m.trig_src)),
             Item::TrigSrc2 => Self::trigger_wave_label(m.trigger_wave2()),
             Item::TrigWhen => match m.trig_when {

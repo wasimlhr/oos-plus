@@ -1035,11 +1035,8 @@ pub struct Ui {
     last: [Option<Record>; 1],
     /// history playback: the last acquired records and the one viewed (records.rs)
     history: records::History,
-    /// mark all trigger events in the record (search)
-    pub(crate) search_on: bool,
-    /// the events of the trigger search for the record they were found in (`search_events`): every query and every
-    /// picture of one record reads the same list
-    search_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<f64>>)>>,
+    /// mark all trigger events in the record (search), and the events found (records.rs)
+    pub(crate) search: records::TriggerSearch,
     /// the measurements (oos-dsp) of the last record per channel and of each ref slot (analysis/measure.rs)
     measured: analysis::Measured,
     /// the measurements in the background (records.rs)

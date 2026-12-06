@@ -349,8 +349,8 @@ impl Ui {
         const KINDS: [(TrigType, &str); 7] = [(TrigType::Edge, "EDGE"), (TrigType::Pulse, "PULSe"), (TrigType::Slope, "SLOPe"), (TrigType::Timeout, "TIMeout"), (TrigType::Runt, "RUNT"), (TrigType::Window, "WINDow"), (TrigType::Bus, "BUS")];
         match key {
             "SEARch:STATe" => {
-                if q { return t(b01(self.search_on)); }
-                match parse_bool(arg) { Some(v) => { self.search_on = v; DONE } None => Err(bad(arg)) }
+                if q { return t(b01(self.search.on)); }
+                match parse_bool(arg) { Some(v) => { self.search.on = v; DONE } None => Err(bad(arg)) }
             }
             "SEARch:MODE" => {
                 let mut kind = self.studio.search().map_or(TrigType::Edge, |s| s.kind);
@@ -406,7 +406,7 @@ impl Ui {
                 let shown = self.table.kind == Some(tables::TableKind::Search);
                 if q { return t(b01(shown)); }
                 let Some(on) = parse_bool(arg) else { return Err(bad(arg)) };
-                if on && self.studio.search().is_none() && !self.search_on { return Err(conflict("no search")); }
+                if on && self.studio.search().is_none() && !self.search.on { return Err(conflict("no search")); }
                 if on != shown { self.table_toggle(tables::TableKind::Search); }
                 DONE
             }

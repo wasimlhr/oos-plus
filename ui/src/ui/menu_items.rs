@@ -641,7 +641,7 @@ impl Ui {
         v.push(TrigAutoNoise);
         v.push(TrigMode);
         v.push(SearchOn);
-        if self.search_on {
+        if self.search.on {
             v.extend([SearchTable, SearchSave]);
         }
         v.push(Open(MenuId::Zone));
