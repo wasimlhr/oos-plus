@@ -118,6 +118,9 @@ mod tests {
         FLAG.check_both_files();
         let mut m = Model::default();
         m.ch[0].on = true;
+        // oos-plus: Dots is Off by default; with it On the samples' positions need raw frames
+        assert!(allowed(&m));
+        m.dots = Dots::On;
         assert!(!allowed(&m));
         m.dots = Dots::Auto;
         assert!(allowed(&m));
