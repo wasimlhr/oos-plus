@@ -3,7 +3,7 @@
   "software": "oos-ui 0.2.3",
   "version": "0.2.3",
   "edition": "December 2026",
-  "date": "4 December 2026",
+  "date": "5 December 2026",
   "dialect": "Rigol DHO800/DHO900 subset with OOS extensions",
   "commands_chapter": 3
  },
@@ -1432,15 +1432,15 @@
     {
      "header": ":ACQuire:SEGMents:TIMes",
      "query": ":ACQuire:SEGMents:TIMes?",
-     "desc": "Read the trigger time of each recorded hardware segment.",
+     "desc": "Read the time of each recorded segment since the first one.",
      "related": [
       ":ACQuire:SEGMents",
       ":ACQuire:SEGMents:HARDware"
      ],
      "remarks": [
-      "- Comma-separated seconds: the trigger time of each recorded hardware segment since the first one, `9.9E37` for a segment without a time stamp; empty before segments are recorded.",
-      "- Only hardware segments carry times (`:ACQuire:SEGMents:HARDware ON` before `:RUN`): with segments of the software history the answer stays empty.",
-      "- Not verified on a unit.",
+      "- Comma-separated seconds: the time of each recorded segment since the first one; empty before segments are recorded.",
+      "- Hardware segments (`:ACQuire:SEGMents:HARDware ON` before `:RUN`): the FPGA's trigger time stamp, `9.9E37` for a segment without one, not verified on a unit.",
+      "- Software segments (the history): the time each record came in, to the period of the frame loop (tens of ms): good for the interval of a rare event, not for triggers closer together than that.",
       "- Origin: OOS extension"
      ],
      "ext": true
