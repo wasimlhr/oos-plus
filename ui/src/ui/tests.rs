@@ -26,6 +26,14 @@ fn generator_and_la_light_their_front_panel_leds() {
     assert_eq!(ui.leds() & (1 << 9), 0, "G1 stays off without afg_on");
 }
 
+#[test]
+fn demo_step_draws_a_trace_on_ch1() {
+    let mut ui = crate::ui::testkit::demo_ui();
+    assert!(ui.ph.map[0].iter().all(|&hits| hits == 0));
+    ui.step(0.02);
+    assert!(ui.ph.map[0].iter().any(|&hits| hits > 0), "demo step deposits CH1 trace hits");
+}
+
 /// Measure > Add item: a second tap on a measurement removes it again, the others stay.
 #[test]
 fn add_item_toggles_a_measurement() {

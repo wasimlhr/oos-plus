@@ -446,28 +446,6 @@ impl Ui {
         }
     }
 
-    /// The ADC converts 7500 codes per division around the middle of the screen, so its 16-bit range ends 4.37
-    /// divisions above and below it (32767 codes, 4.3689 divisions). A channel whose record reaches either end, within
-    /// half a code, is clipping: what it shows there is the limit of the converter, not the signal, and every
-    /// amplitude measured from it is too small. The same limit as upstream's `Clip::of` with `Frame::range`.
-    pub const CLIP_DIVS: f32 = (32767.0 - 0.5) / 7500.0;
-
-    /// Channel `c` is on and its record reaches the end of the ADC range.
-    pub fn channel_clipping(&self, c: usize) -> bool {
-        let Some(ch) = self.m.ch.get(c).filter(|ch| ch.on) else { return false };
-        if self.record_mode() { return false; }
-        let a = &self.measured.ch[c];
-        if !a.valid { return false; }
-        let vpd = ch.volts_per_div().max(1e-12) as f64;
-        let (top, bottom) = ((a.vmax + ch.offset as f64) / vpd, (a.vmin + ch.offset as f64) / vpd);
-        top >= Self::CLIP_DIVS as f64 || bottom <= -(Self::CLIP_DIVS as f64)
-    }
-
-    /// The channels that clip now, for the warning in the plot.
-    pub fn clipping_channels(&self) -> Vec<usize> {
-        (0..n_ch()).filter(|&c| self.channel_clipping(c)).collect()
-    }
-
     /// The math channel whose lane holds the point (stacked lanes only).
     pub(crate) fn math_lane_at(&self, x: i32, y: i32) -> Option<usize> {
         if !self.stacked() { return None; }

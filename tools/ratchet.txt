@@ -5,6 +5,6 @@
 2554 lines ui/src/ui/studio.rs
 3081 lines ui/src/ui/walk_tests.rs
 0 unsafe dsp
-4 unsafe fpgad
+3 unsafe fpgad
 26 unsafe hal
 76 unsafe ui

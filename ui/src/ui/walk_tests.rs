@@ -979,41 +979,6 @@ fn a_right_click_menu_row_acts_on_a_left_click() {
     }
 }
 
-/// A channel that reaches the end of the ADC range says so in the plot and over SCPI; one that does not is quiet.
-#[test]
-fn a_clipping_channel_warns_on_screen_and_over_scpi() {
-    let mut u = Ui::new(Source::Demo { t: 0.0 });
-    u.m.layout = Layout::Studio;
-    u.m.ch[1].on = true;
-    u.relayout();
-    for _ in 0..20 { frame(&mut u); }
-    assert!(u.clipping_channels().is_empty(), "the demo signals fit their scales");
-    let quiet = sig(&mut u).0;
-    // CH1 at 200 mV/div: its 2.5 V square runs off the converter
-    u.m.ch[0].vscale = VSCALES.iter().position(|&v| v >= 0.2).unwrap();
-    u.m.ch[0].offset = 0.0;
-    for _ in 0..20 { frame(&mut u); }
-    assert_eq!(u.clipping_channels(), vec![0], "CH1 clips, CH2 does not");
-    assert_ne!(sig(&mut u).0, quiet, "the plot says so");
-    let mut scpi = crate::scpi::Scpi::open(0);
-    let cv = Canvas::new(1024, 600);
-    let ask = |scpi: &mut crate::scpi::Scpi, u: &mut Ui, q: &str| String::from_utf8(scpi.exec_line(u, &cv, q)).unwrap().trim().to_string();
-    if let Ok(dir) = std::env::var("OOS_WALK_SHOTS") {
-        let mut pic = Canvas::new(u.scr.w, u.scr.h);
-        u.render(&mut pic);
-        let _ = crate::store::write(&std::path::Path::new(&dir).join("clipping.png"), &crate::store::png_of(&pic));
-    }
-    assert_eq!(ask(&mut scpi, &mut u, ":CHANnel1:CLIPping?"), "1");
-    assert_eq!(ask(&mut scpi, &mut u, ":CHANnel2:CLIPping?"), "0");
-    assert_eq!(ask(&mut scpi, &mut u, ":CHAN3:CLIP?"), "0", "a channel that is off does not clip");
-    // back on a scale that holds it
-    u.m.ch[0].vscale = VSCALES.iter().position(|&v| v >= 1.0).unwrap();
-    u.m.ch[0].offset = -1.5;
-    for _ in 0..20 { frame(&mut u); }
-    assert!(u.clipping_channels().is_empty());
-    assert_eq!(ask(&mut scpi, &mut u, ":CHANnel1:CLIPping?"), "0");
-}
-
 /// A vertical drag in the lane of a math channel moves it, as it moves a channel in its lane.
 #[test]
 fn a_math_lane_drags_up_and_down() {

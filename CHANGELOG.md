@@ -1476,6 +1476,39 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 65eb2955..61e07652 (upstream #772 to #881, merged 2026-12-06)
+
+Upstream's changes after the sync of 2026-12-04, not yet released by upstream: its 15 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Added:
+
+- `boot.watchdog = on` in `/oos/system.conf` (off by default) restarts the scope 10 s after a kernel panic and lets the
+  hardware watchdog reset one that hangs, only once the start verified the restored boot selection; after three panic
+  restarts within 10 minutes the next panic halts. A kexec start of an update takes the watchdog over from its kicker.
+  With it on, a panic's kernel record is kept in `/oos/crash` and named on the start-up screen.
+- `oos-ui --safe` starts with the default setup and sets the card's saved setup aside as `oos-ui.setup.bad`.
+- The clipping warning and `:CHANnel<n>:CLIPping?` are now upstream's: they read the range the samples can read
+  (`Frame::range`), so the demo and a replay never clip. oos-plus's own copy of both is gone.
+
+Changed:
+
+- After three crashes of the scope screen within ten minutes it restarts after 10 s and then 30 s (not every 2 s), and
+  from the third crash on it starts with default settings; during an update's trial start nothing changes.
+- A self-calibration's results are one complete set in `/oos/cal`, selected only once all its files are read back.
+- Autoset always uses the recorded samples; a stored `autoset.levels = unit` is ignored and noted in the log.
+- `tools/device-bench.py` restores the settings it changed, also after a failure or Ctrl-C.
+- The eye analysis borrows the retained samples instead of copying whole records.
+
+Fixed:
+
+- Changing the graticule (Display > Grid, `:DISPlay:GRID`) keeps the measurement statistics and an armed Single.
+- With live compression on, Dots On reads live batches raw for records up to 1 M points (Dots is Off by default in
+  oos-plus, which keeps compression).
+- A failed kexec start of an update tries every undo step and names each that failed.
+- Clean quit and the power key log a startup setup that was skipped because the storage worker was unavailable.
+- `device-test.py --sim` runs get their own report directory and simulator ports.
+
 ### From upstream OOS 168ac47b..65eb2955 (upstream #683 to #846, merged 2026-12-04)
 
 Upstream's changes after the sync of #250, not yet released by upstream: its 42 new files are in `changelog.d/`.

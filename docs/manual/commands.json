@@ -3,7 +3,7 @@
   "software": "oos-ui 0.2.3",
   "version": "0.2.3",
   "edition": "December 2026",
-  "date": "5 December 2026",
+  "date": "6 December 2026",
   "dialect": "Rigol DHO800/DHO900 subset with OOS extensions",
   "commands_chapter": 3
  },
@@ -1832,8 +1832,8 @@
      ],
      "remarks": [
       "- Menu equivalent: the red Clipping note in the plot.",
-      "- `1` while the record on screen reaches the end of the ADC range on this channel (4.37 divisions above or below the middle of the screen), else `0`.",
-      "- `0` for a channel that is off.",
+      "- `1` while the channel is on and its record reaches an end of the range its samples can read, else `0`.",
+      "- `0` for a channel that is off, without such a range (demo, replay) and in record mode.",
       "- Origin: OOS extension"
      ],
      "returns": "On a freshly started default model the query returns `0`.",

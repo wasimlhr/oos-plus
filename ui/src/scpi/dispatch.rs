@@ -104,11 +104,22 @@ impl Scpi {
                 return None;
             }
         }
-        // read before the settings are borrowed for writing: which channels clip now (:CHANnel<n>:CLIPping?)
-        let clipping: Vec<bool> = (0..NCH).map(|c| ui.channel_clipping(c)).collect();
+        // OOS: :CHANnel<n>:CLIPping? answers whether the record reaches an end of the converter's range (query only)
+        if let [n0, n1] = nodes[..] {
+            let (k0, sfx) = suffix(n0);
+            if kw(k0, "CHANnel") && kw(n1, "CLIPping") {
+                if let Some(c) = sfx.and_then(|n| n.checked_sub(1)).filter(|&c| c < NCH) {
+                    if !query {
+                        self.push_err(format!("-113,\"Undefined header\" {}", cmd));
+                        return None;
+                    }
+                    return t(if ui.channel_clipping(c) { "1" } else { "0" });
+                }
+            }
+        }
         // a value `model_cmd` refused queued its error and set nothing, so nothing is marked changed
         let errors = self.error_serial;
-        let r = self.model_cmd(&mut ui.m, &ui.src, &clipping, &nodes, query, arg);
+        let r = self.model_cmd(&mut ui.m, &ui.src, &nodes, query, arg);
         if let Some(resp) = r {
             if !query && run_state(&nodes) {
                 #[cfg(any(target_os = "linux", test))]
@@ -1093,7 +1104,6 @@ impl Scpi {
         &mut self,
         m: &mut Model,
         src: &crate::wave::Source,
-        clipping: &[bool],
         nodes: &[&str],
         query: bool,
         arg: &str,
@@ -1165,14 +1175,6 @@ impl Scpi {
                 }
                 m.ch_hidden[c] = parse_bool(arg)?;
                 return Some(None);
-            }
-            if kw(n1, "CLIPping") {
-                // OOS: the record on screen reaches the limit of the ADC range on this channel (query only).
-                if !query {
-                    self.push_err("-113,\"Undefined header\" CLIPping is a query".into());
-                    return Some(None);
-                }
-                return Some(t(if clipping.get(c).copied().unwrap_or(false) { "1" } else { "0" }));
             }
             let expand_gnd = m.v_expand_gnd;
             let slow_deskew = m.time_per_div() > 10e-6;
