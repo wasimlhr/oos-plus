@@ -594,6 +594,8 @@ mod tests {
     }
 
     #[test]
+    // oos-plus: Unix permissions make the copy unremovable; the Windows desktop build has none of them
+    #[cfg(unix)]
     fn a_ram_copy_that_cannot_be_removed_is_emptied() {
         use std::os::unix::fs::PermissionsExt;
         let card = Card::new("ram-locked", None);

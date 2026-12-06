@@ -16,6 +16,15 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::time::Duration;
 
+// oos-plus: the Windows desktop build compiles this module too, and libc has no SIGUSR1 or SIGUSR2 there: Linux's
+// numbers stand in (only Linux signals the kicker; the host tests compare the numbers alone)
+#[cfg(unix)]
+use libc::{SIGUSR1, SIGUSR2};
+#[cfg(not(unix))]
+const SIGUSR1: i32 = 10;
+#[cfg(not(unix))]
+const SIGUSR2: i32 = 12;
+
 /// The watchdog device.
 pub const DEVICE: &str = "/dev/watchdog";
 /// The kicker's pid, written by it at its start.
@@ -62,7 +71,7 @@ pub struct Handoff<H: Host> {
 /// another, so then nothing pings the device: the watchdog resets the scope, docs/update.md).
 fn resume<H: Host>(host: &H, kicker: Process) {
     if host.is_kicker(kicker) {
-        host.signal(kicker.pid, libc::SIGUSR2);
+        host.signal(kicker.pid, SIGUSR2);
     }
 }
 
@@ -71,7 +80,7 @@ fn resume<H: Host>(host: &H, kicker: Process) {
 pub fn take<H: Host>(host: H) -> Result<Option<Handoff<H>>, String> {
     let Some(kicker) = host.kicker() else { return Ok(None) };
     host.clear();
-    host.signal(kicker.pid, libc::SIGUSR1);
+    host.signal(kicker.pid, SIGUSR1);
     let mut n = 0;
     while !host.paused() {
         if n == POLLS {
@@ -252,8 +261,8 @@ mod tests {
         }
         fn signal(&self, pid: u32, sig: i32) {
             let s = match sig {
-                libc::SIGUSR1 => "USR1",
-                libc::SIGUSR2 => "USR2",
+                SIGUSR1 => "USR1",
+                SIGUSR2 => "USR2",
                 _ => "other",
             };
             self.log.borrow_mut().push(format!("{} {}", s, pid));

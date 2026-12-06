@@ -734,7 +734,6 @@ mod tests {
             stamp: 0,
             plan: Vec::new(),
             deep: false,
-            unit: None,
         });
         for _ in 0..4 {
             ui.step(0.05);
@@ -764,7 +763,6 @@ mod tests {
             stamp: 0,
             plan: Vec::new(),
             deep: false,
-            unit: None,
         });
         for _ in 0..4 {
             ui.step(0.05);
