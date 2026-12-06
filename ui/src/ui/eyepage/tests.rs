@@ -919,3 +919,19 @@ fn another_time_base_starts_the_eye_again() {
     assert_eq!(ui.azr.page.records, 1);
     assert_eq!(ui.azr.eye.as_ref().map(|e| e.records), Some(1), "the raster holds only the new record");
 }
+
+/// A heading that does not fit its column is shortened: on a monitor the jitter table is about 300 pixels wide and
+/// "Jitter breakdown: Measured" ran into the Model column.
+#[test]
+fn a_table_heading_is_shortened_to_its_column() {
+    let f = crate::font::Fonts::get(0);
+    let w = |t: &str| f.sb.width(t);
+    let full = draw::box_heading("Jitter breakdown", "Measured", 1000, w);
+    assert_eq!(full, "Jitter breakdown: Measured");
+    let room = w("Jitter breakdown: Measured") - 1;
+    assert_eq!(draw::box_heading("Jitter breakdown", "Measured", room, w), "Jitter: Measured");
+    assert_eq!(draw::box_heading("Jitter breakdown", "Measured", w("Measured"), w), "Measured");
+    let side = layout(Rect::new(1116, 66, 800, 870), false);
+    let cw = (side.jit.w - 12) / 2;
+    assert!(w(&draw::box_heading("Jitter breakdown", "Measured", cw - 10, w)) <= cw - 10);
+}

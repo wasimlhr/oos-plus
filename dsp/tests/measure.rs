@@ -195,6 +195,23 @@ fn skew_setup_and_hold() {
     assert!(setup_hold_violations(&a, &b, 400e-6, 0.0) > 0.0);
 }
 
+/// The edge intervals of a 10 Mb/s signal with two 25 ns pulses, as a pulse trigger on a unit caught it (ns). Every
+/// edge is on a 25 ns grid; the shortest period was looked for from the rising edges only, it missed the falling
+/// pair of 24.8 + 25.0 ns and the UI came out at 32.6 ns (30.7 Mb/s), a grid that fits the 100 ns bits as 3.
+#[test]
+fn est_ui_finds_the_shortest_period_of_either_polarity() {
+    let ints = [
+        100.0, 99.9, 200.1, 99.9, 100.1, 999.9, 100.1, 99.9, 200.1, 99.9, 100.0, 999.9, 50.0, 24.8, 25.0, 400.2, 100.1,
+        999.9, 100.1, 99.9, 200.2, 99.9, 100.1, 999.9, 100.1, 99.9, 200.0, 100.0, 100.1,
+    ];
+    let mut t = vec![0.0];
+    for d in ints {
+        t.push(t[t.len() - 1] + d * 1e-9);
+    }
+    let ui = oos_dsp::measure::unit_interval_bits(&t);
+    assert!(close(ui, 25e-9, 0.01), "{}", ui);
+}
+
 #[test]
 fn est_ui_median_mode_and_linreg() {
     let dt = 1e-6;
