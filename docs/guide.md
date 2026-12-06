@@ -383,7 +383,8 @@ The page fits its pane: beside the waveform on the panel the eye has the charts 
 (eye height and width, TIE rms, TJ at the BER) between them; maximised it shows the eye figures and jitter tables too.
 On an external display it looks like the panel: the eye on top across the whole width, the four charts in one row
 under it, and the figure and jitter tables side by side at the bottom (every row on a Full HD monitor, fewer on a
-smaller one).
+smaller one). The eye there is built at the monitor's resolution, one cell per pixel, and the panel draws the same eye
+smaller without losing its thin paths.
 
 The same advanced settings are available through OOS SCPI. Values use seconds, hertz and fractional
 deviation (0.005 means 0.5%). Configure them together, then start generation and poll `:SIM:BUSY?`:
