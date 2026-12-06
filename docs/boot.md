@@ -177,8 +177,8 @@ from `/etc/oos-board` ([porting.md](porting.md)):
 2. `oos-oneshot` (boot magic back to `KRNL` through `oos-update disarm`, without update state), as the very first
    program, with the guarded shell fallback above if disarm fails, so a hanging new build on trial is followed by
    stock at the next power-on (`update.md`), then the start count of 4c. A successful kexec install ends rcS
-   before the clock trial and board start-up, waiting for a power cycle. With `update.warm_restart = on` it instead
-   closes the data partition and restarts warm (not yet verified on hardware); that warm start is the first trial
+   before the clock trial and board start-up: it closes the data partition and restarts warm (verified on the unit),
+   or with `update.warm_restart = off` waits for a power cycle; the start after it is the first trial
    ([updates](update.md)). A failed install also ends rcS before the experimental ADC clock check or board start-up.
    An ordinary start continues with **`oos-fpgad fpga-boot`**: only the
    BOOT command (spidev1.0, slot 0x400000), its uptime to `/tmp/oos-fpga-booted`. The bitstream loads while the rest of

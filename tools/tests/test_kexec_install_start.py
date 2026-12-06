@@ -56,7 +56,7 @@ class KexecInstallStart(unittest.TestCase):
             restart = ["reboot", "reboot -f"] if restart_result else ["reboot"]
             install = word.startswith("oos.kexec=install") and word != "oos.kexec=installation"
             expected = [] if result == 10 or install else ["oos-mount-rigol", "sync", "oos-board early"]
-            opted_in = result == 10 and setting == "on"
+            opted_in = result == 10 and setting != "off"
             self.assertEqual(got[3:], ["oos-data-close close", *restart] if opted_in else expected)
             self.assertEqual((d / "oos/clock-try").exists(), result != 10 and not install)
             self.assertEqual(limits.read_text(), "adc.clock_hz = 1300000000\n")

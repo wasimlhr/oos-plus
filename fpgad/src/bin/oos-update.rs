@@ -13,7 +13,7 @@
 //!                                          the new image by kexec with recovery untouched; a capable image is staged
 //!                                          in the rollback slot first. That start
 //!                                          installs it (rollback slot, recovery, read back, OOS armed), then restarts
-//!                                          warm into its first trial start only with update.warm_restart = on.
+//!                                          warm into its first trial start (not with update.warm_restart = off).
 //!                                          --no-kexec (also: no 'trial kexec') and --new-dt (another device tree,
 //!                                          which kexec cannot try) write it directly;
 //!                                          it starts on trial at the next power-on
@@ -774,7 +774,7 @@ fn finish_kexec(a: &Args, p: &Path, f: kexec::Flags) -> bool {
         }
     }
     notice(&format!(
-        "Update {} installed after its kexec start. Power-cycle into its trial start, or rcS restarts with update.warm_restart = on; it confirms itself about 20 s after the start-up",
+        "Update {} installed after its kexec start. rcS restarts warm into its trial start (with update.warm_restart = off: power-cycle); it confirms itself about 20 s after the start-up",
         short
     ));
     true

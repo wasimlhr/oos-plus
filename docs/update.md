@@ -6,11 +6,12 @@ container: stable start, crash loop, install during the watch, hand-installed im
 and its confirmation. **Not yet verified on hardware: the automatic rollback of a bad update.**
 
 The kexec trial start (below) ran on the unit (2026-11-08): from `install --execute` to the installed build about 20 s,
-then the power-on as trial start, confirmed. Automatic warm restart after installation is host-tested only, not yet
-verified on hardware, so it is off by default. Set `update.warm_restart = on` in `/oos/system.conf` to opt in.
-Without it, power-cycle after installation; acquisition stays off in the install kernel. The first kexec run had
-shown that the network links and the display must stop first (step 3): the package arrived damaged and the display
-stayed dark. In the kexec start the kernel warns twice
+then the power-on as trial start, confirmed. The automatic warm restart after installation is verified on the unit
+(DHO924S, 2026-12-06: web install, kexec start, install, warm restart through the loader, trial confirmed 85 s after
+the upload, acquisition running; no power cycle) and is on by default. `update.warm_restart = off` in
+`/oos/system.conf` keeps the install kernel waiting for a power cycle instead; acquisition stays off in it. The first
+kexec run had shown that the network links and the display must stop first (step 3): the package arrived damaged and
+the display stayed dark. In the kexec start the kernel warns twice
 while the PCIe driver loads (`its_build_mapti_cmd`, `its_build_inv_cmd`: the interrupt translation tables of the
 previous kernel are still there), and every CPU reports "GICv3: CPUn: Booted with LPIs enabled, memory probably
 corrupted" for the same reason (the LPI tables are kept across kexec, see below); the display and the acquisition
@@ -88,10 +89,11 @@ OOS has no loader of its own, so nothing counts the starts before rcS. An image 
 4. The new image's rcS: `oos-oneshot`, `/oos` mounted, then `oos-update boot` finds the install word and handoff and
    runs the ordinary install from there: rollback slot, `recovery`, read back, `OOSK`. This start is no trial start:
    its device tree and loader path are the old build's, and the display comes up from another state. The watcher
-   judges nothing in it. After a successful write with `OOSK` verified, `boot` exits with status 10. Only with
-   `update.warm_restart = on` does rcS close the data partition and request a warm restart. By default it ends rcS
-   and waits for a power cycle. Both paths end before starting the board, UI or watcher. The DHO board also skips
-   FPGA boot and acquisition whenever the kernel command line names the install start, including a failed install.
+   judges nothing in it. After a successful write with `OOSK` verified, `boot` exits with status 10. rcS then closes
+   the data partition and requests a warm restart; with `update.warm_restart = off` it ends rcS and waits for a power
+   cycle instead (the panel keeps the kernel's text, nothing says that it waits). Both paths end before starting the
+   board, UI or watcher. The DHO board also skips FPGA boot and acquisition whenever the kernel command line names the
+   install start, including a failed install.
    The next ordinary start is the first trial start, confirmed or rolled back as for any trial. If
    the install fails after it began writing, the previous build is written back at once. A package that fails its
    check stays at `/oos-kexec.oosupd` (RAM) until the next start, for a look at what damaged it. Failed installs and
@@ -220,9 +222,9 @@ Install on a running OOS:
   the safety net of the kexec start (below). A dry run without `--execute` never starts the kexec restart, with or
   without `--no-kexec` (`kexec_stage` returns before it)
 
-The scope restarts into the new build by kexec, which installs itself (about a minute), then stops. Power-cycle
-into its trial start; System > Update shows the result. With `update.warm_restart = on`, the install instead
-restarts warm automatically into the trial start. If the screen stays dark after that restart, power-cycle:
+The scope restarts into the new build by kexec, which installs itself (about a minute), then restarts warm into its
+trial start; System > Update shows the result. With `update.warm_restart = off` (and in builds before 20261206), the
+install start stops instead: power-cycle into the trial start. If the screen stays dark after that restart, power-cycle:
 the previous build starts if the install did not finish. A package without `trial kexec`, `--no-kexec`
 and `--new-dt` write the image directly: then power-cycle to start it on trial.
 
@@ -381,8 +383,8 @@ Kernel and ramdisk cross the jump once. A separate DTB supplied to kexec-tools i
 In step 4, the staged receiver bounds the header and image size, checks the signature with its own built-in keys,
 checks the target and running build, then hashes and validates the image read from the slot. It does not import the
 carried key. It buffers that verified candidate and uses the ordinary install transaction: save recovery as rollback,
-write recovery, read back, record trial zero and arm OOS. The next card start begins the first trial: a power-cycle
-by default, or a warm restart only with `update.warm_restart = on`.
+write recovery, read back, record trial zero and arm OOS. The next card start begins the first trial: by default
+a warm restart, or a power-cycle with `update.warm_restart = off`.
 
 The state retains `kexec-payload` for diagnosis and records `staged` separately from `previous`. Slot ownership is
 saved before the first stage write; a cut write can be retried even if its image header is torn. A failed stage or
