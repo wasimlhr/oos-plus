@@ -151,6 +151,11 @@ impl Ui {
 
     /// Eye page, per record. Clock, when set, is the strobe: its edges fold the source (DQ vs DQS).
     pub(in crate::ui) fn eye_update(&mut self, rec: &Record) {
+        // a rate from the record is the automatic setup's (`eye_make`); a set-up keeps the one and not the other, so
+        // after a restart the rate found before stayed fixed, whatever the records said (a 4x rate stayed for good)
+        if self.m.eye_from_record {
+            self.azr.eye_auto.enabled = true;
+        }
         if self.eye_input_blocked(rec) {
             return;
         }
@@ -181,8 +186,7 @@ impl Ui {
             Some(WaveId::Ch(c)) => (1, c),
             Some(WaveId::Ref(i)) => (2, i),
         };
-        let mut key =
-            (tag.0, tag.1, ctag.0, ctag.1, vpd.to_bits(), offset.to_bits(), self.m.eye_rate.to_bits(), pw, ph);
+        let mut key = (tag.0, tag.1, ctag.0, ctag.1, vpd.to_bits(), offset.to_bits(), self.eye_rate_key(), pw, ph);
         let fp = self.eye_reference_fingerprint(id, clk_id);
         if fp.is_some() && fp == self.azr.eye_ref && self.azr.eye.is_some() && self.azr.eye_key == key {
             return;
@@ -218,7 +222,7 @@ impl Ui {
         let (thr, hyst) = self.eye_threshold(recov, &st, clk_id, clk_vpd);
         let Some(rate) = self.eye_rate_of_record(dt) else { return };
         // a found rate that was dropped: the eye of the old rate goes, not only at the next record
-        key.6 = self.m.eye_rate.to_bits();
+        key.6 = self.eye_rate_key();
         // An idle live bus keeps its accumulated eye. A replacement reference
         // without edges must not display the previous reference's results.
         let recovered = if self.azr.eye_auto.enabled && clk_id.is_none() {
@@ -236,6 +240,15 @@ impl Ui {
         // A strobe folds on its own edges and measures its jitter inside each burst (bursts start at any phase).
         let (strobe_fold, clk) =
             if clk_id.is_some() { (Some(eye::strobe_clock(&clk)), eye::strobe_ideal(&clk)) } else { (None, clk) };
+        let acq = self.eye_acquisition(id, dt, v.len());
+        if self.azr.eye_acq.is_some_and(|a| a != acq) {
+            // records of another time base, depth or trigger: the eye of the old ones goes, with its figures
+            if let Some(eye) = self.azr.eye.as_mut() {
+                eye.clear();
+            }
+            self.azr.page = Page { vstep: self.azr.page.vstep, ..Page::default() };
+        }
+        self.azr.eye_acq = Some(acq);
         self.eye_restart(&v, dt, key, reference_changed, pw, ph);
         // made or kept by eye_restart
         let Some(range) = self.azr.eye.as_ref().map(|e| (e.v_min, e.v_max)) else { return };
@@ -270,6 +283,32 @@ impl Ui {
         if fp.is_some() || self.now - self.azr.page.t >= REFRESH {
             self.azr.page.t = self.now;
             self.eye_refresh(&clk, &tie, (&v, dt, t0), &lay, rec);
+        }
+    }
+
+    /// The rate in what the eye is made for: a rate that was set; a rate found from the record follows each record and
+    /// is none of it (a change of the unit interval over `UI_CHANGE` restarts the eye).
+    fn eye_rate_key(&self) -> u64 {
+        if self.m.eye_from_record {
+            0
+        } else {
+            self.m.eye_rate.to_bits()
+        }
+    }
+
+    /// What tells one acquisition from another for the eye of `id`: the sample interval, and for a channel the time
+    /// base, the memory depth and the trigger type (a reference: its length). Records of the same acquisition can
+    /// differ in length by a sample; the settings behind them do not.
+    fn eye_acquisition(&self, id: WaveId, dt: f64, len: usize) -> [u64; 5] {
+        match id {
+            WaveId::Ch(_) => [
+                0,
+                dt.to_bits(),
+                self.m.tscale as u64,
+                self.m.mdepth as u64,
+                self.m.trig_type as u64,
+            ],
+            WaveId::Ref(i) => [1, dt.to_bits(), i as u64, len as u64, 0],
         }
     }
 

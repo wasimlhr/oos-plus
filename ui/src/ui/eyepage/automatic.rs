@@ -607,13 +607,11 @@ impl Ui {
         let Some(wave) = self.eye_samples(rec, self.m.eye_b.unwrap_or(self.m.eye_src)) else { return true };
         let Some(requested) = requested(self, wave.dt) else { return true };
         match infer(&wave.v, wave.dt, requested, self.m.eye_b.is_some(), self.m.eye_pll_bw) {
-            Ok((mut summary, _)) => {
+            Ok((summary, _)) => {
                 if self.m.eye_from_record {
-                    // Noise changes the fitted mean slightly between captures;
-                    // preserve its nominal UI so real fresh captures accumulate.
-                    if self.m.eye_rate > 0.0 && (summary.rate / self.m.eye_rate - 1.0).abs() < 0.05 {
-                        summary.rate = self.m.eye_rate;
-                    }
+                    // the rate follows each record: it is no part of what the eye is made for (`eye_rate_key`), so
+                    // fresh records still accumulate. Kept within 5 % before, a rate found once from a wrong record
+                    // stayed (9.99 Mb/s shown for a 10.000 Mb/s signal on a unit)
                     self.m.eye_rate = summary.rate;
                 }
                 self.azr.eye_auto.summary = Some(summary);

@@ -146,6 +146,9 @@ impl Ui {
                     &[("Measured", &p.measured), ("Model", &p.model)],
                 );
             }
+            if l.key.h > 0 {
+                self.eye_key_line(cv, l.key);
+            }
             cv.no_clip();
         }
         self.draw_eye_tab(cv);
@@ -342,6 +345,41 @@ impl Ui {
 
     /// A text box: a title, then columns of figures under their heads. Rows that do not fit stay out, the first are
     /// the ones that matter most.
+    /// The line of key figures of a narrow pane, which has no room for the tables: the eye's height and width (the
+    /// model's, as in the table), the TIE rms and the total jitter at the BER. A figure not there yet is a dash.
+    fn eye_key_line(&self, cv: &mut Canvas, r: Rect) {
+        let f = crate::font::Fonts::get(0);
+        let p = &self.azr.page;
+        let find = |cells: &'_ [Cell], label: &str| cells.iter().find(|c| c.label == label).cloned();
+        let items = [
+            ("Height", find(&p.eye_model, "Height")),
+            ("Width", find(&p.eye_model, "Width")),
+            ("TIE rms", find(&p.measured, "TIE rms")),
+            ("TJ@BER", find(&p.model, "TJ@BER")),
+        ];
+        cv.round(r, 4, BAR, 255);
+        let cw = (r.w - 12) / items.len() as i32;
+        for (i, (label, c)) in items.iter().enumerate() {
+            let x = r.x + 8 + i as i32 * cw;
+            let y = r.y + r.h - 6;
+            cv.set_clip(Rect::new(x, r.y, cw - 6, r.h));
+            cv.text(&f.s, x, y, label, DIM);
+            let (value, tone) = match c {
+                Some(c) => (
+                    c.value.as_str(),
+                    match c.kind {
+                        Kind::Measured => MEASURED,
+                        Kind::Model => MODELLED,
+                        Kind::Missing => DIM,
+                    },
+                ),
+                None => ("-", DIM),
+            };
+            cv.text(&f.s, x + f.s.width(label) + 6, y, value, tone);
+            cv.no_clip();
+        }
+    }
+
     fn eye_box(&self, cv: &mut Canvas, r: Rect, title: &str, rows: i32, cols: &[(&str, &[Cell])]) {
         // dense tables of figures: the normal text size at every setting, their rows and columns are made for it
         let f = crate::font::Fonts::get(0);
