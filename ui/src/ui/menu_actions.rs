@@ -6,6 +6,7 @@
 //! settings they bring along. A new item gets its action here and its text in `menu_text.rs`.
 
 use super::*;
+use crate::settings::Resets;
 
 impl Ui {
     /// The shared rows a protocol's set-up gives (its baud rate, bits, parity ...) into the decoder of `m`.
@@ -912,9 +913,21 @@ impl Ui {
         self.reset_catalog_statistics();
     }
 
+    /// A change of what is measured: the picture, an armed Single and the statistics start over.
     pub(super) fn settings_changed(&mut self) {
+        self.settings_changed_by(Resets::Statistics);
+    }
+
+    /// A change that makes `resets` start over (a row's `Setting::resets`, settings.rs): `Statistics` the picture,
+    /// an armed Single and the statistics of the measurements, `Picture` the first two, `Nothing` nothing.
+    pub(super) fn settings_changed_by(&mut self, resets: Resets) {
+        if matches!(resets, Resets::Nothing { .. }) {
+            return;
+        }
         self.acquiring_changed();
-        self.clear_measurement_statistics();
+        if resets == Resets::Statistics {
+            self.clear_measurement_statistics();
+        }
     }
 
     /// What a change of a setting and a Run, Stop or Single have in common, without clearing the statistics: those

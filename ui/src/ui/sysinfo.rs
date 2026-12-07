@@ -89,6 +89,31 @@ fn bytes(b: u64) -> String {
     si_short(b as f64, "B")
 }
 
+/// The boot card's bus timing and the device tree's maximum (docs/boot.md): amber when the card runs slower than high
+/// speed. Without a timing the line says why: the card off, removed, a log line the device tree contradicts, the log
+/// still being read; `-` when there is nothing to read.
+fn card_rows(r: &oos_hal::bootcard::Report) -> [Row; 2] {
+    use oos_hal::bootcard::Source;
+    let now = match (r.timing, r.source, r.clock) {
+        (Some(t), Source::Ios, Some(hz)) => format!("{} {}", t.name(), si_trimmed(hz as f64, "Hz", 5)),
+        (Some(t), Source::Log, _) => format!("{} (kernel log)", t.name()),
+        (Some(t), ..) => t.name().to_string(),
+        (None, Source::Ios, _) => "unknown (ios)".to_string(),
+        (None, Source::Off, _) => "card off (ios)".to_string(),
+        (None, Source::Removed, _) => "removed (kernel log)".to_string(),
+        (None, Source::Conflict, _) => "log above max".to_string(),
+        (None, Source::Pending, _) => "reading log".to_string(),
+        (None, Source::Log | Source::None, _) => "-".to_string(),
+    };
+    let colour = match (r.timing, r.source) {
+        (Some(_), _) if r.below_hs() => AMBER,
+        (Some(_), _) => TEXT,
+        (None, Source::Conflict) => AMBER,
+        (None, _) => DIM,
+    };
+    [kvc("Card bus", now, colour), kvc("Card bus max", r.max.map_or("-", |t| t.name()), TEXT)]
+}
+
 /// Colour of a temperature against a warning and a limit.
 fn temp_col(t: f32, warn: f32, limit: f32) -> Rgb {
     if t >= limit {
@@ -180,6 +205,7 @@ impl Ui {
             Some((v, _)) => kvc("FPGA", format!("{:#010x} (unexpected)", v), RED),
             None => kv("FPGA", "-"),
         });
+        a.extend(card_rows(&crate::bootcard::report()));
         a.push(kv("Uptime", uptime().unwrap_or("-".into())));
         a.push(if self.net.addr.is_empty() {
             kvc("Network", "not connected", DIM)
@@ -539,6 +565,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_card_rows_say_timing_clock_and_max() {
+        use oos_hal::bootcard::{Report, Source, Timing};
+        let val = |rows: &[Row; 2], i: usize| match &rows[i] {
+            Row::Kv(_, v, c) => (v.clone(), *c),
+            _ => unreachable!(),
+        };
+        let ios = Report {
+            timing: Some(Timing::Sdr104),
+            clock: Some(148_500_000),
+            max: Some(Timing::Sdr104),
+            source: Source::Ios,
+        };
+        assert_eq!(val(&card_rows(&ios), 0), ("SDR104 148.5 MHz".to_string(), TEXT));
+        // HS below a UHS-I maximum is the timing meant, no fallback; DS is one
+        let log = Report { timing: Some(Timing::Hs), clock: None, source: Source::Log, ..ios };
+        assert_eq!(val(&card_rows(&log), 0), ("HS (kernel log)".to_string(), TEXT));
+        let ds = Report { timing: Some(Timing::Ds), ..log };
+        assert_eq!(val(&card_rows(&ds), 0), ("DS (kernel log)".to_string(), AMBER));
+        let rows = card_rows(&Report::UNKNOWN);
+        assert_eq!((val(&rows, 0), val(&rows, 1).0), (("-".to_string(), DIM), "-".to_string()));
+        // no timing: each reason its own text
+        let why = |source| val(&card_rows(&Report { source, max: Some(Timing::Hs), ..Report::UNKNOWN }), 0);
+        assert_eq!(why(Source::Off), ("card off (ios)".to_string(), DIM));
+        assert_eq!(why(Source::Removed), ("removed (kernel log)".to_string(), DIM));
+        assert_eq!(why(Source::Conflict), ("log above max".to_string(), AMBER));
+        assert_eq!(why(Source::Pending), ("reading log".to_string(), DIM));
+        assert_eq!(why(Source::Ios), ("unknown (ios)".to_string(), DIM));
     }
 
     #[test]
