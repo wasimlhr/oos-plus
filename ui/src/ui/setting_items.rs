@@ -369,6 +369,14 @@ mod tests {
     }
 
     /// The menu item of a row; a numbered row by the item of its first instance.
+    /// oos-plus: rows of the table that have no menu item of their own. `bode_link`: the Bode plot reaches its
+    /// generator through the external generator page (`extgen`), which has the connection of its own; the key stays, so
+    /// that a setup that has it still loads. `strip`: the strip's row in the menus is the fork's own (`strip_docks`):
+    /// it leaves Hidden out of the Default layout and names Below "Under" there, which a row of fixed options cannot.
+    /// `density`: the Windows page's Full screen row (On or Off), not a row of choices named after it. The setup, SCPI
+    /// and the table use the rows.
+    const FORK_ROWS: [&str; 3] = ["bode_link", "strip", "density"];
+
     fn item_of(s: &Setting) -> Item {
         let it = ITEMS.iter().find(|(_, k)| *k == s.key).map(|(i, _)| *i);
         let it = it.or_else(|| NUMBERED.iter().find(|(_, k)| *k == s.key).map(|(f, _)| f(0)));
@@ -378,19 +386,7 @@ mod tests {
     #[test]
     fn every_row_has_its_item_and_a_step_changes_it() {
         for s in crate::settings::all() {
-            // oos-plus: the Bode plot reaches its generator through the external generator page (`extgen`), which
-            // has the connection of its own; the key stays, so that a setup that has it still loads
-            if s.key == "bode_link" {
-                continue;
-            }
-            // oos-plus: the strip's row in the menus is the fork's own (`strip_docks`): it leaves Hidden out of the Default
-            // layout and names Below "Under" there, which a row of fixed options cannot; the setup and SCPI use the row
-            if s.key == "strip" {
-                continue;
-            }
-            // oos-plus: the density is the Windows page's Full screen row (On or Off), not a row of choices named
-            // after it; the setup and the table use the density row
-            if s.key == "density" {
+            if FORK_ROWS.contains(&s.key) {
                 continue;
             }
             let it = item_of(s);
@@ -445,10 +441,20 @@ mod tests {
         };
         for (slices, root, _, _) in GROUPS {
             for s in slices.iter().flat_map(|g| g.iter()) {
-                let mut ui = crate::ui::testkit::demo_ui();
-                armed(&mut ui);
-                assert!(ui.setting_adjust(item_of(s), 1), "{}", s.key);
-                assert_eq!(started_over(&ui), expected(s, &ui, true), "{}: the menu row", s.key);
+                // oos-plus: a row without a menu item of its own is checked over SCPI alone
+                if !FORK_ROWS.contains(&s.key) {
+                    let mut ui = crate::ui::testkit::demo_ui();
+                    armed(&mut ui);
+                    let it = item_of(s);
+                    // oos-plus: the reference level of the spectrum steps in the range table (`Ui::range_step`), which
+                    // `adjust` reaches before the row
+                    if it == Item::SpecRef {
+                        ui.adjust(it, 1);
+                    } else {
+                        assert!(ui.setting_adjust(it, 1), "{}", s.key);
+                    }
+                    assert_eq!(started_over(&ui), expected(s, &ui, true), "{}: the menu row", s.key);
+                }
                 let crate::settings::Scpi::Cmd(c) = s.scpi else { continue };
                 let (mut sc, mut ui, cv) = scpi_session();
                 armed(&mut ui);
@@ -569,7 +575,12 @@ mod tests {
             let n = ui.results.rows.first().map_or(0, |r| r.n);
             let more = count(&mut ui);
             assert!(more > n, "{:?}: no new results", it);
-            assert!(ui.setting_adjust(it, 1));
+            // oos-plus: the dock of the strip is the fork's own menu row (`strip_docks`), not a row of the table
+            if it == Item::StripDock {
+                ui.adjust(it, 1);
+            } else {
+                assert!(ui.setting_adjust(it, 1), "{:?}", it);
+            }
             assert_eq!(ui.results.rows.first().map_or(0, |r| r.n), more, "{:?} cleared the statistics", it);
         }
         for it in [Item::ChScale(0), Item::HScale] {

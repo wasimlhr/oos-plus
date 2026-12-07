@@ -481,8 +481,9 @@ impl Ui {
                 self.azr.spec_avg = None;
                 self.analyzer_update();
             }
-            // a level of a reference trigger does not restart what was measured
-            if !(matches!(it, Item::TrigLevel | Item::TrigLevel2) && self.m.trig_ref.is_some()) {
+            // a level of a reference trigger does not restart what was measured, nor does the reference level of the
+            // spectrum (its row's `resets`: the page starts its own averaging again)
+            if !(matches!(it, Item::TrigLevel | Item::TrigLevel2) && self.m.trig_ref.is_some()) && it != Item::SpecRef {
                 self.settings_changed();
             }
             return;
@@ -496,6 +497,12 @@ impl Ui {
             return;
         }
         let _ = self.adjust_scope(it, d) || self.adjust_tools(it, d) || self.adjust_more(it, d);
+        // the dock of the strip moves the strip and the statistics card, not what is measured (the row `strip_dock`
+        // resets nothing): the plot is laid out again for its new size
+        if it == Item::StripDock {
+            self.relayout();
+            return;
+        }
         // nor does which values a trend chart shows
         if matches!(it, Item::TrendSel(_)) {
             self.relayout();
