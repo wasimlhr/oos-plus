@@ -33,6 +33,8 @@ marked stable or experimental in its reference and versioned as a whole
 ([ADR 0055](adr/code/0055-the-remote-interface-is-stable-and-versioned.md)). Add-ons use the same interface from a
 process of their own on the scope, not code inside `oos-ui`
 ([ADR 0056](adr/code/0056-add-ons-run-outside-the-core-and-use-a-stable-extension-interface.md)); both are accepted.
+A glance client in `glasses/` draws a 576×288 view of one trace and three readings on a host, from `GET /ui-state` and
+`POST /mcp`. It does not run on the scope ([glance.md](glance.md)).
 
 ## The programs of the image
 

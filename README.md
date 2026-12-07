@@ -140,7 +140,7 @@ Every transport feeds the same interpreter, on the scope and in the desktop app.
 | HiSLIP | TCP 4880 | the desktop app and `--serve`: `TCPIP0::<address>::hislip0::INSTR` |
 | VXI-11 | 111, 9009 | on the scope: `TCPIP0::<address>::INSTR` |
 | VNC | TCP 5900 | a desktop VNC viewer on the live screen; off until Remote services > VNC is on |
-| HTTP | 8080 | web remote with the live screen; `POST /mcp` gives AI assistants the tools `scpi` and `screenshot` |
+| HTTP | 8080 | web remote; `POST /mcp` for assistants ([glance](docs/glance.md) reads it too) |
 
 A measurement in Python, with nothing but the standard library:
 
@@ -222,6 +222,7 @@ adds `minifb` and `windows-sys`. The image for the scope (kernel, initramfs and 
 | `boot/`, `kernel/`, `rootfs/` | image packer and installers, kernel 6.12, initramfs scripts |
 | `keys/` | public keys trusted for updates |
 | `tools/` | host tools and checks; [tools/README.md](tools/README.md) says which ones touch a scope |
+| `glasses/` | host glance page, 576×288 ([docs/glance.md](docs/glance.md)) |
 | `docs/` | documentation ([index](docs/README.md)); `docs/adr/` the decisions, `docs/scpi/` the command reference |
 | `build-windows.ps1`, `run-windows.ps1` | build and run the Windows app |
 
