@@ -48,20 +48,17 @@ impl Page {
         }
     }
 
-    /// Colours the eye: log of the hits on the heat scale, so rare paths stay visible beside the dense levels.
+    /// The eye on the heat scale: log of the hits, so rare paths stay visible beside the dense levels. Drawing colours
+    /// it at the size of its plot (`raster::blit_eye`).
     pub(super) fn paint(&mut self, e: &eye::Eye) {
-        let pal = heat_palette();
         let peak = e.hits.iter().copied().max().unwrap_or(0);
         let k = 255.0 / (1.0 + peak as f32).ln().max(1e-6);
         self.img.clear();
-        self.img.extend(e.hits.iter().map(|&h| {
-            if h == 0 {
-                0
-            } else {
-                pal[(((1.0 + h as f32).ln() * k) as usize).min(255)]
-            }
-        }));
+        self.img.extend(
+            e.hits.iter().map(|&h| if h == 0 { 0 } else { (((1.0 + h as f32).ln() * k) as usize).clamp(1, 255) as u8 }),
+        );
         self.img_w = e.w;
+        self.shown.get_mut().clear();
     }
 
     pub(super) fn chart_trend(&mut self, tr: &[f32], clk: &eye::Clock, cols: usize) {

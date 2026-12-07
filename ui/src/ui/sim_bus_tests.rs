@@ -113,7 +113,7 @@ struct Accepted {
     frame: Option<(usize, usize, usize)>,
     statistics: Vec<(u64, [u64; 4])>,
     eye: Vec<(&'static str, u64)>,
-    image: Vec<u32>,
+    image: Vec<u8>,
 }
 impl Accepted {
     fn of(ui: &Ui) -> Self {

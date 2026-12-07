@@ -172,7 +172,7 @@ impl Ui {
         }
         let (vpd, offset) = self.eye_scale(id);
         let lay = layout(self.eye_page_rect(), self.full_on());
-        let (pw, ph) = (lay.plot.w.max(64), lay.plot.h.max(64));
+        let (pw, ph) = self.eye_raster(lay.plot);
         let tag = match id {
             WaveId::Ch(c) => (0u8, c),
             WaveId::Ref(i) => (1, i),
@@ -364,6 +364,16 @@ impl Ui {
             let thr = eye::decision_level(recov).map_or(0.5 * (st.vmax + st.vmin), |(t, _)| t);
             (thr, 0.1 * clk_vpd)
         }
+    }
+
+    /// The size of the eye's raster: the panel's plot `plot`, or a monitor's that showed the eye in the last
+    /// `VIEW_HOLD` seconds where it is larger, up to `raster::RASTER_MAX`, so the eye there is not the panel's cells
+    /// stretched. The panel draws it smaller, a wider plot interpolates it (`raster::blit_eye`).
+    pub(super) fn eye_raster(&self, plot: Rect) -> (i32, i32) {
+        let (vw, vh, t) = self.azr.eye_view_plot.get();
+        let (vw, vh) = if self.now - t <= raster::VIEW_HOLD { (vw, vh) } else { (0, 0) };
+        let (mw, mh) = raster::RASTER_MAX;
+        (plot.w.max(vw).clamp(64, mw), plot.h.max(vh).clamp(64, mh))
     }
 
     /// A new eye when there is none, its key changed, the signal left or shrank in its range or the reference changed.

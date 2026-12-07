@@ -96,6 +96,11 @@ impl Ui {
     pub(in crate::ui) fn draw_eye(&self, cv: &mut Canvas) {
         let a = self.eye_page_rect();
         let p = &self.azr.page;
+        // a monitor's plot: the next eye is built at its size where that is larger than the panel's (`eye_raster`)
+        if self.plot.view_pass {
+            let plot = layout(a, self.full_on()).plot;
+            self.azr.eye_view_plot.set((plot.w, plot.h, self.now));
+        }
         // full screen drops the column: the eye is the whole plot, and the plot button still goes back
         if self.full_on() {
             let l = layout(a, true);
@@ -228,7 +233,7 @@ impl Ui {
                 };
                 cv.text(&f.s, r.x - 4 - f.s.width(&s), ty, &s, AXIS_TEXT);
             }
-            blit_hits(cv, r, &p.img, p.img_w);
+            raster::blit_eye(cv, r, p);
             if let Some((one, zero)) = p.levels {
                 let span = (e.v_max - e.v_min) as f64;
                 for v in [one, zero] {

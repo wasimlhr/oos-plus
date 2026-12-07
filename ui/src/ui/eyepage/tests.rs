@@ -935,3 +935,42 @@ fn a_table_heading_is_shortened_to_its_column() {
     let cw = (side.jit.w - 12) / 2;
     assert!(w(&draw::box_heading("Jitter breakdown", "Measured", cw - 10, w)) <= cw - 10);
 }
+
+/// On a monitor (HDMI) the eye is built for the monitor's plot (up to `RASTER_MAX`), not for the panel's and stretched;
+/// the panel draws the same eye smaller. Without the monitor the eye goes back to the panel's size.
+#[test]
+fn a_monitor_gets_the_eye_at_its_own_resolution() {
+    let mut ui = page(CLEAN, 2);
+    let panel = layout(ui.eye_page_rect(), false).plot;
+    assert_eq!(ui.azr.eye.as_ref().map(|e| (e.w, e.h)), Some((panel.w as usize, panel.h as usize)));
+    let mut n = Noise(0x2545_f491_4f6c_dd1d);
+    let mut monitor = Canvas::new(1920, 1080);
+    ui.render_view(&mut monitor);
+    let (vw, vh, _) = ui.azr.eye_view_plot.get();
+    assert!(vw > panel.w && vh > panel.h, "monitor plot {}x{} panel {:?}", vw, vh, panel);
+    for _ in 0..2 {
+        ui.render_view(&mut monitor);
+        ui.last[0] = Some(record(CLEAN, &mut n));
+        ui.measure_last();
+        ui.analyzer_update();
+        ui.now += REFRESH;
+    }
+    let e = ui.azr.eye.as_ref().expect("an eye");
+    let (mw, mh) = raster::RASTER_MAX;
+    assert_eq!((e.w, e.h), (vw.min(mw) as usize, vh.min(mh) as usize));
+    assert!(e.w > panel.w as usize && e.h > panel.h as usize);
+    assert!(e.records > 0 && !ui.azr.page.img.is_empty());
+    // both draw it: the panel smaller, the monitor as it is
+    let mut cv = Canvas::new(PANEL_W, PANEL_H);
+    ui.render(&mut cv);
+    ui.render_view(&mut monitor);
+    let sizes: Vec<(i32, i32)> = ui.azr.page.shown.borrow().iter().map(|(s, _)| *s).collect();
+    assert!(sizes.contains(&(vw, vh)) && sizes.contains(&(panel.w, panel.h)), "{:?}", sizes);
+    // the monitor is gone: the next eye is the panel's again
+    ui.now += raster::VIEW_HOLD + 1.0;
+    ui.last[0] = Some(record(CLEAN, &mut n));
+    ui.measure_last();
+    ui.analyzer_update();
+    let e = ui.azr.eye.as_ref().expect("an eye");
+    assert_eq!((e.w, e.h), (panel.w as usize, panel.h as usize));
+}

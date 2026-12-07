@@ -86,6 +86,8 @@ pub struct State {
     pub eye_acq: Option<[u64; 5]>,
     pub eye_sim_revision: Option<(usize, u64)>,
     pub eye_res: Option<(eye::EyeMeas, eye::Jitter, f64)>,
+    /// the eye's plot on a monitor (HDMI) as it was last drawn: width, height and when (`Ui::eye_raster`)
+    pub(super) eye_view_plot: Cell<(i32, i32, f64)>,
     pub page: super::eyepage::Page,
     pub power: Vec<String>,
     /// the Switching page's figures as a table (a row of cells each: name, mean, min, max, standard deviation, count)
@@ -134,7 +136,7 @@ impl State {
             ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut o.$f);)* };
         }
         swap!(spec, spec_avg, wf, dist, peaks, spec_stop, spec_t, limit, limit_n, limit_over, limit_worst, eye,
-              eye_auto, eye_key, eye_ref, eye_acq, eye_sim_revision, eye_res, page, power, mag, mag_note, dq, mech, inv_note,
+              eye_auto, eye_key, eye_ref, eye_acq, eye_sim_revision, eye_res, eye_view_plot, page, power, mag, mag_note, dq, mech, inv_note,
               dpt, dpt_loss, dpt_note, dpt_t, dpt_v, dpt_i, dpt_g);
         self.monitor = Some(o);
     }
