@@ -825,8 +825,7 @@ impl<P: port::Port> Loop<P> {
         }
         let ahead = ahead.is_some();
         if !ahead {
-            disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
-            self.batch.holdoff(&mut self.state, &mut self.bar, &b);
+            self.batch.disarm(&mut self.armed, &mut self.state, &mut self.bar, (&mut self.c2h, &mut self.clock), &b);
         }
         if self.armed.unconfirmed {
             return;

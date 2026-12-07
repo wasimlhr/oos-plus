@@ -745,12 +745,9 @@ impl<U: Send + 'static> Http<U> {
                 false => refused(),
             },
             // routes the program answers on the connection itself (`Site::take`): noVNC's script and its WebSocket
-            "/novnc.js" | "/websockify" => {
-                if site.take(route, &text, req_body, s, link, &self.senders) {
-                    self.pending.remove(i);
-                    return false;
-                }
-                ("404 Not Found", "text/plain", b"not found".to_vec())
+            "/novnc.js" | "/websockify" if site.take(route, &text, req_body, s, link, &self.senders) => {
+                self.pending.remove(i);
+                return false;
             }
             _ => match site.answer(route, post, req_body) {
                 // made on a sender thread, 503 when they are all busy (#205); its room is reserved before it is made

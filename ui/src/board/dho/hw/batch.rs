@@ -109,6 +109,32 @@ impl BatchRun {
         }
     }
 
+    /// `plan::disarm` before the batch `b` is armed, then the holdoff spread of `b` (oos-plus, `holdoff`).
+    pub(super) fn disarm<B: Bus, R: std::io::Read, C: Clock>(
+        &mut self,
+        armed: &mut super::plan::Armed,
+        state: &mut seq::State,
+        bar: &mut B,
+        (c2h, clock): (&mut R, &mut C),
+        b: &Settings,
+    ) {
+        super::plan::disarm(armed, state, bar, c2h, clock);
+        self.holdoff(state, bar, b);
+    }
+
+    /// `plan::prearm` of the batch `next` (oos-plus): first its holdoff spread (`holdoff`), that of the batch about to
+    /// be armed, which upstream's prearm takes from `next` (#737); `admit` changes only its frames.
+    fn prearm<B: Bus, R: std::io::Read, C: Clock>(
+        &mut self,
+        io: Io<'_, B, R, C>,
+        next: &Settings,
+        p: &hz::Params,
+        armed: &mut super::plan::Armed,
+    ) {
+        self.holdoff(&mut *io.state, &mut *io.bar, next);
+        super::plan::prearm(io, next, p, armed);
+    }
+
     /// The batch just read: `count` frames of the settings `b` configured as `p`, read in `batch_ms`.
     pub(super) fn take<P: port::Port>(
         &mut self,
@@ -134,10 +160,7 @@ impl BatchRun {
         // not in average mode, where a clear may have to come first, and not where the deep measurements
         // read the newest frame raw (its ring must stay for the replay at STOP)
         if prearm_on() && avg.is_none() && !b.single && prearm_keeps_replay(b, &p, deep_want) {
-            // oos-plus: the holdoff spread is that of the batch about to be armed (`State::holdoff_steps`), which
-            // upstream's prearm now takes from `next` (#737); `admit` changes only its frames
-            self.holdoff(state, bar, next);
-            super::plan::prearm(Io { state, bar, c2h, clock, out, n: seq_n, stamp }, next, &p, armed);
+            self.prearm(Io { state, bar, c2h, clock, out, n: seq_n, stamp }, next, &p, armed);
         }
         let fb = seq::frame_bytes(b, &p);
         // decode before taking the lock: the UI must not wait for 100 k-point conversions;
