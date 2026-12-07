@@ -67,8 +67,8 @@ use oos_remote::{announce, hislip, http, vxi11};
 // the model and the settings table (ADR 0064): their paths in this crate stay `crate::model` and the like
 use oos_model::{decode, logic, math, model, settings, words, zone};
 use oos_system::{
-    base64, clock, clockfloor, ethlink, gadget, json, mdns, net, net6, netacl, placement, remote, sntp, ssh, sysconf,
-    system, usbtmc,
+    base64, clock, clockfloor, ethlink, gadget, json, mdns, net, net6, netacl, placement, remote, shutdown, sntp, ssh,
+    sysconf, system, usbtmc,
 };
 
 use gfx::Canvas;
@@ -287,7 +287,8 @@ fn main() {
 /// HiSLIP. VXI-11 stays on the scope, where port 111 is free. `OOS_DEMO_LOOP=<mask>` puts the generator on those
 /// channels, as a cable from the output would.
 fn serve(mut ui: Ui, args: &[String]) {
-    let (mut web, mut scpi, mut vxi, mut hislip, mut ann) = lan(false, args, &ui.acl());
+    let (mut web, mut scpi, mut vxi, mut hislip, mut ann) = lan(false, args, &ui.acl(), true);
+    ui.computer_listeners(vxi.service_port().is_some(), hislip.port());
     let mut cv = Canvas::new(ui.scr.w, ui.scr.h);
     let live = shots::Live::default();
     while !ui.asks.quit {
@@ -305,24 +306,31 @@ fn serve(mut ui: Ui, args: &[String]) {
 }
 
 /// The scope, where port 111 is free for VXI-11: the acquisition device is present, or the boot identity was read.
-/// A computer has neither, and accepts HiSLIP instead.
+/// A computer has neither, and accepts HiSLIP instead; the scope accepts it too with its switch (`hislip_listens`).
 fn on_scope() -> bool {
     std::path::Path::new("/dev/xdma0_bypass").exists()
         || matches!(oos_hal::model::platform().source, oos_hal::model::Source::Vendor)
 }
 
+/// oos-ui's version, which the identification page and the announcement name: oos-remote's own is not released.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// SCPI, the web server, and whichever of VXI-11 and HiSLIP this machine accepts, plus the announcement. `acl`: the
-/// address list they check, the one the screen sets (`Ui::acl`).
+/// address list they check, the one the screen sets (`Ui::acl`); `hislip`: `remote.hislip` (`hislip_listens`).
 fn lan(
     scope: bool,
     args: &[String],
     acl: &netacl::Shared,
+    hislip: bool,
 ) -> (site::Web, scpi::Scpi, vxi11::Server<scpi::Program>, hislip::Server<scpi::Program>, announce::Announcer) {
-    let (web, scpi, vxi, hislip) = lan_servers(scope, args, acl);
+    let (web, scpi, vxi, hislip) = lan_servers(scope, args, acl, hislip);
     let services = announce::listening(web.port(), scpi.port(), vxi.service_port(), hislip.port());
-    // mDNS would bind 5353 on every interface; on loopback there is nobody to announce to
-    let ann =
-        if net::loopback_only() { announce::Announcer::closed() } else { announce::Announcer::open(&services) };
+    // oos-plus: mDNS would bind 5353 on every interface; on loopback there is nobody to announce to
+    let ann = if net::loopback_only() {
+        announce::Announcer::closed()
+    } else {
+        announce::Announcer::open(&services, VERSION)
+    };
     (web, scpi, vxi, hislip, ann)
 }
 
@@ -331,16 +339,35 @@ fn lan_servers(
     scope: bool,
     args: &[String],
     acl: &netacl::Shared,
+    hislip_on: bool,
 ) -> (site::Web, scpi::Scpi, vxi11::Server<scpi::Program>, hislip::Server<scpi::Program>) {
     let mut web = site::Web::open(lan_port(args, "--web-port", 8080));
     let mut scpi = scpi::Scpi::open(lan_port(args, "--scpi-port", 5555));
     let mut vxi = if scope { vxi11::Server::open() } else { vxi11::Server::closed() };
     let hislip_port = lan_port(args, "--hislip-port", hislip::PORT);
     vnc::set_configured_port(lan_port(args, "--vnc-port", vnc::PORT));
-    let mut hislip = if scope { hislip::Server::closed() } else { hislip::Server::open(hislip_port) };
+    let mut hislip = hislip::Server::closed();
+    hislip.set_open(hislip_listens(scope, hislip_on).then_some(hislip_port));
     (web.acl, scpi.acl, vxi.acl, hislip.acl) = (acl.clone(), acl.clone(), acl.clone(), acl.clone());
-    web.offer(http::Offer { scpi_port: scpi.port(), vxi11: vxi.service_port().is_some(), hislip_port: hislip.port() });
+    web.offer(http::Offer {
+        scpi_port: scpi.port(),
+        vxi11: vxi.service_port().is_some(),
+        hislip_port: hislip.port(),
+        version: VERSION,
+    });
     (web, scpi, vxi, hislip)
+}
+
+/// Whether HiSLIP listens: on a computer always (it has no VXI-11), on the scope only with `remote.hislip`, which is
+/// off by default until HiSLIP ran on a unit (ADR 0102).
+fn hislip_listens(scope: bool, switch: bool) -> bool {
+    !scope || switch
+}
+
+/// HiSLIP's port tried again (`remote_services`, once a second) while it should listen and is not up: true when it
+/// came up, so the identification page and discovery are offered it.
+fn hislip_again(h: &mut hislip::Server<scpi::Program>, scope: bool, switch: bool, port: u16) -> bool {
+    hislip_listens(scope, switch) && h.listen_again(port)
 }
 
 fn lan_port(args: &[String], name: &str, d: u16) -> u16 {
@@ -901,7 +928,7 @@ struct Device {
     listen_t: Option<std::time::Instant>,
     mdns_now: Option<mdns::Config>,
     mdns: mdns::Mdns,
-    remote_now: Option<[bool; 6]>,
+    remote_now: Option<[bool; 7]>,
     hislip: hislip::Server<scpi::Program>,
     vxi: vxi11::Server<scpi::Program>,
     scpi: scpi::Scpi,
@@ -910,6 +937,7 @@ struct Device {
     live: shots::Live,
     scpi_port: u16,
     web_port: u16,
+    hislip_port: u16,
     scope: bool,
     eth_t: Option<std::time::Instant>,
     eth_t0: std::time::Instant,
@@ -958,9 +986,11 @@ impl Device {
         let eth_t0 = Instant::now();
         let eth_t: Option<Instant> = None;
         input::install_signal_handlers();
-        // the scope accepts VXI-11, a computer HiSLIP instead; the scope announces itself by name (mdns.rs below)
+        // the scope accepts VXI-11, a computer HiSLIP instead (the scope too with its switch); the scope announces
+        // itself by name (mdns.rs below)
         let scope = on_scope();
         let (web_port, scpi_port) = (lan_port(args, "--web-port", 8080), lan_port(args, "--scpi-port", 5555));
+        let hislip_port = lan_port(args, "--hislip-port", hislip::PORT);
         // who may update or control the scope over the network: net.allow (docs/network.md 6), read here at the start;
         // the servers share the list with Remote services > Allowed, which sets it after a change and runs the firewall
         // again
@@ -969,10 +999,10 @@ impl Device {
         if std::path::Path::new(remote::FIREWALL).exists() {
             ui.set_allow_runner(remote::script_runner());
         }
-        let (web, scpi, vxi, hislip) = lan_servers(scope, args, &acl);
-        // System > Network > Remote services, as applied: web, SCPI, VXI-11, SSH and its password login (None: not yet,
-        // at the start)
-        let remote_now: Option<[bool; 6]> = None;
+        let (web, scpi, vxi, hislip) = lan_servers(scope, args, &acl, ui.sys.remote_hislip);
+        // System > Network > Remote services, as applied: web, SCPI, VXI-11, SSH and its password login, USB network,
+        // HiSLIP (None: not yet, at the start)
+        let remote_now: Option<[bool; 7]> = None;
         // the name on the network and the mDNS responder (mdns.rs), as applied; looked at once a second
         let mdns = mdns::Mdns::new(None);
         let mdns_now: Option<mdns::Config> = None;
@@ -1044,6 +1074,7 @@ impl Device {
             live: Default::default(),
             scpi_port,
             web_port,
+            hislip_port,
             scope,
             eth_t,
             eth_t0,
@@ -1241,26 +1272,29 @@ impl Device {
         }
     }
 
-    /// The ports the web page offers to the browser (SCPI, VXI-11, HiSLIP), as they are open now.
+    /// The ports the web page offers to the browser (SCPI, VXI-11, HiSLIP), as they are open now; on a computer the
+    /// Remote services page shows VXI-11 and HiSLIP as they are, since there they do not follow their switches.
     fn offer_ports(&mut self) {
-        self.web.offer(http::Offer {
-            scpi_port: self.scpi.port(),
-            vxi11: self.vxi.service_port().is_some(),
-            hislip_port: self.hislip.port(),
-        });
+        let (vxi11, hislip_port) = (self.vxi.service_port().is_some(), self.hislip.port());
+        self.web.offer(http::Offer { scpi_port: self.scpi.port(), vxi11, hislip_port, version: VERSION });
+        if !self.scope {
+            self.ui.computer_listeners(vxi11, hislip_port);
+        }
     }
 
-    /// The services follow their switches: the ports were opened at the start, SSH (oos-ssh) and the USB network
-    /// (oos-gadget) are started by rcS.
+    /// The services follow their switches: the ports were opened at the start (HiSLIP as its switch was then), SSH
+    /// (oos-ssh) and the USB network (oos-gadget) are started by rcS.
     fn remote_services(&mut self) {
         let s = &self.ui.sys;
-        let want = [s.remote_web, s.remote_scpi, s.remote_vxi11, s.remote_ssh, s.ssh_password, s.usb_net];
+        let want =
+            [s.remote_web, s.remote_scpi, s.remote_vxi11, s.remote_ssh, s.ssh_password, s.usb_net, s.remote_hislip];
         if self.remote_now != Some(want) {
-            let was = self.remote_now.unwrap_or([true, true, true, want[3], want[4], want[5]]);
+            let was = self.remote_now.unwrap_or([true, true, true, want[3], want[4], want[5], want[6]]);
             if want[0] != was[0] {
                 self.web.set_open(want[0].then_some(self.web_port));
                 if !want[0] {
                     self.live.vnc.close();
+                    self.live.web_closed();
                 }
             }
             if want[1] != was[1] {
@@ -1276,16 +1310,21 @@ impl Device {
             if want[5] != was[5] {
                 gadget::apply();
             }
+            if want[6] != was[6] {
+                self.hislip.set_open(hislip_listens(self.scope, want[6]).then_some(self.hislip_port));
+            }
             self.offer_ports();
             self.remote_now = Some(want);
         }
         // a port the oos-ui before this one still held at the start is tried again once a second, while its switch
-        // is on: before, SCPI and the web page stayed off until the next start (#212)
+        // is on: before, SCPI, the web page and HiSLIP stayed off until the next start (#212)
         if self.listen_t.is_none_or(|t| t.elapsed().as_secs() >= 1) {
             self.listen_t = Some(std::time::Instant::now());
             let web = want[0] && self.web.listen_again(self.web_port);
             let scpi = want[1] && self.scpi.listen_again(self.scpi_port);
-            if web || scpi {
+            // HiSLIP too; its mDNS service follows within a second (`mdns_names` reads the listener)
+            let hislip = hislip_again(&mut self.hislip, self.scope, want[6], self.hislip_port);
+            if web || scpi || hislip {
                 self.offer_ports();
             }
         }
@@ -1633,22 +1672,49 @@ impl Device {
         self.startup_store.flush(store::setup_text(self.ui.setup_model()));
     }
 
-    /// Goodbyes on the network (SIGTERM, quit), LEDs off, the monitor closed and the panel restored.
-    fn close(mut self) {
-        self.flush_setup();
-        // goodbyes on the network (SIGTERM, quit)
-        self.mdns.stop();
-        self.inp.set_leds(0);
-        // the clocks' minimums as they were before RUN
-        clockfloor::running(false);
-        if let Some(h) = self.hdmi.take() {
-            h.close();
-        }
-        self.disp.restore();
-        // the panel's DRM file and the inputs' descriptors are closed by the kernel when the process ends, after the
-        // other parts are dropped
-        self.disp.keep_open();
-        self.inp.keep_open();
+    /// The end of oos-ui (quit, SIGTERM, the memory exit) within one deadline (`shutdown::close`, docs/boot.md
+    /// "Closing oos-ui"): the setup flushed, goodbyes on the network, LEDs off, every worker asked to stop and waited
+    /// for, then the monitor closed and the panel restored, once the GPU helper that draws into them is gone.
+    fn close(self) {
+        let Device { mut startup_store, mut mdns, mut inp, gpu, hdmi, disp, ui, live, web, scpi, vxi, hislip, .. } =
+            self;
+        let text = store::setup_text(ui.setup_model());
+        shutdown::close(
+            &shutdown::DEVICE,
+            // the writer is dropped with its flush, so a writer that has nothing left to do is not waited for
+            move |until| startup_store.flush_until(text, until),
+            || {
+                // goodbyes on the network
+                let mut pending: Vec<_> = mdns.stopping().into_iter().collect();
+                inp.set_leds(0);
+                // the clocks' minimums as they were before RUN
+                clockfloor::running(false);
+                // the screen's job workers and services see their channels closed, the live picture's encoder its
+                // end; a worker owns what it works on, so nothing it uses is freed here
+                drop((ui, live, web, scpi, vxi, hislip));
+                pending.extend(shutdown::workers());
+                pending.extend(gpu.map(gpu::Gpu::stopping));
+                pending
+            },
+            disp,
+            hdmi,
+        );
+        // the inputs' descriptors are closed by the kernel when the process ends, after the other parts are dropped
+        inp.keep_open();
+    }
+}
+
+/// The panel and the monitor at the end of oos-ui (`shutdown::close`).
+#[cfg(target_os = "linux")]
+impl shutdown::Display for drm::Display {
+    fn close(self) {
+        drm::Display::close(self)
+    }
+    fn restore(&mut self) {
+        drm::Display::restore(self)
+    }
+    fn keep_open(self) {
+        drm::Display::keep_open(self)
     }
 }
 
@@ -1728,6 +1794,29 @@ fn pick_addresses(mut v: Vec<(String, std::net::Ipv4Addr, bool)>) -> ((String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Break it catches: HiSLIP on the scope without its switch (it is not yet verified on a unit, ADR 0102), or a
+    // switch that also closes HiSLIP on a computer, which has no VXI-11 in its place
+    #[test]
+    fn hislip_listens_on_a_computer_and_on_the_scope_only_with_its_switch() {
+        assert!(hislip_listens(false, false) && hislip_listens(false, true));
+        assert!(!hislip_listens(true, false) && hislip_listens(true, true));
+    }
+
+    // Break it catches: HiSLIP left closed after its port was held at the start (#212) while its switch says on, or
+    // opened by the retry on a scope whose switch is off
+    #[test]
+    fn hislip_is_tried_again_while_it_should_listen() {
+        let held = net6::tcp(0).unwrap();
+        let port = held.local_addr().unwrap().port();
+        let mut h = hislip::Server::<scpi::Program>::closed();
+        h.set_open(hislip_listens(true, true).then_some(port));
+        assert!(h.port().is_none() && !hislip_again(&mut h, true, true, port), "held");
+        drop(held);
+        assert!(!hislip_again(&mut h, true, false, port) && h.port().is_none(), "switch off: stays closed");
+        assert!(hislip_again(&mut h, true, true, port) && h.port() == Some(port));
+        assert!(!hislip_again(&mut h, false, false, port), "up already");
+    }
 
     #[test]
     fn automatic_saving_without_a_startup_screen_is_admitted() {

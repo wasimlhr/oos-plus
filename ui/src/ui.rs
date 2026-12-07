@@ -129,6 +129,7 @@ mod decode_auto;
 mod decrows;
 mod deskew;
 mod dpt;
+mod drain;
 mod eyepage;
 pub(crate) mod facts;
 mod studio;
@@ -864,13 +865,15 @@ pub enum PowerAction {
 
 impl Ui {
     /// Power off or restart, as the buttons of the power dialog ask (SCPI `:SYSTem:POWer:OFF|RESTart CONFIRM`): the main loop
-    /// carries it out. False while an update job runs: a cut now leaves recovery half-written (docs/update.md).
+    /// carries it out once the writes admitted before have finished (`close_begin`). False while an update job runs: a
+    /// cut now leaves recovery half-written (docs/update.md).
     pub(crate) fn power_request(&mut self, action: PowerAction) -> bool {
         if self.update_busy() {
             self.toast("Update running: wait until it is done");
             return false;
         }
-        self.power.action = Some(action);
+        // the drain first: a log it ends says so in the log, the screen says what comes (`close_begin`)
+        self.close_begin(action);
         self.toast(match action { PowerAction::Off => "Powering off ...", PowerAction::Restart => "Restarting ..." });
         true
     }
@@ -963,9 +966,11 @@ impl MeasWorker {
     fn start() -> Option<MeasWorker> {
         let (tx, jobs) = std::sync::mpsc::channel::<MeasJob>();
         let (done, rx) = std::sync::mpsc::channel::<MeasDone>();
+        let running = crate::shutdown::running("measure");
         std::thread::Builder::new()
             .name("measure".into())
             .spawn(move || {
+                let _running = running;
                 crate::placement::to_little_cores();
                 while let Ok((n, work)) = jobs.recv() {
                     let w: Vec<MeasWork> =
@@ -1210,6 +1215,8 @@ pub struct Ui {
     pub scpi_rec_actions: Vec<(String, Box<Model>)>,
     /// the power key's dialog and what it asked the main loop for (input.rs)
     pub power: input::Power,
+    /// closing the card: the drain of the storage owners before Power off or Restart (drain.rs)
+    close: drain::Closing,
     /// hex entry of the keypad picker (protocol trigger value)
     keypad: String,
     /// the numeric entry pad of the Studio sheets (ui/numpad.rs); its text is `keypad`

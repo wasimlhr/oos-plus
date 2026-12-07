@@ -277,15 +277,22 @@ impl Mdns {
         }
     }
 
-    /// Goodbyes and the end of the thread (at the end of oos-ui).
-    pub fn stop(&mut self) {
+    /// At the end of oos-ui: goodbyes, and the thread asked to end; the close waits for it until its deadline
+    /// (`shutdown::close`).
+    pub fn stopping(&mut self) -> Option<crate::shutdown::Pending> {
+        // oos-plus: the control socket is a Unix one; the Windows desktop build has none
         #[cfg(unix)]
         if let Some(control) = self.control.take() {
             control.send(Ctl::Stop);
         }
-        if let Some(h) = self.th.take() {
-            let _ = h.join();
-        }
+        self.th.take().map(|h| crate::shutdown::Pending::thread("mdns", h))
+    }
+
+    /// `stopping`, waited for as long as it takes.
+    #[cfg(test)]
+    fn stop(&mut self) {
+        let forever = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        assert!(crate::shutdown::wait(self.stopping().into_iter().collect(), forever).is_empty());
     }
 }
 

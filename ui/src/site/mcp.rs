@@ -110,7 +110,9 @@ pub fn mcp(body: &str, cx: &mut Ctx) -> Option<Body> {
             Some("scpi") => scpi_tool(&mut run, &args),
             Some("screenshot") => {
                 let shot = super::snapshot(cv);
-                return Some(Body::Later(Box::new(move || {
+                // a PNG of the screen is far below its pixels' 4 bytes each; base64 makes it 4/3 of that
+                let most = (shot.px.len() * 4).div_ceil(3) * 4 + 1024;
+                return Some(Body::Later { most, make: Box::new(move || {
                     let png = crate::gfx::png::png_of(&shot);
                     let result = J::obj(&[(
                         "content",
@@ -121,7 +123,7 @@ pub fn mcp(body: &str, cx: &mut Ctx) -> Option<Body> {
                         ])]),
                     )]);
                     J::obj(&[("jsonrpc", J::s("2.0")), ("id", id), ("result", result)]).to_string().into_bytes()
-                })));
+                }) });
             }
             Some("scope_state") => {
                 let state = scope_state(&mut run);

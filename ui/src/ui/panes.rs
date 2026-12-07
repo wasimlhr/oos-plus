@@ -80,6 +80,18 @@ pub(super) struct SpecBox {
     pub list: Rect,
 }
 
+/// Where the rows and the facts of the peak list go (`Ui::peak_list`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PeakList {
+    /// rows kept free, and the height of one
+    pub rows: i32,
+    pub pitch: i32,
+    /// facts shown, the base line of the first and the distance between two
+    pub facts: i32,
+    pub first: i32,
+    pub step: i32,
+}
+
 /// The nearest "round" step at or above `x`.
 fn round_step(x: f64) -> f64 {
     if !(x > 0.0) || !x.is_finite() {
@@ -160,9 +172,24 @@ impl Ui {
         Rect::new(sort.x, sort.y + (sort.h - h) / 2, sort.w, h)
     }
 
-    /// Lines shown on the trace and in the list: the numbers must match, so no more than the list has room for.
+    /// Rows of the list as far as there is room: those the tracker keeps free (`Tracker::kept`), filled or not, so the
+    /// facts under them stay where they are while lines come and go. The trace shows the lines of these rows: the
+    /// numbers must match.
     fn peaks_shown(&self, b: &SpecBox) -> usize {
-        self.azr.peak_rows.rows().count().min((b.list.h / 18).max(0) as usize)
+        self.azr.peak_rows.kept().min((b.list.h / 18).max(0) as usize)
+    }
+
+    /// Where the rows and `all` facts of the list go: from the rows kept free and the facts, not from the lines listed
+    /// now.
+    pub(super) fn peak_list(&self, b: &SpecBox, all: usize, pane: bool) -> PeakList {
+        let (r, all) = (b.list, all as i32);
+        let n = self.peaks_shown(b) as i32;
+        let facts = all.min((r.h - n * 20) / 17).max(0);
+        // a line gets up to two text rows, the facts the rest
+        let pitch = if n > 0 { ((r.h - facts * 17) / n).min(if facts < all { r.h } else { 46 }) } else { 0 };
+        let y0 = r.y + n * pitch + if n == 0 { 20 } else { 0 };
+        let step = if facts > 0 { ((r.y + r.h - y0) / facts).min(if pane { 40 } else { 24 }) } else { 0 };
+        PeakList { rows: n, pitch, facts, first: y0 + (step + 9) / 2, step }
     }
 
     fn sort_name(&self) -> &'static str {
@@ -233,7 +260,8 @@ impl Ui {
         }
         cv.set_clip(Rect::new(g.x, g.y, g.w + 8, g.h));
         let mut placed: Vec<Rect> = Vec::new();
-        for (k, m) in self.azr.peak_rows.rows().take(self.peaks_shown(b)).enumerate() {
+        for row in self.azr.peak_rows.rows().take(self.peaks_shown(b)) {
+            let (m, color) = (row.m, row.ink(ACCENT));
             let x = g.x + ((m.f - sp.f0) / span * (g.w - 1) as f64).round() as i32;
             let y = (g.y as f32 + (top - m.dbv as f32) / DB_PER_DIV * (g.h as f32 / VDIV)) as i32;
             let mut r = Rect::new(x - 7, (y - 20).max(g.y + 1), 15, 14);
@@ -241,24 +269,26 @@ impl Ui {
                 r.y += 15;
             }
             placed.push(r);
-            cv.vline(x, r.y + r.h, y.max(r.y + r.h), ACCENT);
-            cv.round(r, 3, ACCENT, 255);
-            cv.text_in(&f.sb, r, 1, &format!("{}", k + 1), DARK_TEXT);
+            cv.vline(x, r.y + r.h, y.max(r.y + r.h), color);
+            cv.round(r, 3, color, 255);
+            cv.text_in(&f.sb, r, 1, &format!("{}", row.n), DARK_TEXT);
         }
         cv.no_clip();
     }
 
-    /// Facts beside the peaks in the list: first what the view would otherwise not say.
-    pub(super) fn spec_facts(&self, sp: &spectrum::Spectrum) -> Vec<(String, String)> {
+    /// Facts beside the peaks in the list: first what the view would otherwise not say. Which facts there are follows the
+    /// settings only: a value not known yet is a dash, so the rows under it do not move when it comes.
+    pub(super) fn spec_facts(&self, sp: &spectrum::Spectrum, pane: bool) -> Vec<(String, String)> {
         let db = |x: f64, u: &str| format!("{:.1} {}", x, u);
         let mut v = Vec::new();
         if self.azr.limit.is_some() {
             v.push(("Limit".to_string(), format!("{} of {} over", self.azr.limit_over, self.azr.limit_n)));
-            if let Some((hz, over)) = self.azr.limit_worst {
-                v.push(("Worst".to_string(), format!("+{:.1} dB {}", over, si_short(hz, "Hz"))));
-            }
+            let worst =
+                self.azr.limit_worst.map_or("-".into(), |(hz, over)| format!("+{:.1} dB {}", over, si_short(hz, "Hz")));
+            v.push(("Worst".to_string(), worst));
         }
-        if let Some(d) = &self.azr.dist {
+        let dist = self.m.spec_dist && !pane;
+        if let Some(d) = self.azr.dist.as_ref().filter(|_| dist) {
             v.push(("f1".to_string(), format!("{} {}", si(d.f1, "Hz"), db(d.a1_dbv, "dBV"))));
             v.push(("THD".to_string(), format!("{} ({:.3} %)", db(d.thd_db, "dB"), d.thd_pct)));
             v.push(("THD+N".to_string(), db(d.thdn_db, "dB")));
@@ -266,6 +296,8 @@ impl Ui {
             v.push(("SINAD".to_string(), db(d.sinad_db, "dB")));
             v.push(("SFDR".to_string(), db(d.sfdr_dbc, "dBc")));
             v.push(("ENOB".to_string(), format!("{:.2} bit", d.enob)));
+        } else if dist {
+            v.extend(["f1", "THD", "THD+N", "SNR", "SINAD", "SFDR", "ENOB"].map(|l| (l.to_string(), "-".to_string())));
         }
         let ac = spectrum::acpr(sp, self.m.spec_acpr_w, self.m.spec_acpr_s);
         let dbn = |x: f64| if x.is_finite() { format!("{:.1} dB", x) } else { "-".into() };
@@ -284,7 +316,8 @@ impl Ui {
     }
 
     /// The list: sort button, one row per line with a bar for its height over the noise, facts in what is left. The rows
-    /// share the whole height, so a short list is a large one, not a gap.
+    /// the tracker keeps free stay when their lines go, so the facts stay put while lines come and go; a held line is
+    /// dim, with its last values.
     pub(super) fn draw_peaks(&self, cv: &mut Canvas, b: &SpecBox, sp: &spectrum::Spectrum, pane: bool) {
         let f = self.fonts();
         if b.sort.w == 0 { return; }
@@ -300,26 +333,25 @@ impl Ui {
         cv.text(&f.s, head.x + 22, head.y + head.h - 5, "Frequency", DIM);
         let lv = "Level";
         cv.text(&f.s, head.right() - 4 - f.s.width(lv), head.y + head.h - 5, lv, DIM);
-        let n = self.peaks_shown(b) as i32;
-        let facts = self.spec_facts(sp);
-        let nf = (facts.len() as i32).min((r.h - n * 20) / 17).max(0);
-        // a line gets up to two text rows, the facts the rest
-        let pitch = if n > 0 { ((r.h - nf * 17) / n).min(if nf < facts.len() as i32 { r.h } else { 46 }) } else { 0 };
-        let top = self.azr.peak_rows.rows().take(n as usize).map(|m| m.dbv).fold(f64::MIN, f64::max);
-        let strongest = self.azr.peak_rows.rows().map(|m| m.dbv).fold(f64::MIN, f64::max);
-        for (k, m) in self.azr.peak_rows.rows().take(n as usize).enumerate() {
+        let facts = self.spec_facts(sp, pane);
+        let at = self.peak_list(b, facts.len(), pane);
+        let (n, pitch) = (at.rows, at.pitch);
+        let top = self.azr.peak_rows.rows().take(n as usize).map(|p| p.m.dbv).fold(f64::MIN, f64::max);
+        let strongest = self.azr.peak_rows.rows().map(|p| p.m.dbv).fold(f64::MIN, f64::max);
+        for (k, p) in self.azr.peak_rows.rows().take(n as usize).enumerate() {
+            let (m, color) = (p.m, p.ink(ACCENT));
             let y = r.y + k as i32 * pitch;
             let row = Rect::new(r.x, y, r.w, pitch);
             if k % 2 == 1 {
                 cv.fill(row, ROW_ALT);
             }
             let tag = Rect::new(r.x + 2, y + (pitch.min(20) - 14) / 2, 15, 14);
-            cv.round(tag, 3, ACCENT, 255);
-            cv.text_in(&f.sb, tag, 1, &format!("{}", k + 1), DARK_TEXT);
+            cv.round(tag, 3, color, 255);
+            cv.text_in(&f.sb, tag, 1, &format!("{}", p.n), DARK_TEXT);
             let ty = tag.y + 12;
-            cv.text(&f.sb, r.x + 22, ty, &si_digits(m.f, "Hz", 5), TEXT);
+            cv.text(&f.sb, r.x + 22, ty, &si_digits(m.f, "Hz", 5), p.ink(TEXT));
             let s = format!("{:.1} dBV", m.dbv);
-            cv.text(&f.s, r.x + r.w - 4 - f.s.width(&s), ty, &s, LABEL);
+            cv.text(&f.s, r.x + r.w - 4 - f.s.width(&s), ty, &s, p.ink(LABEL));
             // height over the noise on the scale of the list
             let span = (top - sp.floor_dbv).max(1.0);
             let w = (((m.dbv - sp.floor_dbv) / span).clamp(0.0, 1.0) * (r.w - 26) as f64) as i32;
@@ -328,22 +360,20 @@ impl Ui {
                     if m.dbv == strongest { "strongest".to_string() } else { format!("{:.1} dBc", m.dbv - strongest) };
                 cv.text(&f.s, r.x + 22, ty + 15, &s, DIM);
             }
-            cv.fill(Rect::new(r.x + 22, y + pitch - 3, w, 2), scale(ACCENT, 150));
+            cv.fill(Rect::new(r.x + 22, y + pitch - 3, w, 2), scale(color, 150));
         }
-        if n == 0 {
+        if self.azr.peak_rows.rows().next().is_none() {
             cv.text(&f.s, r.x + 4, r.y + 14, "No lines above the noise", DIM);
         }
-        let y0 = r.y + n * pitch + if n == 0 { 20 } else { 0 };
-        let room = r.y + r.h - y0;
-        let step = if nf > 0 { (room / nf).min(if pane { 40 } else { 24 }) } else { 0 };
         // a list that does not fit pages: a tap on it shows the next facts
+        let nf = at.facts;
         let first = if nf > 0 && facts.len() > nf as usize { self.studio.facts_first.min(facts.len() - 1) } else { 0 };
         if nf > 0 && facts.len() > nf as usize {
             cv.text(&f.s, r.x + r.w - 12, r.y + r.h - 2, "\u{b7}\u{b7}\u{b7}", DIM);
         }
         cv.set_clip(r);
         for (k, (l, v)) in facts.iter().skip(first).take(nf as usize).enumerate() {
-            let y = y0 + k as i32 * step + (step + 9) / 2;
+            let y = at.first + k as i32 * at.step;
             cv.text(&f.s, r.x + 4, y, l, DIM);
             cv.text(&f.s, r.x + r.w - 4 - f.s.width(v), y, v, LABEL);
         }
@@ -356,11 +386,11 @@ impl Ui {
         ((b.list.h - n * 20) / 17).max(0) as usize
     }
 
-    /// A tap on the list of a spectrum that has more facts than room: the next ones.
-    pub(super) fn spec_facts_page(&mut self, b: &SpecBox, x: i32, y: i32) -> bool {
+    /// A tap on the list of a spectrum (`pane`: the one in the pane) that has more facts than room: the next ones.
+    pub(super) fn spec_facts_page(&mut self, b: &SpecBox, pane: bool, x: i32, y: i32) -> bool {
         if !b.list.contains(x, y) { return false; }
         let Some(sp) = self.azr.spec.clone() else { return false };
-        let total = self.spec_facts(&sp).len();
+        let total = self.spec_facts(&sp, pane).len();
         let fit = self.spec_facts_fit(b).max(1);
         if total <= fit { return false; }
         let next = self.studio.facts_first + fit;
@@ -623,10 +653,12 @@ impl Ui {
         let cur = self.cursor_values();
         let peaks: Option<Vec<_>> = self.azr.spec.as_ref().map(|_| self.azr.peak_rows.rows().collect());
         let cur_rows = if cur.is_empty() { 0 } else { 1 + cur.len().div_ceil(2) as i32 };
-        // one column of peaks when every row has 24 px (a monitor), else two columns of half the rows
-        let single = peaks.as_ref().is_some_and(|p| s.h >= (cur_rows + 1 + p.len().max(1) as i32) * 24);
-        let peak_rows =
-            peaks.as_ref().map_or(0, |p| 1 + (if single { p.len() } else { p.len().div_ceil(2) } as i32).max(1));
+        // one column of peaks when every row has 24 px (a monitor), else two columns of half the rows; the rows the
+        // list keeps free, filled or not, so the cursors above do not move
+        let kept = self.azr.peak_rows.kept().max(1);
+        let single = peaks.is_some() && s.h >= (cur_rows + 1 + kept as i32) * 24;
+        let per = if single { kept } else { kept.div_ceil(2) };
+        let peak_rows = peaks.as_ref().map_or(0, |_| 1 + per as i32);
         let rows = cur_rows + peak_rows;
         if rows == 0 {
             return;
@@ -671,16 +703,15 @@ impl Ui {
         if p.is_empty() {
             cv.text(fs, s.x, line(y0 + 1), "No lines above the noise", DIM);
         }
-        let per = if single { p.len().max(1) } else { p.len().div_ceil(2).max(1) };
         let th = fb.size.max(14);
-        for (i, m) in p.iter().enumerate() {
+        for (i, row) in p.iter().enumerate() {
             let (x, y) = (s.x + (i / per) as i32 * half, line(y0 + 1 + (i % per) as i32));
             let tag = Rect::new(x, y - th + 3, th + 1, th);
-            cv.round(tag, 3, ACCENT, 255);
-            cv.text_in(fb, tag, 1, &format!("{}", i + 1), DARK_TEXT);
-            cv.text(fs, x + th + 5, y, &si_digits(m.f, "Hz", 4), LABEL);
-            let v = format!("{:.1}", m.dbv);
-            cv.text(fb, x + half - 8 - fb.width(&v), y, &v, TEXT);
+            cv.round(tag, 3, row.ink(ACCENT), 255);
+            cv.text_in(fb, tag, 1, &format!("{}", row.n), DARK_TEXT);
+            cv.text(fs, x + th + 5, y, &si_digits(row.m.f, "Hz", 4), row.ink(LABEL));
+            let v = format!("{:.1}", row.m.dbv);
+            cv.text(fb, x + half - 8 - fb.width(&v), y, &v, row.ink(TEXT));
         }
     }
 }
@@ -1098,7 +1129,7 @@ impl Ui {
                 let b = self.spec_box(r, true);
                 if b.sort.contains(x, y) {
                     self.sort_toggle();
-                } else if self.spec_facts_page(&b, x, y) {
+                } else if self.spec_facts_page(&b, true, x, y) {
                 } else if b.title.contains(x, y) {
                     self.toggle_menu(MenuId::Spectrum);
                 }

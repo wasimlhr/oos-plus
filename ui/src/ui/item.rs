@@ -160,6 +160,8 @@ pub(super) enum Item {
     AcqMode,
     AcqAvg,
     AcqDepth,
+    /// the record of Auto memory depth on the hardware (`Model::auto_depth`)
+    AcqAutoDepth,
     AcqSeg,
     /// software matching of the ADC cores' offsets (`board::dho::cores`)
     AcqCores,
@@ -488,6 +490,9 @@ pub(super) enum Item {
     /// the rear USB port as a network link to one computer (`usb.net`, oos-gadget), and the scope's address on it
     RemUsb,
     RemUsbAddr,
+    /// HiSLIP on the scope (`remote.hislip`, off by default, ADR 0102), and its port
+    RemHislip,
+    RemHislipInfo,
     /// System > Graphics: CPU or GPU (ui/graphics.rs)
     Graphics,
     /// Display > Views (ui/views.rs)

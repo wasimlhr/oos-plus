@@ -102,6 +102,7 @@ Commands: [acquire.md](acquire.md).
 | `avg_count` | averages | `16` | `:ACQuire:AVERages` |
 | `segments` | segments (0 = off) | `0` | `:ACQuire:ULTRa:MAXFrame` |
 | `mdepth` | memory depth index | `0` | `:ACQuire:MDEPth` |
+| `auto_depth` | the record of Auto memory depth, `Extended`/`Screen` | `Extended` | `:ACQuire:MDEPth:AUTO` |
 | `cores` | the offsets of the interleaved ADC cores taken off in software | `true` | `:ACQuire:CORes` |
 | `avg_hw` | Average mode in the FPGA where the board can (not verified on a unit) | `false` | `:ACQuire:AVERages:HARDware` |
 | `seg_hw`, `seg_interval` | segments recorded by the FPGA (not verified on a unit); wait after each segment, s | `false`, `0` | `:ACQuire:SEGMents:HARDware`, `:ACQuire:SEGMents:INTerval` |

@@ -9,10 +9,10 @@ use super::decode::decode_with;
 use super::plan::{disarm, final_replay, stop_plan};
 use super::slow::Io;
 use super::{execute, port};
+use crate::board::policy::capture::{self, Stop, Takeover};
 use crate::board::{lock, Frame, Kept};
 use oos_hal::dho::bus::{Bus, DmaBuf};
-use oos_hal::dho::hz;
-use oos_hal::dho::seq::{self, Settings};
+use oos_hal::dho::seq;
 
 /// The start of the line a RUN or SINGLE after a STOP logs while it waits for the stopped run (`StopRun::gate`).
 pub(super) const WAITS: &str = "RUN waits for the stopped run";
@@ -25,6 +25,10 @@ pub(super) struct StopRun {
     pub(super) paused: bool,
     /// a RUN or SINGLE after this STOP had to wait (`gate`), and said so
     reported: bool,
+    /// what the hardware confirmed of the STOP held (`confirm`), kept apart from the screen's STOP
+    stop: Stop,
+    /// the screen's takeover of a completed SINGLE's record (`takeover`)
+    takeover: Takeover,
 }
 
 impl StopRun {
@@ -44,6 +48,72 @@ impl StopRun {
         Err(first.then(|| format!("{}: {} read-out buffer{} still in use", WAITS, n, s)))
     }
 
+    /// What the hardware confirmed of the STOP held (`Stop`; tests).
+    #[cfg(test)]
+    pub(super) fn stop_seen(&self) -> Stop {
+        self.stop
+    }
+
+    /// A stop pulse of the STOP held: `pulse` when one went out (something was armed or unconfirmed), `unconfirmed`
+    /// when its STOPPED poll ran out. STOPPED seen, on the first poll or a retry, makes the STOP observed; a pass with
+    /// nothing to stop changes nothing once the STOP has its state. A reconfiguration that ends the retries leaves it
+    /// unconfirmed: STOPPED was never seen. Each change is logged, an unconfirmed STOP on the status line too.
+    pub(super) fn confirm(&mut self, pulse: bool, unconfirmed: bool, out: &crate::board::HwShared) {
+        let next = match (self.stop, pulse, unconfirmed) {
+            (_, _, true) => Stop::Unconfirmed,
+            (_, true, false) => Stop::Observed,
+            (Stop::Running, false, false) => Stop::Unarmed,
+            (seen, ..) => seen,
+        };
+        if next == self.stop {
+            return;
+        }
+        match (self.stop, next) {
+            (Stop::Unconfirmed, _) => {
+                super::report(out, "STOP observed after a retry: the FSM reported STOPPED".into())
+            }
+            (_, Stop::Observed) => eprintln!("oos-ui hw: STOP observed: the FSM reported STOPPED"),
+            (_, Stop::Unarmed) => eprintln!("oos-ui hw: STOP with nothing armed: no stop pulse, STOPPED not polled"),
+            _ => super::report(
+                out,
+                "STOP not confirmed: the FSM did not report STOPPED after the stop pulse; retrying".into(),
+            ),
+        }
+        self.set_stop(next);
+    }
+
+    /// A disarm retry saw STOPPED (`Loop::recover_disarm`): an unconfirmed STOP is observed now; else nothing.
+    pub(super) fn retried(&mut self, out: &crate::board::HwShared) {
+        if self.stop == Stop::Unconfirmed {
+            self.confirm(true, false, out);
+        }
+    }
+
+    /// No STOP held: a RUN or SINGLE was taken, and a STOP's state is over.
+    pub(super) fn running(&mut self) {
+        if self.stop != Stop::Running {
+            self.set_stop(Stop::Running);
+        }
+    }
+
+    fn set_stop(&mut self, s: Stop) {
+        self.stop = s;
+        capture::note_stop(s);
+    }
+
+    /// The takeover of a completed SINGLE's record as the loop saw it (`Takeover`; tests).
+    #[cfg(test)]
+    pub(super) fn takeover(&self) -> Takeover {
+        self.takeover
+    }
+
+    pub(super) fn set_takeover(&mut self, t: Takeover) {
+        if self.takeover != t {
+            self.takeover = t;
+            capture::note_takeover(t);
+        }
+    }
+
     /// STOP (again) while arming is paused: a RUN or SINGLE after it reports its own wait.
     pub(super) fn held(&mut self) {
         self.reported = false;
@@ -58,7 +128,7 @@ impl StopRun {
         &mut self,
         io: Io<'_, B, R, C>,
         armed: &mut super::plan::Armed,
-        last_read: Option<&(Settings, hz::Params, u32, bool, u64)>,
+        last_read: Option<&super::batch::Fresh>,
         raw_dma: &mut DmaBuf,
         cores: &mut crate::board::dho::cores::Cores,
         req: (u64, crate::board::DeepWant),
@@ -71,23 +141,25 @@ impl StopRun {
             return Ok(());
         }
         let replay = last_read
-            .filter(|(lb, _, count, _, read_stamp)| {
+            .filter(|(lb, _, count, _, read_stamp, _)| {
                 *read_stamp == stamp
                     && armed
                         .retained
                         .as_ref()
                         .is_some_and(|(saved, _, slot)| saved == lb && *count > 0 && *slot == count - 1)
             })
-            .and_then(|(lb, lp, count, raw, _)| {
-                final_replay(lb, lp, *count, *raw, ahead, deep_want).map(|ds| (ds, *lp, *count))
+            .and_then(|(lb, lp, count, raw, _, origin)| {
+                final_replay(lb, lp, *count, *raw, ahead, deep_want).map(|ds| (ds, *lp, *count, *origin))
             });
         let match_cores = lock(out).cores;
-        let last = if let Some((ds, lp, count)) = replay {
+        let last = if let Some((ds, lp, count, origin)) = replay {
             seq::read_raw_again(state, &ds, &lp, bar, c2h, raw_dma, count - 1, |_| {})?;
             *n += 1;
-            // the newest frame of a batch already read: no acquisition of its own (`Frame::reread`)
-            let f = decode_with(raw_dma.data(), &ds, &lp, *n, match_cores.then_some(cores));
-            Some(Frame { stamp, reread: true, ..f })
+            // the newest frame of a batch already read: no acquisition of its own (`Frame::reread`), its own number
+            // for its data, and the one the batch gave the record where it is known (`Frame::origin`)
+            let mut f = decode_with(raw_dma.data(), &ds, &lp, *n, match_cores.then_some(cores));
+            (f.stamp, f.reread, f.origin) = (stamp, true, origin);
+            Some(f)
         } else {
             None
         };

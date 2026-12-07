@@ -271,6 +271,26 @@ pub struct Frame {
     /// read once more from a record already acquired (STOP's raw read of the newest frame): no new acquisition, so
     /// the pipeline's counters count it neither acquired, nor used, nor dropped (ADR 0088 decision 7)
     pub reread: bool,
+    /// a `reread` frame: the number (`seq`) its record had when its batch delivered it, where the board knows it; `seq`
+    /// stays the read's own (raw data, caches). None on every other frame. The acquisition it names has its own
+    /// outcome, counted once where it happened (used by the screen or the workers, or left out under its cause),
+    /// whether the screen saw it or not, or none yet where the zone or protocol trigger refused it in software
+    /// (docs/scpi.md); the read again adds nothing to it (draw-pipeline plan, step 2a)
+    pub origin: Option<u64>,
+    /// the deposit workers draw this record inside its batch (ADR 0098: the newest drawing joins its batch): set by the
+    /// board's producer from its one admission before it feeds the batch (`pipe::Workers::admits_newest`), whose view
+    /// generation goes with the batch (`pipe::Feed::newest`), and never changed after; the screen hands this copy to
+    /// the other readers without drawing or crediting it again. False on every other frame (scan, roll, decoded, test
+    /// fixtures)
+    pub drawn: bool,
+}
+
+impl Frame {
+    /// The queue to the screen counts this frame where it holds it or leaves it out (ADR 0088 decision 7): not a frame
+    /// read once more (`reread`), and not a record the deposit workers count with their batch (`drawn`).
+    pub fn queue_counts(&self) -> bool {
+        !self.reread && !self.drawn
+    }
 }
 
 /// Acquisition mode for slow time bases (roll-mode.md 1.2).
@@ -411,7 +431,7 @@ pub struct Shared {
     /// frames decoded, and those dropped from the queue unseen because the screen fell behind (`:SYSTem:STATe?`)
     pub decoded: u64,
     pub dropped: u64,
-    /// frames the screen takes at most (`Ui::fast_max` and the record, 0 = all): the thread decodes no more of the
+    /// frames the screen takes at most (`QUEUE_MAX` and the record, 0 = all): the thread decodes no more of the
     /// newest frames of a batch, the older ones count as dropped without costing the fast cores their decoding
     pub take: usize,
     /// the offsets of the ADC cores taken off the frames (`Model::cores`, `dho::cores`)
@@ -532,8 +552,8 @@ pub struct HwSeg {
     pub shown: Option<(u32, Frame)>,
 }
 
-/// Frames kept for the UI; older ones are dropped when the screen cannot keep up. The screen itself takes no more
-/// than its time budget allows (`Ui::fast_max`), so the queue only has to hold a few screens' worth.
+/// Frames kept for the UI; older ones are dropped when the screen cannot keep up (`QueueFull`). The screen takes up to
+/// this many a step and leaves the rest queued for the next (`Source::drain_newest`).
 pub const QUEUE_MAX: usize = 256;
 /// Samples (all channels) the queue holds at most: deep frames are hundreds of MB each.
 pub const QUEUE_SAMPLES: usize = 32 << 20;
@@ -656,7 +676,7 @@ impl Queue {
                 pipe::Retain::Refused(counters) => counters,
             };
             let gone = self.items.pop_front();
-            if !gone.as_ref().map_or(f.reread, |k| k.frame.reread) {
+            if gone.as_ref().map_or(f.queue_counts(), |k| k.frame.queue_counts()) {
                 self.full += 1;
                 counters.exclude(pipe::Cause::QueueFull, 1);
             }
@@ -683,7 +703,7 @@ impl std::ops::Index<usize> for Queue {
 impl Shared {
     /// The queued frames in flight (`pipe::InFlight::queue`): all but the re-read ones, never an acquisition.
     pub fn queued(&self) -> u64 {
-        self.queue.iter().filter(|f| !f.reread).count() as u64
+        self.queue.iter().filter(|f| f.queue_counts()).count() as u64
     }
 
     /// `f`, read again from the stored record for the view of a STOP, becomes the record for the screen (`replay`),
@@ -713,7 +733,7 @@ impl Shared {
             if f.stamp == stamp {
                 return Some(f);
             }
-            if !f.reread {
+            if f.queue_counts() {
                 self.dropped += 1;
                 c.exclude(pipe::Cause::ObsoleteView, 1);
             }
@@ -755,6 +775,24 @@ mod queue_counts {
         assert_eq!((c.by_cause().0[Cause::NotTaken as usize], g.dropped), (1, 2));
         assert_eq!(c.by_cause().1, 2);
         assert!(g.pop_current(2, &c).is_none());
+    }
+
+    // Break it catches (draw-pipeline plan, step 2a): a record the deposit workers count with their batch
+    // (`Frame::drawn`) counted again by the queue: in flight there, an obsolete view on the way to the current frame,
+    // or discarded.
+    #[test]
+    fn the_workers_records_are_not_counted_by_the_queue() {
+        let c = Counters::default();
+        let mut g = Shared { stamp: 2, ..Default::default() };
+        let frame = |stamp, drawn| Frame { stamp, drawn, ..Default::default() };
+        g.queue.extend([frame(1, true), frame(1, false), frame(2, true), frame(2, false)]);
+        assert_eq!(g.queued(), 2);
+        let f = g.pop_current(2, &c).unwrap();
+        assert!(f.drawn && f.stamp == 2);
+        assert_eq!((c.by_cause().0[Cause::ObsoleteView as usize], g.dropped), (1, 1));
+        g.queue.push_back(frame(2, true));
+        g.discard_queue(Cause::ObsoleteView, &c);
+        assert_eq!((c.by_cause().1, g.dropped, g.queued()), (2, 2, 0));
     }
 }
 

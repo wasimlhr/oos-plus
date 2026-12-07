@@ -3,7 +3,7 @@
   "software": "oos-ui 0.2.3",
   "version": "0.2.3",
   "edition": "December 2026",
-  "date": "6 December 2026",
+  "date": "7 December 2026",
   "dialect": "Rigol DHO800/DHO900 subset with OOS extensions",
   "commands_chapter": 3
  },
@@ -1262,6 +1262,35 @@
      ],
      "returns": "Query returns the numeric configured/effective acquisition depth: the depth of the record the scope works with, and a depth just set reads back at once (the depth the setting gives, with the rate `:ACQuire:SRATe?` answers), also while stopped or running. On a freshly started default model the query returns `5.000000E+05`.",
      "example": ":ACQuire:MDEPth?    /*The query returns 5.000000E+05.*/\n:ACQuire:MDEPth 1M\n:ACQuire:MDEPth?    /*The query returns 1.000000E+06.*/"
+    },
+    {
+     "header": ":ACQuire:MDEPth:AUTO",
+     "set": ":ACQuire:MDEPth:AUTO <value>",
+     "query": ":ACQuire:MDEPth:AUTO?",
+     "desc": "More records a second at slow time bases",
+     "related": [
+      ":ACQuire:MDEPth"
+     ],
+     "params": [
+      [
+       "<value>",
+       "Discrete",
+       "{EXTended|SCReen}",
+       "EXT"
+      ]
+     ],
+     "remarks": [
+      "- Menu equivalent: Acquire > Auto memory.",
+      "- : the record of Auto memory depth on the hardware (upstream ADR 0104).",
+      "- Extended: the record the time base gives, up to 100 k points, more with a trigger delay.",
+      "- Screen: the screen and an eighth at the rate Extended takes, where that is shorter and the dividers allow it; not with the LA on, in roll and scan, nor for the protocol trigger the software decides (oos-plus: its record reaches beyond the screen).",
+      "- A fixed depth keeps the setting.",
+      "- Setup key `auto_depth`.",
+      "- Not yet verified on the unit.",
+      "- Origin: OOS extension"
+     ],
+     "returns": "On a freshly started default model the query returns `EXT`.",
+     "ext": true
     },
     {
      "header": ":ACQuire:TYPE",
@@ -17171,6 +17200,12 @@
        "memory depth index",
        "`0`",
        "`:ACQuire:MDEPth`"
+      ],
+      [
+       "`auto_depth`",
+       "the record of Auto memory depth, `Extended`/`Screen`",
+       "`Extended`",
+       "`:ACQuire:MDEPth:AUTO`"
       ],
       [
        "`cores`",

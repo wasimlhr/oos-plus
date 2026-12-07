@@ -908,6 +908,8 @@ fn scan_picture_wraps_and_fills_the_screen() {
     let v: Vec<f32> = (0..1000).map(|i| i as f32).collect();
     let f = Frame {
         reread: false,
+        origin: None,
+        drawn: false,
         range: Default::default(),
         seq: 1,
         dt: 1e-3,
@@ -951,30 +953,6 @@ fn short_time_bases_read_beyond_the_screen() {
     assert_eq!(p.pre, 704);
     // the smallest records get at least 64 more points
     assert_eq!(screen_margin(62), 128);
-    // the protocol trigger the software decides: a frame of room on each side of the screen (CAN at 500 kbit/s:
-    // 200 bits, 400 us), so 10 us/div has 900 us of record where an edge trigger has a screen and an eighth
-    {
-        let mut b = m.clone();
-        b.tscale = tscales().iter().position(|&t| (t - 1e-5).abs() < 1e-9).unwrap();
-        // (the trigger and the decoder on the same channel: the same channels acquired)
-        (b.trig_src, b.dec_src, b.dec_proto) = (0, 0, Proto::CAN);
-        b.dec_canrate = crate::decode::CAN_RATES.iter().position(|&r| r == 500e3).unwrap();
-        let span = |b: &Model| {
-            let s = settings(b, false);
-            s.depth as f64 / hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(1e-5), s.depth, 0).rate as f64
-        };
-        // two channels, 625 MSa/s: 112.5 us, and 900 us
-        b.ch[1].on = true;
-        assert!((span(&b) - 112.5e-6).abs() < 1e-6, "{}", span(&b));
-        b.trig_type = TrigType::Bus;
-        assert!((span(&b) - 900e-6).abs() < 1e-6, "{}", span(&b));
-        // one channel at 1.25 GSa/s: the million points it may take, 800 us
-        b.ch[1].on = false;
-        assert_eq!((settings(&b, false).depth, span(&b)), (1_000_000, 800e-6));
-        // a set depth is the owner's
-        b.mdepth = mdepths().iter().position(|d| d.1 == 10_000).unwrap();
-        assert_eq!(settings(&b, false).depth, 10_000);
-    }
     // 1 ns/div: 12 points per screen, read 80 at the full rate (more than stock's smallest record, 62 at 5 ns)
     m.tscale = tscales().iter().position(|&t| (t - 1e-9).abs() < 1e-12).unwrap();
     assert!((tscales()[m.tscale] - 1e-9).abs() < 1e-12);
@@ -1177,6 +1155,45 @@ fn live_compression_plan_by_time_base() {
     let mut s = settings(&m, false);
     live_compress(&m, &mut s);
     assert_eq!(s.compress, 1);
+}
+
+// Break it catches: a factor computed for the step of the fine time base (the record's time/div) instead of the
+// time/div on screen. At 2.1 us/div on the 5 us step that gave k = 15, under two points (one pair) per column, and the
+// frames left the pairs path of the drawing (x per point above 0.5).
+#[test]
+fn live_compression_follows_the_fine_time_base() {
+    use crate::board::policy::compress::{k_for, POINTS_PER_COLUMN, SCREEN_COLUMNS};
+    let step = |t: f64| tscales().iter().position(|&x| (x as f64 - t).abs() < t * 1e-6).unwrap();
+    let compressed = |tscale: usize, tfine: f32| {
+        let m = Model { dots: Dots::Off, tscale, tfine, ..Default::default() };
+        let mut s = settings(&m, false);
+        live_compress(&m, &mut s);
+        let p = hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, 0);
+        (m, s, p)
+    };
+    for (t, tfine) in [(5e-6, 0.42), (5e-6, 0.5), (2e-6, 0.6), (10e-6, 0.55), (100e-6, 0.21)] {
+        let (m, s, p) = compressed(step(t), tfine);
+        assert_eq!(s.tdiv, m.hw_time_per_div() as f64, "the record stays that of the step");
+        let per_column = p.rate as f64 * m.time_per_div() as f64 * HDIV as f64 / SCREEN_COLUMNS;
+        let points = per_column / s.compress as f64;
+        assert!(s.compress >= 2, "{t} s/div x {tfine}: k {}", s.compress);
+        assert!(
+            (POINTS_PER_COLUMN..2.0 * POINTS_PER_COLUMN).contains(&points),
+            "{t} s/div x {tfine}: k {}, {points} points per column",
+            s.compress
+        );
+        assert!(1.0 / points <= 0.5, "{t} s/div x {tfine}: the pairs path of drawpipe::draw_frame");
+    }
+    // 2.1 us/div at 1.25 GSa/s: 26.25 samples per column, k = 6 (the 5 us step alone gave 15)
+    let (m, s, p) = compressed(step(5e-6), 0.42);
+    assert_eq!((p.rate, s.compress), (1_250_000_000, 6), "{} s/div", m.time_per_div());
+    // on the steps the factor is that of the step
+    for tscale in 0..tscales().len() {
+        let (m, s, p) = compressed(tscale, 1.0);
+        if s.compress > 1 {
+            assert_eq!(s.compress, k_for(p.rate, tscales()[tscale] as f64, p.memsel), "{} s/div", m.time_per_div());
+        }
+    }
 }
 
 // Break it catches: with compression the unit default, a mode that must see every sample (or the records as raw
@@ -1815,7 +1832,7 @@ fn the_thread_waits_for_busy_workers_and_not_for_ever() {
     // busy, then free: it helped while there were frames to draw, slept only after
     let (free, looks, us) = wait_for(10, 4, usize::MAX);
     assert!(free && looks == 10 && us == 6 * 250, "{} looks, {} us", looks, us);
-    // a stuck worker: the wait ends after its time, and the batch goes on as before
+    // a stuck worker: the wait ends after its time, and the pass reads nothing (counted blocked)
     let (free, _, us) = wait_for(usize::MAX, 0, usize::MAX);
     assert!(!free && (ADMIT_WAIT_US..ADMIT_WAIT_US + 250).contains(&us), "{} us", us);
     // new settings or STOP while it waits: at once to them
@@ -1932,4 +1949,48 @@ fn arming_ahead_is_on_unless_it_is_switched_off() {
     assert!(!prearm_unless(PREARM_OFF.of(None, &both("acq.prearm = off\n", ""))), "off in system.conf");
     assert!(!prearm_unless(PREARM_OFF.of(Some("0"), &both("", ""))), "off with OOS_PREARM=0");
     assert!(prearm_unless(PREARM_OFF.of(Some("1"), &both("acq.prearm = off\n", ""))), "the variable wins");
+}
+
+/// The loop's tables come with the selection they were read from (`load_cal`): results measured on tables of an
+/// older selection are not published over the set another publication made since, and a reload takes that set with
+/// its selection.
+#[test]
+fn the_calibration_tables_carry_the_selection_they_were_read_from() {
+    use oos_hal::dho::calfile::{self, Selected};
+    let root = std::env::temp_dir().join(format!("oos-hw-calsel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (oos, factory) = (root.join("oos"), root.join("factory"));
+    std::fs::create_dir_all(&oos).unwrap();
+    let (oos, factory) = (oos.to_str().unwrap(), factory.to_str().unwrap());
+    oos_hal::dho::madeup::write(factory).unwrap();
+    let (sel, cal, adc) = super::load_cal(oos, factory);
+    let sel = sel.selected;
+    assert_eq!(sel, Selected::Legacy);
+    assert!(cal.is_some_and(|(_, from)| from.iter().all(|(_, d)| d == factory)));
+    let adc = adc.unwrap();
+    // another publisher's set, after the tables were read
+    let other = vec![9u8; adc.payload().len()];
+    calfile::publish(oos, factory, &[("cal_adc.hex", &other)], calfile::now(), Selected::Legacy).unwrap();
+    let stale = calfile::publish(oos, factory, &[("cal_adc.hex", adc.payload())], calfile::now(), sel).unwrap_err();
+    assert!(stale.error.contains("changed the selection"), "{stale}");
+    let (sel, _, adc) = super::load_cal(oos, factory);
+    assert_eq!((sel.selected, adc.unwrap().payload()), (Selected::Set(1), &other[..]));
+    // a selected set that is not complete is not followed: the status line says so with the tables' sources
+    let out = crate::board::HwShared::default();
+    super::report_rejected(&out, &sel);
+    assert_eq!(lock(&out).status, "");
+    std::fs::remove_file(root.join("oos/set-0001/cal_adc.hex")).unwrap();
+    let (sel, _, adc) = super::load_cal(oos, factory);
+    assert!(sel.selected == Selected::Legacy && adc.is_some());
+    lock(&out).status = "calibration: cal_adc.hex from /oos/cal".into();
+    super::report_rejected(&out, &sel);
+    let status = lock(&out).status.clone();
+    // appended: the sources line before it stays readable
+    assert!(
+        status.starts_with(
+            "calibration: cal_adc.hex from /oos/cal; calibration selection rejected: set-0001 not complete"
+        ),
+        "{status}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -83,15 +83,32 @@ pub struct State {
     /// qualification (None = off)
     pub zone_tabs: [Option<Vec<zone::Column>>; 2],
     pub zone_run: Option<(u32, u32, u32, u64)>,
+    /// `Clock::now_us` when `prearm` finished arming the next batch; taken by the `acquire_batch` that reads it, so its
+    /// first-trigger wait can poll finely around the earliest completion (cleared by `disarm`)
+    pub armed_at_us: Option<u64>,
+}
+
+/// The centred record of `s` before delay, LA and hardware average: at the rate of `Settings::sample_rate` when it
+/// has one (`hz::at_rate`), else at the rate the time base and the depth choose (`hz::prep`).
+pub fn record_geometry(s: &Settings) -> Result<hz::Params, String> {
+    horizontal(s, 0)
+}
+
+fn horizontal(s: &Settings, offset_fs: i128) -> Result<hz::Params, String> {
+    match s.sample_rate {
+        Some(rate) => hz::at_rate(s.mask, rate.get(), s.depth, offset_fs)
+            .ok_or_else(|| format!("no record of {} points at {rate} Sa/s", s.depth)),
+        None => Ok(hz::prep(s.mask, tdiv_fs(s.tdiv), s.depth, offset_fs)),
+    }
 }
 
 /// The record parameters of `s` (delay, LA, hardware average), with their notes in `st`.
 fn record_params(s: &Settings, st: &mut Vec<Step>) -> Result<hz::Params, String> {
-    let mut p = hz::prep(s.mask, tdiv_fs(s.tdiv), s.depth, 0);
+    let mut p = horizontal(s, 0)?;
     // with the LA on the record stays centred: its rate rule comes after this one and is not worked out for it
     if s.delay != 0.0 && s.la.is_none() {
         let half = p.dot_fs as i128 * p.memsel as i128 / 2;
-        p = hz::prep(s.mask, tdiv_fs(s.tdiv), s.depth, time_fs(s.delay).clamp(-half, half));
+        p = horizontal(s, time_fs(s.delay).clamp(-half, half))?;
     }
     if let Some(l) = &s.la {
         p = la::prep(p, l.analog_shown);
@@ -133,6 +150,7 @@ impl State {
             s1190: 0,
             zone_tabs: [None, None],
             zone_run: None,
+            armed_at_us: None,
         }
     }
 

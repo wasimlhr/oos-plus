@@ -120,10 +120,10 @@ impl Ui {
         }
         self.source_moved(old, next);
         if matches!(it, Item::SpecSrc | Item::EyeSrc | Item::PowV | Item::PowI) {
-            self.azr.spec_avg = None;
-            if let Some(w) = &mut self.azr.wf { w.clear(); }
+            self.ana_restart(it);
+        } else {
+            self.analyzer_update();
         }
-        self.analyzer_update();
     }
 
     /// Gives the Bus clock or data row `next` straight away.

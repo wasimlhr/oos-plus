@@ -4,8 +4,10 @@
 //! System > Network > Remote services: which of the network services run, each switch next to the line that says
 //! where to reach it. The choice is a setting of the scope (`/oos/system.conf`, `remote.*`); `main.rs` opens and closes
 //! the ports from it, `crate::ssh` the SSH server, whose page is ui/ssh.rs. Web, SCPI and VXI-11 are on by default;
-//! SSH, the only shell on the network (there is no telnet, ADR 0054), is off unless the image or the user switches it
-//! on.
+//! HiSLIP is off until it ran on a unit (`remote.hislip`, ADR 0102); SSH, the only shell on the network (there is no
+//! telnet, ADR 0054), is off unless the image or the user switches it on. On a computer (`--serve`, or oos-ui without
+//! the scope) VXI-11 and HiSLIP do not follow their switches (ADR 0024): their rows show what listens there
+//! (`Listeners`), and the switches only say why they do not change.
 //!
 //! The last row: the mDNS responder (`crate::mdns`, on by default: it answers on the local link only) next to the
 //! scope's name on the network, `dho924s-123456.local` (`net.name`). The name is also the kernel's host name, which
@@ -52,6 +54,19 @@ pub(super) struct RemoteUi {
     /// the networks the scope is on, `192.168.1.0/24` (every IPv4 address with its netmask, `netacl::lans`), read
     /// while the page is open
     pub lans: Vec<String>,
+    /// on a computer, what listens of VXI-11 and HiSLIP (main.rs, `Ui::computer_listeners`); None on the scope, where
+    /// their rows show the switches main.rs follows
+    pub computer: Option<Listeners>,
+}
+
+/// VXI-11 and HiSLIP as they listen on a computer, where they do not follow their switches: VXI-11 needs port 111,
+/// which only the scope has free, and a computer always serves HiSLIP in its place (ADR 0024).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Listeners {
+    /// VXI-11 is open
+    pub vxi11: bool,
+    /// HiSLIP's port while it listens
+    pub hislip: Option<u16>,
 }
 
 /// The words of MCP's row, for each mode.
@@ -83,6 +98,7 @@ impl Ui {
             Item::RemScpi,
             Item::RemVxi,
             Item::RemVnc,
+            Item::RemHislip,
             Item::RemSsh,
             Item::RemMdns,
             Item::RemUsb,
@@ -92,6 +108,7 @@ impl Ui {
             Item::RemScpiInfo,
             Item::RemVxiInfo,
             Item::RemVncInfo,
+            Item::RemHislipInfo,
             Item::Open(MenuId::Ssh),
             Item::RemName,
             Item::RemUsbAddr,
@@ -106,6 +123,7 @@ impl Ui {
             | Item::RemScpi
             | Item::RemVxi
             | Item::RemVnc
+            | Item::RemHislip
             | Item::RemSsh
             | Item::RemMdns
             | Item::RemUsb
@@ -287,6 +305,12 @@ impl Ui {
         self.remote.acl.clone()
     }
 
+    /// On a computer: VXI-11 and HiSLIP as they listen now (main.rs, whenever a port opens), shown in their rows in
+    /// place of the switches, which only the scope follows. Never called on the scope.
+    pub fn computer_listeners(&mut self, vxi11: bool, hislip: Option<u16>) {
+        self.remote.computer = Some(Listeners { vxi11, hislip });
+    }
+
     /// On the scope: what runs the firewall and SSH after a change of Allowed (`crate::remote::script_runner`).
     pub fn set_allow_runner(&mut self, r: Runner) {
         self.remote.runner = Some(r);
@@ -449,6 +473,7 @@ impl Ui {
                 | Item::RemScpiInfo
                 | Item::RemVxiInfo
                 | Item::RemVncInfo
+                | Item::RemHislipInfo
                 | Item::RemUsbAddr
                 | Item::RemFirewall
         ) || Self::ssh_text(it)
@@ -462,6 +487,7 @@ impl Ui {
             Item::RemScpi => "SCPI",
             Item::RemVxi => "VXI-11",
             Item::RemVnc => "VNC",
+            Item::RemHislip => "HiSLIP",
             Item::RemSsh => "SSH",
             Item::RemMdns => "mDNS",
             Item::RemName => "Name",
@@ -470,7 +496,7 @@ impl Ui {
             Item::RemUsb => "USB network",
             Item::RemUsbAddr => "USB address",
             Item::NetWeb | Item::RemMcpInfo => "Address",
-            Item::RemScpiInfo | Item::RemVxiInfo | Item::RemVncInfo => "Port",
+            Item::RemScpiInfo | Item::RemVxiInfo | Item::RemVncInfo | Item::RemHislipInfo => "Port",
             _ => return Self::ssh_label(it),
         })
     }
@@ -478,12 +504,18 @@ impl Ui {
     pub(super) fn remote_value(&self, it: Item) -> Option<String> {
         let s = &self.sys;
         let port = |on: bool, text: String| if on { text } else { "off".into() };
+        // VXI-11 and HiSLIP: on a computer what listens, on the scope the switches
+        let (vxi11, hislip) = match self.remote.computer {
+            Some(l) => (l.vxi11, l.hislip),
+            None => (s.remote_vxi11, s.remote_hislip.then_some(oos_remote::hislip::PORT)),
+        };
         Some(match it {
             Item::RemWeb => on_off(s.remote_web),
             Item::RemMcp => mcp_label(s.remote_mcp).into(),
             Item::RemScpi => on_off(s.remote_scpi),
-            Item::RemVxi => on_off(s.remote_vxi11),
+            Item::RemVxi => on_off(vxi11),
             Item::RemVnc => on_off(s.remote_vnc),
+            Item::RemHislip => on_off(hislip.is_some()),
             Item::RemSsh => on_off(s.remote_ssh),
             Item::RemMdns => on_off(s.remote_mdns),
             Item::RemName => self.name_value(),
@@ -502,8 +534,9 @@ impl Ui {
             Item::RemMcpInfo if self.net.addr.is_empty() => "not connected".into(),
             Item::RemMcpInfo => format!("http://{}:8080/mcp", self.net.addr),
             Item::RemScpiInfo => port(s.remote_scpi, "5555 (TCP)".into()),
-            Item::RemVxiInfo => port(s.remote_vxi11, format!("111 and {} (LXI)", crate::net::VXI11_CORE_PORT)),
+            Item::RemVxiInfo => port(vxi11, format!("111 and {} (LXI)", crate::net::VXI11_CORE_PORT)),
             Item::RemVncInfo => port(s.remote_vnc, format!("{} (TCP)", crate::vnc::configured_port())),
+            Item::RemHislipInfo => hislip.map_or_else(|| "off".into(), |p| format!("{} (TCP)", p)),
             _ => return self.ssh_value(it),
         })
     }
@@ -542,12 +575,22 @@ impl Ui {
         if it == Item::RemMcp {
             return self.mcp_adjust(d);
         }
+        // a computer: the two switches only the scope follows stay as they are, and say why
+        if self.remote.computer.is_some() && matches!(it, Item::RemVxi | Item::RemHislip) {
+            self.toast(if it == Item::RemVxi {
+                "VXI-11 runs on the scope only"
+            } else {
+                "HiSLIP always listens on a computer"
+            });
+            return true;
+        }
         let s = &mut self.sys;
         let (on, what) = match it {
             Item::RemWeb => (&mut s.remote_web, "Web remote"),
             Item::RemScpi => (&mut s.remote_scpi, "SCPI"),
             Item::RemVxi => (&mut s.remote_vxi11, "VXI-11"),
             Item::RemVnc => (&mut s.remote_vnc, "VNC"),
+            Item::RemHislip => (&mut s.remote_hislip, "HiSLIP"),
             Item::RemSsh => (&mut s.remote_ssh, "SSH"),
             Item::RemMdns => (&mut s.remote_mdns, "mDNS"),
             Item::RemUsb => (&mut s.usb_net, "USB network"),
@@ -579,7 +622,7 @@ mod tests {
         let mut u = crate::ui::testkit::demo_ui();
         u.open_menu(MenuId::Remote);
         let d = u.dlg_layout().unwrap();
-        // two columns of nine: each switch has its address, port, settings or name on the same row, the address list
+        // two columns of ten: each switch has its address, port, settings or name on the same row, the address list
         // its firewall
         for (sw, info) in [
             (Item::RemWeb, Item::NetWeb),
@@ -587,6 +630,7 @@ mod tests {
             (Item::RemScpi, Item::RemScpiInfo),
             (Item::RemVxi, Item::RemVxiInfo),
             (Item::RemVnc, Item::RemVncInfo),
+            (Item::RemHislip, Item::RemHislipInfo),
             (Item::RemSsh, Item::Open(MenuId::Ssh)),
             (Item::RemMdns, Item::RemName),
             (Item::RemUsb, Item::RemUsbAddr),
@@ -651,6 +695,54 @@ mod tests {
         assert!(q(":SYST:REM:SERV:MCP SOMETIMES;:SYST:ERR?").contains("-224"));
         drop(q);
         assert_eq!(u.sys.remote_mcp, McpMode::Off);
+    }
+
+    // Break it catches: HiSLIP on the scope by default (not yet verified on a unit, ADR 0102), a switch that is not
+    // saved (main.rs would not open the port, and the next start would forget it), a port row that does not follow it
+    #[test]
+    fn hislip_is_off_until_switched_on_and_its_port_follows() {
+        let dir = crate::ui::testkit::Scratch::new("ui-hislip");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("system.conf");
+        let mut u = crate::ui::testkit::demo_ui();
+        u.sys_path = Some(path.clone());
+        assert!(!u.sys.remote_hislip, "HiSLIP off by default");
+        assert_eq!((u.value(Item::RemHislip), u.value(Item::RemHislipInfo)), ("Off".into(), "off".into()));
+        u.select_option(Item::RemHislip, "On");
+        assert!(u.sys.remote_hislip && crate::sysconf::SysConf::load(&path).remote_hislip);
+        assert_eq!(u.value(Item::RemHislipInfo), "4880 (TCP)");
+        assert_eq!(u.toast.as_ref().unwrap().0, "HiSLIP on");
+        u.select_option(Item::RemHislip, "Off");
+        assert!(!crate::sysconf::SysConf::load(&path).remote_hislip);
+        assert_eq!(u.value(Item::RemHislipInfo), "off");
+    }
+
+    // Break it catches: a computer whose rows show the switches (HiSLIP Off while its port is live, VXI-11 On while it
+    // is closed), or a switch there that changes the saved file without changing a listener; the scope keeps its rows
+    #[test]
+    fn a_computer_shows_vxi11_and_hislip_as_they_listen() {
+        let dir = crate::ui::testkit::Scratch::new("ui-computer");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("system.conf");
+        let mut u = crate::ui::testkit::demo_ui();
+        u.sys_path = Some(path.clone());
+        assert!(u.sys.remote_vxi11 && !u.sys.remote_hislip, "the defaults");
+        let rows =
+            |u: &Ui| [Item::RemVxi, Item::RemVxiInfo, Item::RemHislip, Item::RemHislipInfo].map(|it| u.value(it));
+        assert_eq!(rows(&u), ["On", "111 and 9009 (LXI)", "Off", "off"], "the scope: the switches");
+        u.computer_listeners(false, Some(4880));
+        assert_eq!(rows(&u), ["Off", "off", "On", "4880 (TCP)"]);
+        u.select_option(Item::RemHislip, "Off");
+        assert_eq!(u.toast.as_ref().unwrap().0, "HiSLIP always listens on a computer");
+        u.select_option(Item::RemVxi, "On");
+        assert_eq!(u.toast.as_ref().unwrap().0, "VXI-11 runs on the scope only");
+        assert!(u.sys.remote_vxi11 && !u.sys.remote_hislip && !path.exists(), "the switches are not changed");
+        assert_eq!(rows(&u), ["Off", "off", "On", "4880 (TCP)"]);
+        // another port (`--hislip-port`), or none while it is held
+        u.computer_listeners(false, Some(4999));
+        assert_eq!(u.value(Item::RemHislipInfo), "4999 (TCP)");
+        u.computer_listeners(false, None);
+        assert_eq!((u.value(Item::RemHislip), u.value(Item::RemHislipInfo)), ("Off".into(), "off".into()));
     }
 
     #[test]

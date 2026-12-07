@@ -40,15 +40,15 @@ All of them end in the same SCPI interpreter, so a command behaves the same whic
 | **Raw socket** | TCP 5555 | `TCPIP::<scope>::5555::SOCKET` | scripts; the most direct way, recommended |
 | **VXI-11** | 111 (portmapper, TCP and UDP), core channel 9009 | `TCPIP::<scope>::INSTR` | VISA programs that expect an LXI instrument (NI-VISA, Keysight IO, pyvisa) |
 | **MCP** | 8080, `POST /mcp` | (none) | AI agents: JSON-RPC 2.0, tools `scpi` and `screenshot` |
-| **HiSLIP** | 4880 | `TCPIP::<host>::hislip0::INSTR` | only the desktop build on a computer, not on the scope |
+| **HiSLIP** | 4880 | `TCPIP::<host>::hislip0::INSTR` | VISA programs that want HiSLIP; on the scope only with its switch (off by default, not yet tried on a scope), always on the desktop build |
 
-`<scope>` is the scope's address or its name, e.g. `dho924s-123456.local` ([[Remote Control]] explains the name). Computers that browse for instruments find SCPI as `_scpi-raw._tcp` and VXI-11 as `_vxi-11._tcp`.
+`<scope>` is the scope's address or its name, e.g. `dho924s-123456.local` ([[Remote Control]] explains the name). Computers that browse for instruments find SCPI as `_scpi-raw._tcp`, VXI-11 as `_vxi-11._tcp` and HiSLIP, while it is on, as `_hislip._tcp`.
 
-**Switching them off:** System > Network > Remote services has a switch for SCPI and one for VXI-11 (and for the web remote, which carries MCP). A switched-off service closes its port at once.
+**Switching them on and off:** System > Network > Remote services has a switch for SCPI, one for VXI-11 and one for HiSLIP (and for the web remote, which carries MCP). SCPI and VXI-11 are on by default, HiSLIP is off. A switched-off service closes its port at once, with its connections.
 
-**Who may connect:** the key `net.allow` in `/oos/system.conf` (address prefixes such as `192.168.1.0/24`) lets SCPI and VXI-11 accept only those computers; others are disconnected. Without a list the scope's firewall lets in this network only (the networks the scope is on and link-local; [[Remote Control]] has how to open it wider). Loopback always works. Details: [docs/network.md, section 6](https://github.com/dekajoule/oos/blob/main/docs/network.md#6-firewall-remote-access-and-the-mac-address).
+**Who may connect:** the key `net.allow` in `/oos/system.conf` (address prefixes such as `192.168.1.0/24`) lets SCPI, VXI-11 and HiSLIP accept only those computers; others are disconnected. Without a list the scope's firewall lets in this network only (the networks the scope is on and link-local; [[Remote Control]] has how to open it wider). Loopback always works. Details: [docs/network.md, section 6](https://github.com/dekajoule/oos/blob/main/docs/network.md#6-firewall-remote-access-and-the-mac-address).
 
-**Limits:** 8 raw-socket clients and 8 VXI-11 connections (16 links) at once; a line can be up to 4 MiB.
+**Limits:** 8 connections at once each for the raw socket, VXI-11 and HiSLIP, at most 6 of them from one computer (VXI-11: 16 links, 12 for one computer; a HiSLIP session takes two connections, so 4 sessions, 3 from one computer); a line can be up to 4 MiB. From 0.2.4 the scope holds at most about 145 MiB of answers for all clients together: while other scripts have long answers they have not read yet, a long answer of yours waits until they have read (your client sees a slower reply, or over VXI-11 a read that finds nothing yet); a short answer such as `*IDN?` still comes at once. A message with several long answers (the waveforms of two channels in one line) that finds no room for the next one for 2 s beside the earlier ones gives up with error -363: send such queries one per message. Details: [docs/network.md, section 4](https://github.com/dekajoule/oos/blob/main/docs/network.md#4-remote-services).
 
 **Speed:** a script that keeps a connection open costs the scope no frames (from 0.1.6).
 
@@ -115,6 +115,7 @@ print(scope.query('*IDN?'))
 | `:CLEar` | clear persistence and measurement statistics |
 | `:ACQuire:SRATe?` | the sample rate of the ADC (a reference has its own: read its preamble) |
 | `:ACQuire:MDEPth[?]` | memory depth: `AUTO`, `1000`, `1k` ... `125M` as the menu offers; at most 1M in Average |
+| `:ACQuire:MDEPth:AUTO[?]` | the record of Auto depth: `EXTended` (default) or `SCReen`; the query answers `EXT` or `SCR` |
 | `:ACQuire:TYPE[?]` | `NORMal\|PEAK\|AVERages\|HRESolution` |
 | `:ACQuire:AVERages[?]` | averaging count, rounded to the powers of two the menu offers |
 | `:ACQuire:AVERages:HARDware[?]` | OOS: averaging in the FPGA, `ON\|OFF` |
@@ -442,7 +443,7 @@ A reference can be a trigger, measurement, cursor, Math or decoder source like a
 |---|---|
 | `:SYSTem:ERRor?` | the next error, see [Errors](#errors) |
 | `:SYSTem:OPTion:INSTalled?`, `*OPT?` | the options of this scope: `LA`, `AFG`, `EXT` (comma separated), `0` for none |
-| `:SYSTem:STATe?` | diagnostic state of the application (also whether the GPU draws) |
+| `:SYSTem:STATe?` | diagnostic state of the application (also whether the GPU draws, and with `acq stop` whether the hardware confirmed a STOP) |
 | `:SYSTem:PIPeline:STAGes?` | how long the screen's step, its picture and putting it on the panel take, and on the acquisition side reading a batch and taking it in, in wall time and in CPU time: median and 99th percentile; then how many batches were read with how many frames and bytes, for reads per second and bytes per second (experimental) |
 | `:SYSTem:PIPeline:COUNt?` | frames acquired, drawn and left out, and why each left-out frame was left out, then the frames still on their way to the picture and the acquisitions lost to a failed read, whose number of frames is unknown (experimental); roll and scan pictures and hardware segments count as acquired, a frame STOP reads again counts neither as acquired nor as drawn |
 | `:SYSTem:PIPeline:PICTures?` | how many of the screen's steps showed a new picture, kept the last one because a batch was still being drawn, kept it because nothing new came, showed no waveform, or were steps of a recording session; and the time from handing a batch to the drawing workers until it is merged into the picture (not its acquisition, rendering or putting it on the panel): median and 99th percentile (experimental) |
@@ -505,7 +506,7 @@ After configuring, read back the settings and check `:SYST:ERR?`: an OOS value c
 
 | Symptom | What to check |
 |---|---|
-| connection refused | System > Network > Remote services: SCPI or VXI-11 on? `net.allow` set and your computer not in it? |
+| connection refused | System > Network > Remote services: SCPI, VXI-11 or HiSLIP on? `net.allow` set and your computer not in it? |
 | VISA does not find the scope | VXI-11 uses ports 111 and 9009: a firewall between must let both through. Try the raw socket `TCPIP::<scope>::5555::SOCKET` |
 | `.local` name not found | mDNS on (Remote services)? Same network? Use the IP address from System > Network |
 | query hangs | the line must end in `\n`; for pyvisa set `read_termination = '\n'` on SOCKET resources |

@@ -28,6 +28,31 @@ Each run writes `report.md`, `results.json`, `run.log` and the screenshots of it
 them instead), so two simulator runs at the same time each test their own simulator and do not write into each
 other's report. A run against a scope and a run with `--out` keep the plain name.
 
+The ports are free when the run picks them, and `oos-ui` binds them a moment later. `oos-ui --serve` does not fail on
+a port another program took in between: it says on stderr that the port is not available, goes on without that
+listener and does not try the port again. A program that listens on 127.0.0.1 alone can even keep the port while
+`oos-ui` binds it for all addresses (macOS allows both), and the run's connections to 127.0.0.1 reach that program.
+So right after the start the run checks that the simulator on its ports is its own:
+
+- `*IDN?` on the SCPI port must answer exactly as the binary itself answers it in a script (`oos-ui --script`, its
+  version and build). No answer counts as a foreign one. The script's interpreter listens on a port the system picks
+  (port 0: always a free one) for the half second the script runs, and has closed it before the run picks its ports;
+  like any program it could take a port another run has just released, and that run's check catches it.
+- The identification page on the web port (`/lxi/identification`) must name the same maker, model and firmware
+  (`oos-ui <version>`), and the run's SCPI port as its only SCPI socket. An `oos-ui` lists only the SCPI listener it
+  holds, so a second simulator of the same build on either port is caught too.
+
+When the check fails, the run stops the `oos-ui` it started; where it chose a port itself it starts once more on
+other free ports, and the first attempt stays in the report as `INFO` of `simulator_is_this_build`. A second failure,
+or one on ports the command line named, ends the run as `FAIL` of `simulator_is_this_build`. Each row names the port
+and the foreign answer, in `run.log`, `results.json` and `report.md`. Until the check has passed, the simulator gets
+nothing but `*IDN?`: Ctrl-C or SIGTERM then closes the link and stops the `oos-ui` without putting the set-up back,
+also in the wait for a simulator that has just started. Not caught: an `oos-ui` of the same build that holds both
+ports, in practice one started on the same two named ports.
+
+A run stopped by Ctrl-C ends with 130 and one stopped by SIGTERM with 143, as in a shell, whatever its results so far
+(`device-bench.py` ends an interrupted run with 130 as well); its results do not become the known run (`--save-known`).
+
 ## SSH on a bench unit
 
 Both tools reach the scope's shell over SSH only, with a trusted key and strict host key checking; there is no telnet
@@ -235,15 +260,21 @@ again by hand or load a saved setup. Among it:
 A restore is incomplete when no new connection can be made, a command is refused, a value read back differs, or the link
 drops or a second Ctrl-C stops it before every value is confirmed. The tool then names each such setting on stderr and
 in the result file (`"not_restored"`: one line each, the setting, what it should be and what it reads, or what was not
-confirmed), and exits 3, whatever the measurement did; set those settings by hand. With `--out` the result file is
-written however the run ends. The exit statuses of a measuring run:
+confirmed), and exits 3, whatever the measurement did; set those settings by hand. When the link is lost or Ctrl-C
+stops the restore, the first line says so and that the setup is only partly restored, with how many settings were
+confirmed; then the generator's output, when it is not confirmed (left off although it was on, or not confirmed off,
+so it may still be on); then the settings sent but not read back, and those not sent at all. A command the scope
+refuses with more than one error is named once; the errors behind it are read away, so the next command and the read
+back are not blamed for them. The error queue is also read empty before the snapshot, so an error left from before
+does not drop a setting from it. With `--out` the result file is written however the run ends. The exit statuses of a
+measuring run:
 
 | Exit | Meaning |
 |---|---|
 | 0 | complete, setup restored (with `--baseline`: no step back) |
 | 1 | the measurement failed (a triggered repeat, or a link error in Auto, one line `link lost: ...`) or, with `--baseline`, a step back; setup restored |
 | 2 | results that cannot be compared (`--check`, `--compare`) |
-| 3 | the setup is not restored in full: the lines under `not_restored` name what needs attention |
+| 3 | the setup is not restored in full: the lines under `not_restored` name what needs attention (a run that failed on a lost link first says `link lost: ...`) |
 | 130 | interrupted with Ctrl-C; setup restored, the result is written with `"valid": false` |
 
 It is not part of the run for a pull request. It runs when a release is prepared, before its pull request

@@ -834,6 +834,8 @@ fn system(t: &mut T) {
     t.go(":SYST:POW:OFF CONFIRM");
     assert_eq!(t.ui.power.action, Some(PowerAction::Off), "the main loop would carry it out");
     t.ui.power.action = None;
+    // the main loop took it and the power did not go: the next frame's close_poll opens the screen again (drain.rs)
+    t.ui.close_poll();
     t.go(":SYST:POW:REST CONFIRM");
     assert_eq!(t.ui.power.action, Some(PowerAction::Restart));
     t.ui.power.action = None;

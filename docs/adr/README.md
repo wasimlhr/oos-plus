@@ -129,6 +129,12 @@ A decision that touches two categories goes where its consequences are largest a
 | [0098](code/0098-every-draw-adapter-shares-one-batch-contract.md) | code | Every draw adapter shares one batch and ownership contract | accepted |
 | [0099](code/0099-idn-names-the-build-in-its-fourth-field-after-a-release-of-notice.md) | code | `*IDN?` names the build in its fourth field, after a release of notice | proposed |
 | [0101](hardware/0101-self-calibration-results-are-one-selected-set.md) | hardware | The self-calibration's results are one set, selected by a record that is written last | proposed |
+| [0102](system/0102-hislip-on-the-scope-is-a-switch-of-its-own-off-by-default.md) | system | HiSLIP on the scope is a switch of its own under Remote services, off by default | proposed |
+| [0103](system/0103-releases-carry-github-build-provenance-pinned-to-the-release-workflow.md) | system | Releases carry GitHub build provenance, and only the release workflow of dekajoule/oos counts as signer | proposed |
+| [0104](code/0104-auto-memory-depth-has-a-record-policy-extended-by-default-screen-at-the-same-rate.md) | code | Auto memory depth has a record policy, Extended by default, Screen at the same rate | proposed |
+| [0105](process/0105-the-update-checks-signatures-and-inflates-with-vetted-crates.md) | process | The update checks signatures, hashes and inflates with vetted crates | proposed |
+| [0106](system/0106-the-scope-checks-a-release-statement-the-release-job-signs-after-attesting.md) | system | The scope checks a release statement that the release job signs after attesting the image | proposed |
+| [0107](code/0107-the-remote-transports-share-one-reply-budget-per-link-and-in-all.md) | code | The remote transports share one reply budget, per link and in all | proposed |
 <!-- end of the index -->
 
 ## Reading order for agents

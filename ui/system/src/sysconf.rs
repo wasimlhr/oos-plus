@@ -13,6 +13,7 @@
 //! net.show_addr = off       # System > Network > Show address: the address in the LAN and WLAN boxes of the top bar
 //! remote.web = on           # System > Network > Remote services (also remote.scpi, remote.vxi11, remote.vnc, remote.ssh,
 //!                           # remote.mdns; remote.telnet of an older version is read and dropped: no telnet, ADR 0054)
+//! remote.hislip = off       # System > Network > Remote services > HiSLIP on the scope (off by default, ADR 0102)
 //! usb.net = off            # System > Network > Remote services > USB network (docs/usb-device.md)
 //! ssh.password = on         # System > Network > Remote services > SSH settings > Password login
 //! net.name = dho924s-123456 # the scope's name on the network (host name, <name>.local); written at the first start
@@ -22,6 +23,9 @@
 //! ```
 
 use crate::clock::Tz;
+use oos_hal::conf_uncomment as uncomment;
+/// The value of a key in the text of system.conf, by its one rule (`oos_hal::conf_value`).
+pub use oos_hal::conf_value as value;
 use std::path::{Path, PathBuf};
 
 /// On OOS's own data partition.
@@ -67,6 +71,8 @@ pub struct SysConf {
     pub remote_vxi11: bool,
     /// the port for desktop VNC viewers (5900): the screen, touch and keys without the web page; off by default
     pub remote_vnc: bool,
+    /// HiSLIP (4880) on the scope: off by default, not yet verified on hardware (ADR 0102); a computer always serves it
+    pub remote_hislip: bool,
     pub remote_ssh: bool,
     /// SSH login with the generated password as well as with a trusted key (`/bin/oos-ssh`)
     pub ssh_password: bool,
@@ -109,6 +115,7 @@ impl Default for SysConf {
             remote_scpi: true,
             remote_vxi11: true,
             remote_vnc: false,
+            remote_hislip: false,
             remote_ssh: false,
             ssh_password: true,
             usb_net: false,
@@ -225,7 +232,8 @@ fn word(b: bool) -> &'static str {
 }
 
 impl SysConf {
-    /// The settings of a file's text, and what was wrong in it (those keys keep their defaults).
+    /// The settings of a file's text, and what was wrong in it (those keys keep their defaults, except
+    /// `remote.hislip`, which is off then).
     pub fn parse(text: &str) -> (SysConf, Vec<String>) {
         SysConf::parse_over(SysConf::default(), text)
     }
@@ -259,6 +267,12 @@ impl SysConf {
                 "remote.scpi" => on_off(v).map(|b| c.remote_scpi = b).is_some(),
                 "remote.vxi11" => on_off(v).map(|b| c.remote_vxi11 = b).is_some(),
                 "remote.vnc" => on_off(v).map(|b| c.remote_vnc = b).is_some(),
+                // any other word is off, also over an image default of on (ADR 0102); still reported as not taken
+                "remote.hislip" => {
+                    let b = on_off(v);
+                    c.remote_hislip = b == Some(true);
+                    b.is_some()
+                }
                 // the telnet shell of earlier versions (ADR 0054): taken with any value and dropped, so an older file
                 // loads without a refused line and the key is not written again
                 "remote.telnet" => true,
@@ -318,6 +332,7 @@ impl SysConf {
         s.push_str(&format!("remote.scpi = {}\n", word(self.remote_scpi)));
         s.push_str(&format!("remote.vxi11 = {}\n", word(self.remote_vxi11)));
         s.push_str(&format!("remote.vnc = {}\n", word(self.remote_vnc)));
+        s.push_str(&format!("remote.hislip = {}\n", word(self.remote_hislip)));
         s.push_str(&format!("remote.ssh = {}\n", word(self.remote_ssh)));
         s.push_str(&format!("ssh.password = {}\n", word(self.ssh_password)));
         s.push_str(&format!("remote.mdns = {}\n", word(self.remote_mdns)));
@@ -436,20 +451,6 @@ pub fn fork_text() -> String {
 /// `fork_text` from the two files' text.
 pub fn fork_text_of(settings: &str, image: &str) -> String {
     format!("{}\n{}", image, settings)
-}
-
-/// The end of a value: a comment starts with `#` after a space or a tab.
-fn uncomment(v: &str) -> &str {
-    v.split(" #").next().unwrap_or("").split("\t#").next().unwrap_or("").trim()
-}
-
-/// The value of `key` in the text of a `key = value` file, by the one rule of system.conf (`SysConf::parse`, `oos-conf`
-/// for the scripts): a line that starts with `#` is a comment, so is the rest of a line from a `#` after a space or a
-/// tab, and of several lines of one key the last wins.
-pub fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    oos_hal::key_value_lines(text, str::trim)
-        .filter_map(|(_, _, kv)| kv.filter(|(k, _)| k.trim() == key).map(|(_, v)| uncomment(v)))
-        .last()
 }
 
 /// `env` if set (an environment variable's value), else the value of `key` in `conf`.
@@ -585,6 +586,8 @@ mod tests {
         assert!(!c.remote_ssh && c.ssh_password);
         // the rear USB port stays a plain port until it ran on a unit (ADR 0010)
         assert!(!c.usb_net);
+        // HiSLIP on the scope stays closed until it ran on a unit (ADR 0102)
+        assert!(!c.remote_hislip);
         assert_eq!(SysConf::parse("").0, c);
     }
 
@@ -599,6 +602,7 @@ mod tests {
             ..Default::default()
         };
         (c.remote_web, c.remote_ssh, c.ssh_password, c.remote_mdns, c.usb_net) = (false, true, false, false, true);
+        c.remote_hislip = true;
         c.net_name = "lab-scope-3".into();
         let (back, bad) = SysConf::parse(&c.text());
         assert!(bad.is_empty(), "{:?}", bad);
@@ -653,6 +657,35 @@ mod tests {
         }
         let (e, bad) = SysConf::parse("remote.mcp = maybe\n");
         assert_eq!((e.remote_mcp, bad.len()), (McpMode::Full, 1));
+    }
+
+    // Break it catches: HiSLIP on the scope without an explicit `on` (a file of an older version, a typo), or a
+    // switch that is not written back and so is lost at the next save
+    #[test]
+    fn hislip_needs_an_explicit_on_and_is_kept() {
+        for text in ["", "remote.hislip = off\n", "remote.hislip = maybe\n", "remote.vxi11 = on\n"] {
+            assert!(!SysConf::parse(text).0.remote_hislip, "{text:?}");
+        }
+        assert_eq!(SysConf::parse("remote.hislip = maybe\n").1, ["remote.hislip: \"maybe\" not taken"]);
+        for (v, on) in [("on", true), ("true", true), ("1", true), ("off", false), ("false", false), ("0", false)] {
+            let (c, bad) = SysConf::parse(&format!("remote.hislip = {v}\n"));
+            assert!(bad.is_empty() && c.remote_hislip == on, "{v}");
+            assert!(c.text().contains(&format!("\nremote.hislip = {}\n", word(on))));
+            assert_eq!(SysConf::parse(&c.text()).0, c);
+        }
+    }
+
+    // Break it catches: a typo in /oos/system.conf that leaves HiSLIP on because an image default switched it on;
+    // every word other than on, true or 1 keeps it off (ADR 0102), and the bad line is still reported
+    #[test]
+    fn an_invalid_hislip_value_is_off_over_an_image_default_of_on() {
+        let image = SysConf { remote_hislip: true, ..Default::default() };
+        let (c, bad) = SysConf::parse_over(image.clone(), "remote.hislip = maybe\n");
+        assert!(!c.remote_hislip);
+        assert_eq!(bad, ["remote.hislip: \"maybe\" not taken"]);
+        // without the key the image default holds; with a valid word that word
+        assert!(SysConf::parse_over(image.clone(), "").0.remote_hislip);
+        assert!(!SysConf::parse_over(image, "remote.hislip = off\n").0.remote_hislip);
     }
 
     #[test]

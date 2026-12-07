@@ -34,12 +34,18 @@ of its own.
 
 ## Rust crates
 
-What runs on the scope, `oos-hal` and `oos-dsp` depend on `libc` and the crates of the tree only; `tools/check.sh
-target` fails otherwise ([ADR 0021](../adr/process/0021-libc-only-on-the-scope-platform-crates-on-the-desktop.md)).
+What runs on the scope, `oos-hal` and `oos-dsp` depend on each other and on the crates of `tools/crates.txt` only:
+`libc`, and for the update `ed25519-dalek` (the signature check, in place of our own Ed25519), `sha2` (SHA-256 and
+SHA-512, in place of our own) and `miniz_oxide` (the deflate data of an image's ramdisk, in place of our own inflate),
+with what they pull in ([ADR 0105](../adr/process/0105-the-update-checks-signatures-and-inflates-with-vetted-crates.md)).
+`tools/check.sh target` fails on a crate, or a licence of a crate, that the file does not list. The versions are pinned
+by the `Cargo.lock` of each crate; a new crate is the maintainer's decision.
+
 Upstream dropped its Windows desktop build and with it every platform crate
 ([ADR 0033](../adr/process/0033-development-on-linux-macos-and-wsl.md)); oos-plus keeps its Windows desktop build. A
 build that only runs on a computer may use its platform's crates, behind its `cfg`; each is listed here
-(`tools/tests/test_no_windows_code.py` names the fork's files with a Windows branch):
+([ADR 0021](../adr/process/0021-libc-only-on-the-scope-platform-crates-on-the-desktop.md);
+`tools/tests/test_no_windows_code.py` names the fork's files with a Windows branch):
 
 | Crate | Build | For | Versions |
 |---|---|---|---|

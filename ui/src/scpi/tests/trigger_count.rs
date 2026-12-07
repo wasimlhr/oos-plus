@@ -30,5 +30,6 @@ fn the_trigger_count_runs_with_the_acquisition_and_a_clear_starts_it_over() {
     let after = (ui.counts.wfm_total, count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?")).1);
     assert_eq!(after, stopped, "STOP holds the count and the time");
     q(&mut s, &mut ui, &cv, ":CLEar");
-    assert_eq!(count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?")), (0, 0.0));
+    // as at STOP: this UI's frames and the time, not the dropped frames the tests beside it add after the clear
+    assert_eq!((ui.counts.wfm_total, count(&q(&mut s, &mut ui, &cv, ":TRIGger:COUNt?")).1), (0, 0.0));
 }
