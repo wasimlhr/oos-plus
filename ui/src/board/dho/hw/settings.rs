@@ -291,8 +291,8 @@ pub fn settings(m: &Model, program_afe: bool) -> Settings {
     }
     // oos-plus: not for the protocol trigger the software decides, whose record reaches beyond the screen (`bus_depth`)
     let sw_bus = m.trig_type == TrigType::Bus && hw_serial(m).is_none();
-    if mdepths()[m.mdepth].1 == 0 && m.auto_depth == AutoDepth::Screen && slow_mode(m) == Slow::Off && s.la.is_none() && !sw_bus
-    {
+    let auto = mdepths()[m.mdepth].1 == 0;
+    if auto && m.auto_depth == AutoDepth::Screen && slow_mode(m) == Slow::Off && s.la.is_none() && !sw_bus {
         screen_record(&mut s);
     }
     if let Some(count) = hw_avg_count(m, &s) {

@@ -11,6 +11,9 @@ mod afg;
 mod batch;
 #[cfg(test)]
 mod cal_tests;
+// oos-plus
+#[cfg(test)]
+mod bus_depth_tests;
 #[cfg(any(target_os = "linux", test))]
 mod config;
 mod decode;
