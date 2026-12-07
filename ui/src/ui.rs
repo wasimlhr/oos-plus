@@ -43,6 +43,8 @@ mod search_dense_tests;
 #[cfg(test)]
 mod search_several_tests;
 #[cfg(test)]
+mod search_record_tests;
+#[cfg(test)]
 mod search_types_tests;
 #[cfg(test)]
 mod search_zoom_tests;
@@ -1033,8 +1035,8 @@ pub struct Ui {
     last: [Option<Record>; 1],
     /// history playback: the last acquired records and the one viewed (records.rs)
     history: records::History,
-    /// mark all trigger events in the record (search)
-    pub(crate) search_on: bool,
+    /// mark all trigger events in the record (search), and the events found (records.rs)
+    pub(crate) search: records::TriggerSearch,
     /// the measurements (oos-dsp) of the last record per channel and of each ref slot (analysis/measure.rs)
     measured: analysis::Measured,
     /// the measurements in the background (records.rs)

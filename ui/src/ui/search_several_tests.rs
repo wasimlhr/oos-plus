@@ -267,7 +267,7 @@ fn search_table_opens_the_event_list_of_the_search_it_names() {
     assert_eq!(ask(&mut u, ":SYSTem:ERRor?"), "0,\"No error\"");
     // without a search there is no list to show
     for _ in 0..3 { u.studio_search_remove(); }
-    u.search_on = false;
+    u.search.on = false;
     ask(&mut u, ":SEARch:TABLe ON");
     assert_eq!(u.table.kind, None);
     assert!(ask(&mut u, ":SYSTem:ERRor?").starts_with("-221"));

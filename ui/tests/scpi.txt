@@ -451,3 +451,7 @@ scpi $S/scpi-answers.txt :TABLe:DATA? MEASURE
 scpi $S/scpi-answers.txt :TABLe:DATA? NOSUCH
 # the trigger count starts over at a Clear and stands still in STOP
 scpi $S/scpi-answers.txt :STOP;:CLEar;:TRIGger:COUNt?;:RUN
+# the trigger's search of one stopped record: its count, the rows of its list, the time of an event (the same list)
+scpi $S/scpi-answers.txt *RST;:TIMebase:SCALe 5E-4;:RUN
+frames 5
+scpi $S/scpi-answers.txt :STOP;:SEARch:STATe 1;:SEARch:COUNt?;:SEARch:DATA?;:SEARch:VALue? 1;:SEARch:EVENt 2;:SEARch:VALue?;:SEARch:STATe 0

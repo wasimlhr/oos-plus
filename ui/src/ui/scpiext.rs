@@ -152,7 +152,7 @@ pub(super) const T1: &[&str] = &[
     "SEARch:WINDow:SOURce", "SEARch:WINDow:POSition", "SEARch:WINDow:WHEN", "SEARch:WINDow:TIME", "SEARch:WINDow:TUPPer", "SEARch:WINDow:ALEVel", "SEARch:WINDow:BLEVel", "SEARch:DISPlay",
     "SEARch:BUS:WHEN", "SEARch:BUS:VALue",
     "SEARch:RUNT:SOURce", "SEARch:RUNT:POLarity", "SEARch:RUNT:WHEN", "SEARch:RUNT:WUPPer", "SEARch:RUNT:WLOWer", "SEARch:RUNT:ALEVel", "SEARch:RUNT:BLEVel",
-    "SEARch:COPY:TO", "SEARch:COPY:FROM", "SEARch:COUNt", "SEARch:EVENt", "SEARch:DATA", "SEARch:TABLe", "SEARch:SAVE", "SEARch:REMove",
+    "SEARch:COPY:TO", "SEARch:COPY:FROM", "SEARch:COUNt", "SEARch:EVENt", "SEARch:VALue", "SEARch:DATA", "SEARch:TABLe", "SEARch:SAVE", "SEARch:REMove",
 ];
 
 impl Ui {
@@ -349,8 +349,8 @@ impl Ui {
         const KINDS: [(TrigType, &str); 7] = [(TrigType::Edge, "EDGE"), (TrigType::Pulse, "PULSe"), (TrigType::Slope, "SLOPe"), (TrigType::Timeout, "TIMeout"), (TrigType::Runt, "RUNT"), (TrigType::Window, "WINDow"), (TrigType::Bus, "BUS")];
         match key {
             "SEARch:STATe" => {
-                if q { return t(b01(self.search_on)); }
-                match parse_bool(arg) { Some(v) => { self.search_on = v; DONE } None => Err(bad(arg)) }
+                if q { return t(b01(self.search.on)); }
+                match parse_bool(arg) { Some(v) => { self.search.on = v; DONE } None => Err(bad(arg)) }
             }
             "SEARch:MODE" => {
                 let mut kind = self.studio.search().map_or(TrigType::Edge, |s| s.kind);
@@ -385,6 +385,18 @@ impl Ui {
                 self.go_to_time(at);
                 DONE
             }
+            // the time of event n, or of the event gone to last; 9.9E37 where there is none
+            "SEARch:VALue" => {
+                if !q { return Err(undefined(key)); }
+                let ev = self.search_events();
+                let at = self.studio.search_at[self.studio.search_sel].min(ev.len().saturating_sub(1)) + 1;
+                let k = if arg.trim().is_empty() { Some(at) } else { arg.trim().parse::<usize>().ok() };
+                match k.filter(|k| (1..=ev.len()).contains(k)) {
+                    Some(k) => t(en(ev[k - 1])),
+                    None if ev.is_empty() => t("9.9E37"),
+                    None => Err(bad(arg)),
+                }
+            }
             "SEARch:DATA" => {
                 if !q { return Err(undefined(key)); }
                 t(self.table_rows(tables::TableKind::Search).iter().map(|r| format!("{:e},{},{},{}", r.t, r.who, r.text, if r.ok { "ok" } else { "error" })).collect::<Vec<_>>().join("\n"))
@@ -394,7 +406,7 @@ impl Ui {
                 let shown = self.table.kind == Some(tables::TableKind::Search);
                 if q { return t(b01(shown)); }
                 let Some(on) = parse_bool(arg) else { return Err(bad(arg)) };
-                if on && self.studio.search().is_none() && !self.search_on { return Err(conflict("no search")); }
+                if on && self.studio.search().is_none() && !self.search.on { return Err(conflict("no search")); }
                 if on != shown { self.table_toggle(tables::TableKind::Search); }
                 DONE
             }

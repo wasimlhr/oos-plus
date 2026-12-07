@@ -367,7 +367,7 @@ fn event_table_scrolls_and_goes_to_an_event() {
 #[test]
 fn search_list_shows_the_marks() {
     let mut u = with_two_channels();
-    u.search_on = true;
+    u.search.on = true;
     assert!(u.trigger_items().contains(&Item::SearchTable));
     u.activate(Item::SearchTable);
     assert_eq!(u.table.kind, Some(tables::TableKind::Search));

@@ -153,7 +153,7 @@ fn ui_fields(u: &Ui) -> BTreeMap<&'static str, String> {
     v.insert("zone_sel", format!("{}", u.zone_trig.sel));
     v.insert("offline", format!("{}", u.offline.on));
     v.insert("sim_play", format!("{}", u.sim_play));
-    v.insert("search_on", format!("{}", u.search_on));
+    v.insert("search_on", format!("{}", u.search.on));
     v.insert("dialog", format!("{:?}", u.dialog));
     v.insert("numpad", format!("{}", u.numpad.is_some()));
     v.insert("store_slot", format!("{}", u.files.slot));

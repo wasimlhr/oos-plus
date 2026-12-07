@@ -1582,7 +1582,7 @@ fn the_measurement_strip_takes_the_short_name_where_the_long_one_is_cut() {
 fn the_docked_event_table_has_its_count_in_the_title_and_columns_that_can_be_dragged() {
     let mut u = fresh_live(Layout::Studio);
     // the marks of a search (the events of the decoders are the Events pane, which holds its columns itself)
-    u.search_on = true;
+    u.search.on = true;
     for _ in 0..12 { u.step(0.04); }
     u.table_toggle(super::tables::TableKind::Search);
     u.relayout();

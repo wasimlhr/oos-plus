@@ -37,6 +37,14 @@ pub(super) struct History {
     pub pos: Option<usize>,
 }
 
+/// The search of the trigger's events (Mark events): on or off, and the events found in the record they were found in
+/// (`Ui::search_events`), with the key of that record and condition: every query and picture of one record reads them.
+#[derive(Default)]
+pub(crate) struct TriggerSearch {
+    pub(crate) on: bool,
+    pub cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<f64>>)>>,
+}
+
 /// Segmented recording (ADR 0062): the records since the acquisition started (in software); for hardware segments the
 /// recording number told to the thread, its state, the segment shown (browsing). `times` are the trigger times read
 /// back from the FPGA with hardware segments, and with software segments the time each record came in, since the
@@ -582,7 +590,9 @@ impl Ui {
         (v.to_vec(), dt)
     }
 
-    /// Search: times (s, relative to the trigger) of all events of the trigger condition in the record shown.
+    /// Search: times (s, relative to the trigger) of all events of the trigger condition in the record shown, in the
+    /// whole frame behind it where there is one (`search_samples`). Found once for each record: a newer record has its
+    /// own list.
     pub(crate) fn search_events(&self) -> std::sync::Arc<Vec<f64>> {
         if let Some(marks) = self.studio_search_marks() {
             return marks;
@@ -595,22 +605,71 @@ impl Ui {
         if let Some(slot) = self.m.trig_ref {
             return self.reference_trigger_hits(slot).unwrap_or_else(|| std::sync::Arc::new(Vec::new()));
         }
-        let Some(rec) = &self.last[0] else { return std::sync::Arc::new(Vec::new()) };
-        if !self.m.trig_channels().iter().enumerate().all(|(c, &u)| !u || !rec.ch[c].is_empty()) {
-            return std::sync::Arc::new(Vec::new());
+        let none = || std::sync::Arc::new(Vec::new());
+        let Some(rec) = &self.last[0] else { return none() };
+        let used = self.m.trig_channels();
+        let (ch, dt, t0, alternates) = Self::search_samples(rec, &used);
+        if !used.iter().enumerate().all(|(c, &u)| !u || !ch[c].is_empty()) || !(dt > 0.0) {
+            return none();
+        }
+        let hyst: [f32; NCH] = std::array::from_fn(|c| 0.1 * self.m.ch[c].volts_per_div());
+        let t0 = self.source_time_origin(self.m.trigger_wave(), t0);
+        // one list for each record and condition: COUNt?, DATA?, EVENt and VALue? and the marks all read it
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (dt.to_bits(), t0.to_bits(), alternates, used).hash(&mut h);
+        for (c, v) in ch.iter().enumerate() {
+            (v.as_ptr() as usize, v.len(), hyst[c].to_bits()).hash(&mut h);
+            if v.len() >= 2 {
+                for k in 0..16 {
+                    v[k * (v.len() - 1) / 15].to_bits().hash(&mut h);
+                }
+            }
+        }
+        format!("{:?}|{:?}", self.m.trig_type, self.m.trigger()).hash(&mut h);
+        if self.m.trig_type == TrigType::Bus {
+            format!("{:?}|{:?}|{:?}|{:?}", self.m.dec_cfg(), self.m.trig_bus, self.m.trig_bus_val, self.m.ser).hash(&mut h);
+        }
+        let key = h.finish();
+        if let Some((k, ev)) = &*self.search.cache.borrow() {
+            if *k == key {
+                return ev.clone();
+            }
         }
         // a protocol trigger decodes the record: points in turn are read by the means of neighbours, as the decoder
         // reads them (`Record::alternates`)
         let means: [Option<Vec<f32>>; NCH] = std::array::from_fn(|c| {
-            (self.m.trig_type == TrigType::Bus && rec.alternates()).then(|| crate::trig::pair_means(&rec.ch[c]))
+            (self.m.trig_type == TrigType::Bus && alternates).then(|| crate::trig::pair_means(ch[c]))
         });
-        let refs: [&[f32]; NCH] = std::array::from_fn(|c| means[c].as_deref().unwrap_or(&rec.ch[c]));
-        let hyst: [f32; NCH] = std::array::from_fn(|c| 0.1 * self.m.ch[c].volts_per_div());
-        let inp = oos_dsp::trigger::Input { ch: refs, dt: rec.dt, hyst };
-        let t0 = self.source_time_origin(self.m.trigger_wave(), rec.t0);
-        let mut times: Vec<_> = crate::trig::find_all(&self.m, &inp).into_iter().map(|i| t0 + i * rec.dt).collect();
+        let refs: [&[f32]; NCH] = std::array::from_fn(|c| means[c].as_deref().unwrap_or(ch[c]));
+        let inp = oos_dsp::trigger::Input { ch: refs, dt, hyst };
+        let mut times: Vec<_> = crate::trig::find_all(&self.m, &inp).into_iter().map(|i| t0 + i * dt).collect();
         times.sort_by(f64::total_cmp);
-        std::sync::Arc::new(times)
+        times.truncate(super::addrail::SEARCH_MAX);
+        let ev = std::sync::Arc::new(times);
+        *self.search.cache.borrow_mut() = Some((key, ev.clone()));
+        ev
+    }
+
+    /// What the trigger search reads in `rec`, as Studio's search does (`deskew_samples`): every sample of the frame
+    /// behind the record when it has them for the channels in `used` (not a min/max envelope, not roll or scan, not
+    /// High res, whose screen record is their mean), else the screen record. The samples, their step, the time of the
+    /// first (relative to the trigger) and whether they are minimum and maximum in turn.
+    fn search_samples<'a>(rec: &'a Record, used: &[bool; NCH]) -> ([&'a [f32]; NCH], f64, f64, bool) {
+        let frame = rec.raw.as_ref().filter(|r| {
+            let f = &r.frame;
+            rec.input != crate::wave::SampleKind::HiRes
+                && !f.envelope
+                && !f.roll
+                && !f.scan
+                && f.dt > 0.0
+                && used.iter().any(|&u| u)
+                && used.iter().enumerate().all(|(c, &u)| !u || f.ch[c].len() >= 4)
+        });
+        match frame {
+            Some(r) => (std::array::from_fn(|c| &r.frame.ch[c][..]), r.frame.dt, r.t0 - r.i0 as f64 * r.frame.dt, rec.peak),
+            None => (std::array::from_fn(|c| &rec.ch[c][..]), rec.dt, rec.t0, rec.alternates()),
+        }
     }
 
     /// Half the sample rate while it is below the ADC's and the samples are taken one in so many (Normal, Average, High

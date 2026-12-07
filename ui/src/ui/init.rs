@@ -51,7 +51,7 @@ impl Ui {
             bus_auto: None,
             stop: acquire::Stop::default(),
             history: Default::default(),
-            search_on: false,
+            search: Default::default(),
             toast: None,
             dialog: None,
             sysinfo: sysinfo::Page::default(),

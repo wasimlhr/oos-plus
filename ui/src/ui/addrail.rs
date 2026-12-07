@@ -1122,7 +1122,7 @@ impl Ui {
         self.studio.search_select(0);
         self.table.top = 0;
         if self.studio.search().is_some() { return; }
-        if self.table.kind == Some(tables::TableKind::Search) && !self.search_on { self.table.kind = None; }
+        if self.table.kind == Some(tables::TableKind::Search) && !self.search.on { self.table.kind = None; }
         if self.menu_open && self.menu == MenuId::Search { self.close_menu(); }
     }
 
