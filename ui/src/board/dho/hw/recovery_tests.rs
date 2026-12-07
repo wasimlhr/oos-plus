@@ -517,7 +517,10 @@ fn a_batch_fed_through_the_loop_balances_at_each_cut() {
     let (mut l, _) = fixture();
     let c = own_counters(&mut l);
     let pipe: &'static crate::drawpipe::Pipe = Box::leak(Box::new(crate::drawpipe::Pipe::start(0, false, c)));
-    pipe.set_view(Some(&crate::model::Model::default()), 970, 448);
+    // oos-plus: Dots On, upstream's default (the fork's is Off): the view admits no newest record to the workers
+    // (`Pipe::admits_newest`), so the newest frame is the screen's queue's, as this test counts it
+    let m = crate::model::Model { dots: crate::model::Dots::On, ..Default::default() };
+    pipe.set_view(Some(&m), 970, 448);
     let _workers = crate::board::pipe::stand_in(pipe);
     l.pass();
     let [acquired, used, dropped, in_flight, _] = counts(c, &l);
