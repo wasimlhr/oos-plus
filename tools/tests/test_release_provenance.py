@@ -331,7 +331,9 @@ class SigningJobTests(unittest.TestCase):
     def test_the_tag_push_of_image_yml_signs(self):
         self.assertTrue(self.run_of("push", "refs/tags/v0.2.4", "image.yml"))
         self.assertIn("id-token: write", self.job)
-        self.assertIn("tags: ['v*']", self.text)
+        # oos-plus: the fork's image.yml runs by hand only (its `on:` has no push and no tag, so nothing builds or
+        # signs a release here on its own); upstream's has `tags: ['v*']`. The guard above is what a tag push meets
+        self.assertNotIn("\n  push:", self.text[:self.text.index("\njobs:")])
 
     def test_the_release_statement_is_signed_in_the_release_environment_after_the_image_attestation(self):
         self.assertIn("    environment: release\n", self.job)
