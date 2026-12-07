@@ -121,7 +121,7 @@ flowchart TB
         modelc["Model and settings table<br/>what the user has set, its ladders and number formats, one row per setting"]
     end
     subgraph sysP["oos-system (ui/system/), a crate of the workspace ui/"]
-        sys["System services<br/>mDNS, SNTP, SSH, USBTMC, net.allow, clock, system.conf, thread placement"]
+        sys["System services<br/>mDNS, SNTP, SSH, USBTMC, net.allow, reply budget, clock, system.conf, thread placement"]
     end
     subgraph fpgadP["oos-fpgad (fpgad/)"]
         cli["Command line<br/>plan, run, cold-boot, status"]
@@ -156,9 +156,10 @@ Drawn from: `ui/src/main.rs`, `ui/system/src/lib.rs`, `ui/remote/src/lib.rs`, `u
 `ui/src/measures/mod.rs`, `fpgad/src/main.rs`, `hal/src/dho/`. `oos-ui` also offers the control FIFO
 `/tmp/oos-ui.ctl`, and takes its signal from one of four sources: Demo, Replay, Live or Hw (below).
 
-Rule for all crates: no vendor code is in the tree. Only dependency of the four crates: `libc` (ADR 0013,
-[fork/deps.md](fork/deps.md)). `ui/` is a Cargo workspace: a layer of `oos-ui` that names nothing above it leaves it
-as a crate of its own below `ui/`, with one lock file and one target folder for all of them
+Rule for all crates: no vendor code is in the tree. Dependencies of the four crates: `libc`, and for the update's
+signature check and inflate the crates of `tools/crates.txt` (ADR 0013, ADR 0105, [fork/deps.md](fork/deps.md)).
+`ui/` is a Cargo workspace: a layer of `oos-ui` that names nothing above it leaves it as a crate of its own below
+`ui/`, with one lock file and one target folder for all of them
 ([ADR 0064](adr/code/0064-a-layer-of-oos-ui-without-crossings-becomes-a-crate-of-its-own.md)). The first is
 `oos-system` (`ui/system/`): the system services, on `libc` and `oos-hal`; the second `oos-remote`
 (`ui/remote/`): VXI-11, HiSLIP, the web server and their announcement, generic over the program they hand to the
@@ -246,6 +247,11 @@ Threads:
 | bt | System > Network > Bluetooth's client of bluetoothd (`ui/src/ui/bt.rs` over `hal::bluez`): the state every 2 s, scan, pair, connect, forget, and the pairing agent's answers; started with the first look at the page, so the frame loop never waits on the radio |
 | analysis (opt-in) | not yet verified on hardware; enabled by `analysis.background = on` in `/oos/system.conf`. The live spectrum on the unit (`ui/src/ui/analysis/background.rs`, started next to `measure`): the FFTs of the newest record and the optional distortion, one job out and one record waiting, at most one result a frame and half of one core (`docs/reference-analysis.md`, live spectrum cadence); the frame loop folds the result into the trace and shows it. Slower cores (`placement::to_little_cores`) |
 | ntp | SNTP exchange and clock step when Time from NTP is on (`ui/system/src/sntp.rs`, the page in `ui/src/ui/time.rs`; `network.md`) |
+
+A thread of `Worker` or `Service` (`ui/src/ui/worker.rs`, `ui/src/ui/service.rs`), the measurement thread, the live
+picture's encoder, the Bode generator, the USB gadget's job and the held save of the control FIFO hold a
+`shutdown::Running` while they run: the end of oos-ui asks them to stop and waits for them within its deadline, and
+names the ones it leaves running ([closing oos-ui](boot.md#closing-oos-ui)). A new long-lived thread does the same.
 
 The device loop also polls the process memory (RSS) policy in `ui/system/src/memory.rs` before acquisition. High RSS
 requests STOP; only continued growth above the hard limit during STOP can cause a clean exit. A durable RUN latch
@@ -413,7 +419,7 @@ declared, a recipe in [CONTRIBUTING.md](../CONTRIBUTING.md#adding-something) and
 | what a setup or a file stores | the crate `oos-store`, `ui/store/src/`; what it asks of `oos-ui`: `ui/src/store/modules.rs` | `ui/src/store/settings_snapshot.rs` with `ui/tests/golden/settings.txt` |
 | signal processing | `dsp/src/`, on slices of `f32` (a kernel: of codes, ADR 0083), no hardware | the tests in `dsp/tests/`, `tools/layers.py` |
 | what the UI asks of the hardware | the trait `Board` in `ui/src/board/mod.rs`, for this board `ui/src/board/dho/` | `tools/layers.py` |
-| a remote transport | its file in `ui/remote/src/`, the crate `oos-remote` (`vxi11.rs`, `hislip.rs`, `http.rs`, `announce.rs`; ADR 0064); what the screen answers on the web: `ui/src/site.rs`; a transport only frames messages for the interpreter (ADR 0022) | the tests in its file; its switch under Remote services (ADR 0025) |
+| a remote transport | its file in `ui/remote/src/`, the crate `oos-remote` (`vxi11.rs`, `hislip.rs`, `http.rs`, `announce.rs`; ADR 0064); what the screen answers on the web: `ui/src/site.rs`; a transport only frames messages for the interpreter (ADR 0022); its replies hold their room in `oos_system::replies` (ADR 0107), an interpreter's answer per command through `room.rs` | the tests in its file; its switch under Remote services (ADR 0025) |
 | a network or system service (mDNS, SNTP, SSH, `net.allow`, the clock, `system.conf`) | its module in `ui/system/src/`, the crate `oos-system`, which names nothing of `oos-ui` (ADR 0064) | the tests in its file, `cargo test --workspace` in `ui/`; its switch under Remote services (ADR 0025) |
 | the start, the image, an update | `boot/`, `kernel/`, `rootfs/`, `hal/src/update/` | the simulations of `tools/check.sh` (`sim`), a run on a unit |
 | a host tool, a check | `tools/`, with its line in `tools/README.md` | `tools/tests/`, the layers of `tools/check.sh` |
@@ -471,15 +477,19 @@ it is outside `Ui::step` and its `POLLS` list. Card replacement uses the existin
 by the RAM copy. Failed publication stays dirty and retries with bounded backoff. Ordinary promotion never
 waits for storage in the frame loop.
 
-Clean quit and the power key flush the current setup, close worker admission and join the writer before storage
-closes. These deliberate exits wait for storage completion, without a timeout that could allow a write after
-`data_close`. A stalled write therefore delays shutdown. If the worker is unavailable, the diagnostic beginning
-with `oos-ui: startup flush:` goes to stderr when the skipped setup differs from the saved copy and is at most
-64 KiB. If the MCU does not cut power, `power` reopens storage before a new persistence worker is started. A failed
-close leaves it writable, and RAM-only storage needs no reopen. Only a failed reopen of mounted storage keeps writes
-disabled. A toast explains that changes cannot be saved.
-This policy is host-tested with injected time and event-controlled
-writes, not yet verified on hardware.
+Clean quit and the power key flush the current setup, close worker admission and join the writer before storage closes.
+The power key drains the other storage owners first (the WLAN save, self-calibration, oos-usb's stick), for at most 5 s
+of real time ([closing the card](boot.md#closing-the-card)), and refuses new writes from the tap on: from then the
+worker promotes nothing, and the flush waits for it only until the same 5 s after the tap. A write not finished by then
+is left behind, reported in `/oos/oos-close.report` and marked unclean, so `oos-data-close` does not reopen the card.
+The end of oos-ui (quit, SIGTERM, the memory exit) waits for it until 1.5 s at most, within the one deadline of its
+close ([closing oos-ui](boot.md#closing-oos-ui)); a job not finished by then writes nothing more. If the worker is
+unavailable, the diagnostic beginning with `oos-ui: startup flush:` goes to stderr when the skipped setup differs from
+the saved copy and is at most 64 KiB. If the MCU does not cut power, `power` reopens storage before a new persistence
+worker is started. A failed close leaves it writable, and RAM-only storage needs no reopen; after a close that was not
+clean, or one that failed, the new worker writes nothing until the next start. Only a failed reopen of mounted storage
+keeps writes disabled. A toast explains that changes cannot be saved. This policy is host-tested with injected time and
+event-controlled writes, not yet verified on hardware.
 
 `oos-ui --safe` starts with the default setup: neither `/tmp/oos-ui.setup` nor the card's copy is restored, and the
 toast "Safe start: defaults" says so (it may pass while the start-up screen shows; the line on stderr is the record).
@@ -490,11 +500,13 @@ is mounted read-write by `/proc/mounts`, the card's copy is renamed to `oos-ui.s
 as set aside, also when the directory sync after it fails (stderr says so). The defaults then take the card's place
 as any setup does: after the stability window, or earlier when a clean quit or the power key flushes them. The window
 guards against promoting a setup that crashes oos-ui while it runs; the crashing setup is already kept as `.bad`, and
-the defaults are safe to write. Without `/oos`, with `/oos` read-only, while the update state names an image on trial
+the defaults are safe to write. The trial check and the renames run under the update lock, taken without waiting, so
+no install can begin a trial between them. Without `/oos`, with `/oos` read-only, while another holds the update lock
+(an install, a rollback, the start-up watcher) or it cannot be taken, while the update state names an image on trial
 (or cannot be read: the start-up watcher judges a trial), or when moving the older copies on or renaming it fails, the
 card's copy is not renamed (older `.bad` copies may have moved on already), and the rest of the process keeps setups
 in RAM only, so the card's copy stays as it was. When the card may be written but holds no copy (a later safe start
 of the same crash series, after the first set it aside), there is nothing to keep, and the defaults reach the card
 after the window as usual. The system settings (`/oos/system.conf`) and the RUN latch of [memory.md](memory.md) are
-read as on every start. This is host-tested with temporary directories, injected mount tables and an injected sync
-failure, not yet verified on hardware.
+read as on every start. This is host-tested with temporary directories, injected mount tables, a held update lock
+and an injected sync failure, not yet verified on hardware.

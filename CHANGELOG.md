@@ -1476,6 +1476,47 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 61e07652..cc75fc69 (upstream #747 to #923, merged 2026-12-07)
+
+Upstream's changes after the sync of 2026-12-06, not yet released by upstream: its 24 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Added:
+
+- Acquire > **Auto memory** (with Memory on Auto): Extended, as before, or Screen, the screen and an eighth at the same
+  sample rate, for more records a second at slow time bases; `:ACQuire:MDEPth:AUTO`, setup key `auto_depth`. Not yet
+  tried on a scope. In oos-plus Screen leaves the record of the software protocol trigger as long as it is.
+- System > Network > Remote services > **HiSLIP**: HiSLIP on the scope is a switch of its own (`remote.hislip`), off
+  by default; a computer serves it as before. In oos-plus the row stands beside the VNC row.
+- An update says whether it is a release of dekajoule/oos (its release statement), and `update.releases_only = on`
+  takes only releases. Release builds attest their files and sources; `tools/release-verify.py` checks a download.
+- `:SYSTem:STATe?` tells whether the hardware confirmed a STOP and whether the screen took a completed SINGLE.
+
+Changed:
+
+- The replies of the web remote, SCPI, VXI-11 and HiSLIP share one memory budget: a long answer waits while other
+  clients have not read theirs, -363 when it finds no room for 2 s; each service takes at most 8 connections, 6 from
+  one computer; the web remote answers 431, 503 or 409 instead of closing. In oos-plus `/novnc.js` and the files of
+  `/files` and `/monitor.png` hold their room in it too, and a VXI-11 device_read still waits for a pending answer up
+  to its I/O timeout.
+- Power off and Restart first let a WLAN save, a self-calibration and a USB stick finish, for at most 5 s, and save
+  nothing new from the tap on; a close that did not finish is shown at the next start and leaves the card read only.
+  In oos-plus `:SYSTem:POWer:OFF|RESTart CONFIRM` takes the same way.
+- The update checks signatures with `ed25519-dalek`, hashes with `sha2` and inflates with `miniz_oxide` in place of
+  code of its own (`tools/crates.txt`); a key or R of small order is refused.
+- The spectrum's peak list keeps its numbers and rows in place; a line that has gone is shown dim until it leaves.
+- Batches follow what the drawing workers can take; the newest CH1 record is drawn with its batch; the first record of
+  a batch is polled every 50 us around its earliest completion.
+
+Fixed:
+
+- oos-ui ends within 2.5 s when it is stopped, also with a busy worker or a stalled write.
+- A kernel started by kexec loads xdma with polling, so `xdma.params = poll_mode=0` no longer times out after an update.
+- Live compression with the fine time base keeps the trace's detail; a completed SINGLE holds the ADC core trim.
+- A self-calibration measures against the newest saved set; selected reference measurements no longer stay Computing.
+- The LXI identification names the running oos-ui's version; on a computer Remote services shows VXI-11 and HiSLIP as
+  they listen; mDNS builds on the BSDs; `device-test.py --sim` checks that its ports answer with its own build.
+
 ### From upstream OOS 65eb2955..61e07652 (upstream #772 to #881, merged 2026-12-06)
 
 Upstream's changes after the sync of 2026-12-04, not yet released by upstream: its 15 new files are in `changelog.d/`.

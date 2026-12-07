@@ -80,6 +80,13 @@ The row names it when the shown channels alone would fit the request and its lim
 picker keeps the requested choice. In Roll and Scan the row shows the requested depth. Before an accepted frame, the
 preview includes the trigger channels as well as the shown channels.
 
+With **Memory** on Auto, **Auto memory** chooses how long the record is (on the scope, not in the demo). **Extended**,
+the default, keeps the record OOS always took: up to 100 k points, from 10 us/div on one to two and a half screens.
+**Screen** records the screen and an eighth at the same sample rate, so at slow time bases the scope takes more
+records a second; what lay beyond the screen in a stopped record is then not there. Screen does nothing with the
+logic analyser on, in Roll and Scan, or where the sample rate would have to change. It is new and not yet tried on a
+scope. Over SCPI it is `:ACQuire:MDEPth:AUTO`.
+
 ## Auto
 
 The Auto key sets up the channels that are on: levels, time base and trigger, and it sets the memory depth back to Auto. It searches at full bandwidth and then gives each channel its own bandwidth back. With no signal it restores your set-up. In one shared plot the channels get a band each, one above the other; with Stacked traces, or Overlay in Studio on one plot, each channel gets the whole height and the view stays as it was. Every math channel on the screen (but an FFT) then gets the scale and offset its Autoscale gives, from the first record after Auto, so Math1 = CH1 − CH2 stays on the screen.
@@ -243,8 +250,12 @@ settings are in `/oos/system.conf`, see [docs/network.md](https://github.com/dek
 ## Self-calibration
 
 **System > Self-cal.** Warm the scope up for 30 minutes and disconnect all inputs. It takes about 5 minutes per
-channel and pass, with 4 passes. Results go to `/oos/cal` and are preferred over the factory files, which are never
-changed.
+channel and pass, with 4 passes. Results go to `/oos/cal` as one complete set and are preferred over the factory files,
+which are never changed. A run that is cut off (power off, crash) leaves either the set before or the new complete set
+in use, never a mix of the two; an older OOS release reads the calibration from before the first set.
+
+From the second press of Start the item is **Cancel** and the top bar shows CAL; a further Start is refused until
+the run ends. A run uses the newest set at its start, also one saved meanwhile by `oos-fpgad selfcal --save`.
 
 ## STOP and RUN
 

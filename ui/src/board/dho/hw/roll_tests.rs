@@ -21,7 +21,7 @@ fn fixture(mode: Slow, la: bool) -> (Loop<SimPort>, Rc<RefCell<Unit>>) {
     m.ch.iter_mut().for_each(|c| c.on = true);
     m.la.on = la;
     let s = super::settings(&m, false);
-    let p = oos_hal::dho::hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, 0);
+    let p = oos_hal::dho::seq::record_geometry(&s).unwrap();
     let scene = Scene {
         volts: Box::new(|c, _| 0.1 * (c + 1) as f64),
         la: la.then(|| Box::new(|_| 0x1234u16) as Box<dyn Fn(f64) -> u16>),
@@ -191,4 +191,25 @@ fn roll_does_not_publish_when_hold_arrives_during_the_read() {
     assert_eq!(l.n, seq);
     assert_eq!(lock(&l.out).frame.seq, seq);
     assert_eq!(lock(&l.out).decoded, decoded);
+}
+
+// Break it catches: a STOP in roll or scan read as running from the second on, because arming stays paused there
+// between a STOP and the next (no batch pass ends the pause)
+#[test]
+fn every_stop_of_roll_and_scan_has_its_state_and_every_run_ends_it() {
+    use crate::board::policy::capture::Stop;
+    for mode in [Slow::Roll, Slow::Scan { delay: 0.0, single: false }] {
+        let (mut l, u) = fixture(mode, false);
+        for _ in 0..5 {
+            tick(&mut l, &u);
+        }
+        for round in 0..3 {
+            lock(&l.out).hold = true;
+            tick(&mut l, &u);
+            assert_eq!(l.stop.stop_seen(), Stop::Unarmed, "{mode:?}: STOP {round}");
+            lock(&l.out).hold = false;
+            tick(&mut l, &u);
+            assert_eq!(l.stop.stop_seen(), Stop::Running, "{mode:?}: RUN {round}");
+        }
+    }
 }

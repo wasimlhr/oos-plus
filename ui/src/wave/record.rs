@@ -347,6 +347,8 @@ mod tests {
         let n = peak.len();
         let f = Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq: 1,
             dt,
@@ -390,6 +392,8 @@ mod tests {
         let window = 100_000e-9;
         let frame = Arc::new(Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq: 1,
             dt: 1e-9,
@@ -433,6 +437,8 @@ mod tests {
         let window = 9000e-9;
         let f = Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq: 1,
             dt: 1e-9,
@@ -632,6 +638,8 @@ mod peak_detect {
         v[12_345] = 2.0; // one-sample glitch on the low level
         let f = Arc::new(Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq: 1,
             dt: 20e-9,
@@ -797,6 +805,8 @@ mod bench {
             let v: Vec<f32> = (0..pts).map(|k| (2.0 * std::f64::consts::PI * f * k as f64 * dt).sin() as f32).collect();
             let fr = Arc::new(Frame {
                 reread: false,
+                origin: None,
+                drawn: false,
                 range: Default::default(),
                 seq: 1,
                 dt,

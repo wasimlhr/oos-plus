@@ -25,7 +25,11 @@ Later DHO804 measurements (2026-11-30) found acquisition failures after kexec:
 before board teardown, PCIe enumeration failed in 2 of about 8 installs with a custom FPGA image. With teardown,
 10 of 10 installs with that image acquired normally, but 10 of 10 with the stock image had DMA timeouts and no
 records despite a working link. A warm reboot restored acquisition. Stale interrupt mappings are a suspected cause
-of the remaining DMA failure, not a verified diagnosis.
+of the remaining DMA failure, not a verified diagnosis. With MSI completion (`xdma.params = poll_mode=0`) every C2H
+read in a kexec start timed out (a DHO804 in a contributor's fork): the completion interrupts did not arrive, and
+the kept tables are the suspected cause, not a verified one. A kernel started by kexec therefore loads xdma with
+`poll_mode=1` whatever the setting says
+([fpga-boot.md](protocols/fpga-boot.md#dma-completion-polling-msi-never-intx)).
 
 Code: `hal/src/update/` (hashes, Ed25519, package, card, state, kexec), `fpgad/src/bin/oos-update.rs` (command line),
 `ui/src/ui/update.rs` and `ui/remote/src/http.rs` (GUI, web upload), `rootfs/initramfs/etc/rcS` (start count, watcher).
@@ -85,7 +89,9 @@ OOS has no loader of its own, so nothing counts the starts before rcS. An image 
    (`oos-update status`, last event).
    `oos-data-close close` unmounts a USB stick, syncs and remounts `/oos` read only (a plain sync when `/oos` is
    busy), then the kernel starts; a failed start makes `/oos` writable again (`reopen`) before the mark is cleared,
-   so the next start does not report a hang.
+   so the next start does not report a hang. After an unclean close (a stick only detached, `/tmp/oos-data.unclean`,
+   [Closing the card](boot.md#closing-the-card)) `/oos` stays read only: the mark stays in the state, and the next
+   start reports both the close and the start that did not finish.
 4. The new image's rcS: `oos-oneshot`, `/oos` mounted, then `oos-update boot` finds the install word and handoff and
    runs the ordinary install from there: rollback slot, `recovery`, read back, `OOSK`. This start is no trial start:
    its device tree and loader path are the old build's, and the display comes up from another state. The watcher
@@ -108,8 +114,10 @@ as after every OOS start). The next OOS start finds the mark in the state and sa
 does a power cut during the install in step 4 (then stock starts, `KRNL` was set before the write). A failed load or
 start (step 3) puts everything back and starts oos-ui again.
 
-The way back from a start that did not jump has these steps, in this order: the loaded kernel is forgotten, `/oos`
-is made writable again (`reopen`, a remount when that fails; only once it may have been closed), the handoff is
+The way back from a start that did not jump has these steps, in this order: the loaded kernel is forgotten, `/oos` is
+made writable again (`reopen`, a remount when that fails for another reason, which then removes `/tmp/oos-closing` as
+the reopen does; only once it may have been closed; after an unclean close the step fails, is reported and `/oos` stays
+read only until the next start, so clearing the handoff fails too), the handoff is
 cleared from the state with the failure as its last event, then, with the FPGA link still up, what was stopped comes
 back: the display subsystem is bound, every link that went down goes up, every route is put back, `/tmp/oos-ui.off`
 is removed and `oos-ui-loop` starts again. The start-up watcher stays stopped, and the update lock is held through
@@ -197,7 +205,9 @@ sig <Ed25519 over every byte above this line>
 ```
 
 `head -9 file.oosupd` shows it. The signature covers the header, the header names the image's SHA-256. The `build`
-starts with the UTC build time; an older build than the installed one is refused unless `--downgrade`.
+starts with the UTC build time; an older build than the installed one is refused unless `--downgrade`. Further
+`name value` lines stand between `sha256` and `key` (`trial kexec`, the kexec lines, a
+[release statement](#release-statement)); a build keeps the ones it does not know and ignores them.
 
 ## Keys
 
@@ -211,13 +221,116 @@ starts with the UTC build time; an older build than the installed one is refused
   image installed by hand (`card-install.py` on a host, or `dd` over an authenticated SSH session).
 - Public keys: `keys/update.pub`, compiled into every build (`oos_hal::update::TRUSTED_KEYS`). A second key (e.g. a CI
   key) is added as another line; a key is retired by an update that no longer lists it.
-- Ed25519 and SHA-2 are implemented in the tree (no crates beyond libc): RFC 8032 test vectors, FIPS examples, and a
-  cross-check against Python `cryptography` in both directions (Rust signs / Python verifies and the reverse).
+- Ed25519 is the crate `ed25519-dalek` with `verify_strict`, SHA-256 and SHA-512 the crate `sha2`, the image's ramdisk
+  is unpacked by `miniz_oxide`
+  ([ADR 0105](adr/process/0105-the-update-checks-signatures-and-inflates-with-vetted-crates.md)). A signature is taken only when the key is the canonical encoding of a curve point, neither the key nor R is of
+  small order, S is below the group order, R is canonical, and [S]B = R + [k]A. Tests: RFC 8032 vectors (TEST 1, 2,
+  3, 1024, SHA(abc)), FIPS examples, a case for each refusal, hostile input; a cross-check against Python
+  `cryptography` in both directions (Rust signs / Python verifies and the reverse).
 - The signature guards the install path only. The root shell over SSH takes the scope's password or a trusted key
   ([network.md](network.md) 7); SCPI and the web remote retain their existing unauthenticated bench-LAN interfaces.
   With the community key trusted, anyone on the LAN can also sign and install a package. What the signature buys then:
   a damaged package, or one not made for OOS, is never installed by the web page or the GUI. Keeping foreign packages
   out takes a build without the community key.
+
+## Where a release comes from
+
+The signature above says that a package is meant for OOS; with the community key it does not say who built it. A release
+on GitHub says that too, with a build-provenance attestation (ADR 0103): the job `draft-release` of the workflow
+`.github/workflows/image.yml`, started by the release tag, signs one with GitHub's `actions/attest-build-provenance` for
+every file it puts into the draft (`oos-<version>.img`, `oos-<version>.oosupd`, `DHO800_DHO900_OOS_Install.GEL`,
+`SHA256SUMS`) and for the source archives the build read (`tools/release-sources.sh sums`: the kernel base and the
+archives of `rootfs/deps.lock`, each checked against its pinned SHA-256, which the maintainer attaches byte for byte; a
+missing or different archive fails the build). Only a push of the tag runs that job, not a workflow that calls
+`image.yml`. The certificate is short-lived and issued by Sigstore to that workflow run; there is no key of our own to
+keep or to lose. The attestation is stored on GitHub, and its bundle is attached as `oos-<version>.sigstore.json` (the
+image's own, which the [release statement](#release-statement) names, as `oos-<version>.img.sigstore.json`); the
+bundle itself is not a subject. The Ubuntu source packages (`*.dsc`, `*.orig.tar.*`, `*.debian.tar.*`) are not built or
+read by that job and carry none; their `.dsc` is signed by Ubuntu.
+
+One identity counts, and nothing else: the workflow `image.yml` of `dekajoule/oos` at the release's tag
+`refs/tags/v<version>`, on GitHub's own runners. With the GitHub CLI, logged in:
+
+```sh
+gh attestation verify oos-<version>.oosupd --repo dekajoule/oos \
+  --cert-identity https://github.com/dekajoule/oos/.github/workflows/image.yml@refs/tags/v<version> \
+  --source-ref refs/tags/v<version> --deny-self-hosted-runners
+tools/release-verify.py --tag v<version> oos-<version>.oosupd SHA256SUMS   # the same, and the checks below
+```
+
+`gh` checks the signature, the transparency log, the certificate's identity and that the attestation names the file's
+SHA-256. Do not shorten the identity to `--signer-workflow dekajoule/oos/.github/workflows/image.yml`: that also accepts
+a run of `image.yml` on a branch, which anyone who can push a branch can start. `tools/release-verify.py` also checks
+that the workflow that was started is `image.yml` itself, not one that called it, in `dekajoule/oos` (a fork's own
+release workflow fails), and without `--tag` it accepts any release tag. `--bundle oos-<version>.sigstore.json` verifies
+with the attached bundle instead of GitHub's list. A failed check says that the file could not be verified: a missing
+`gh auth login`, no network or an old `gh` give an error too; only an answer about the identity or the digest says that
+the file is not the release's. The attestation is checked on a computer, before the file goes to the scope; the scope
+checks the Ed25519 signature, which stays as it is, and the release statement below. Releases before the first one
+built with ADR 0103 have no attestation.
+
+## Release statement
+
+The scope cannot check a Sigstore attestation itself: it has no network, and the checker would bring hundreds of
+crates and a trust root that changes ([ADR 0106](adr/system/0106-the-scope-checks-a-release-statement-the-release-job-signs-after-attesting.md)).
+Instead the release job adds three signed lines to the package header, the last further lines before `key`:
+
+```
+release v0.3.0
+attestation <SHA-256 of the Sigstore bundle that attests oos-<version>.img>
+rsig <release key id, 16 hex digits> <Ed25519 by the release key, 128 hex digits>
+```
+
+The release key signs `OOS-RELEASE 1`, a newline, and the header from `target` to the line before `rsig`: build,
+kernel, size, the image's SHA-256, the other further lines, the tag and the attestation. The package signature (`sig`)
+covers these lines too. Its public part is in `keys/release.pub`, apart from the keys a scope installs with
+(`keys/update.pub`); its secret part only in the GitHub environment of the release job. `oos-update install`,
+`oos-update verify` and the web page `/update` say what a package is (`oos_hal::update::release`):
+
+| The package | They say | Install |
+|---|---|---|
+| statement checks against `keys/release.pub` | `provenance: release v0.3.0 of dekajoule/oos (release key ..., attestation ...)` | goes on |
+| no statement | `provenance: not a release of dekajoule/oos (no release signature); install it only if you know who built it` | goes on, unless only releases are taken |
+| statement by a release key this build does not know | `provenance: NOT CHECKED: a release statement by release key ..., which this build does not know (its release is not shown)` | as no statement |
+| statement changed, malformed, or not signed by the known key it names | `RELEASE SIGNATURE INVALID ...`, `RELEASE STATEMENT INVALID (...)` | refused, always |
+
+`oos-update install` and `verify` also print `package sha256 <hex>`, to compare with the release's `SHA256SUMS`.
+`verify` says what a package is and refuses a false statement, but does not apply `update.releases_only`; the dry run of
+`install` says whether this scope would take it. A release an unknown key claims is not repeated. The web
+page answers with the provenance on its second line, or 409 `REFUSED: <reason>`. From a USB stick, the dry run
+`oos-update install /mnt/usb/FILE` shows both lines before `--execute` writes anything.
+
+`update.releases_only = on` in `/oos/system.conf` takes only releases whose statement checks, from the web page and
+the shell; `oos-update install FILE --any-build` installs another signed package in spite of it. The switch is off by
+default and set by hand in a root shell (SSH): no menu, SCPI command or web page writes it. A settings file that is
+there but cannot be read refuses the install (it may hold the switch); a missing one counts as off.
+
+Host-tested (the statement's tests in `hal/src/update/release.rs`, `pack` and `verify` in
+`fpgad/tests/update_output.rs`); not yet run on a unit. A package built before the release job signs reads as "not a
+release".
+
+How the release job makes it (`draft-release` of `.github/workflows/image.yml`, ADR 0106):
+
+1. The release key (id `23cf1546103e31fe`, created by the maintainer on 2026-12-07) has its public line in
+   `keys/release.pub`; its secret is only `OOS_RELEASE_KEY` of the GitHub environment `release`, which only tags `v*`
+   may use and the maintainer approves for each run. The key file never goes into the tree.
+2. The job runs in that environment on an arm64 runner. It attests `oos-<version>.img` alone first, then packs
+   `oos-<version>.oosupd` again from that image, with the build id and kernel of the package the image job made, the
+   community key and `oos-update pack --release v<version> --attestation <SHA-256 of that bundle> --release-key ...`
+   (the `oos-update` the image job built from the tag), and fails unless that build's `oos-update verify` names the
+   release as checked. Then it attests every file as before, the new package among them. The image's bundle is
+   attached as `oos-<version>.img.sigstore.json`, beside `oos-<version>.sigstore.json`. The install file `.GEL` keeps
+   the package the image job made, without a statement; `gel-install` refuses a false statement like `install` does,
+   and has no switch for releases only.
+3. `tools/release-verify.py` holds a package with a statement to it: its `attestation` line has to be the SHA-256 of
+   `oos-<version>.img.sigstore.json` beside it (or `--image-bundle`), its image the one its header names, and that
+   bundle has to attest that image for the statement's tag, with the identity above. A statement made with a stolen
+   key fails there: there is no such attestation, or it is of another image.
+4. The update state keeps the release of a checked statement with the image (`current.release v0.3.0`); System >
+   Update shows "Release v0.3.0 of dekajoule/oos" or "Not a checked release" under Recovery, and `oos-update status`
+   a line `release`, and the release keys.
+
+Not yet run: the first tag after this is the first release with a statement.
 
 ## Use
 
@@ -246,14 +359,14 @@ and `--new-dt` write the image directly: then power-cycle to start it on trial.
 | command | |
 |---|---|
 | `oos-update status` | boot magic, recovery and slot (build, SHA-256, loader id), trial, mode, last event |
-| `oos-update install FILE [--execute] [--downgrade] [--force] [--no-kexec \| --new-dt]` | see above |
+| `oos-update install FILE [--execute] [--downgrade] [--force] [--no-kexec \| --new-dt] [--any-build]` | see above; `--any-build`: also when only releases are taken ([release statement](#release-statement)) |
 | `oos-update kexec-check FILE` | load and unload the package's kernel for a kexec start; nothing written |
 | `oos-update rollback [--execute]` | slot -> recovery (checked against its SHA-256 first), arm OOS |
 | `oos-update disarm` | early boot: restore stock selection without reading or changing update state; used by `oos-oneshot` after waiting up to ten seconds for the card node |
 | `oos-update confirm` | end a trial by hand (after stopping oos-ui for development, `/tmp/oos-ui.off`) |
 | `oos-update mode persist` / `oneshot` | persist: OOS arms itself again after each confirmed start, and is selected for the next power-on at once; oneshot: stock is selected at once. The GUI has this as System > Boot mode |
-| `oos-update verify FILE` | signature and image check, anywhere (`--keys` only here and for card-file tests) |
-| `oos-update pack ...`, `keygen` | host side |
+| `oos-update verify FILE` | signature, release statement and image check, anywhere (`--keys` only here and for card-file tests) |
+| `oos-update pack ...`, `keygen` | host side; `pack --release vX.Y.Z --attestation SHA256 --release-key FILE` adds the release statement |
 
 Logs: `/tmp/oos-update.log` (start count, watcher), `/tmp/oos-update.job` (GUI / web job), state `/oos/update/state`.
 

@@ -360,9 +360,9 @@ fn the_spectrum_facts_page_when_they_do_not_fit() {
     u.studio_apply_panel(super::sheet::PanelKind::Spectrum);
     for _ in 0..8 { frame(&mut u); }
     let b = u.spec_box(Rect::new(0, 0, 520, 150), true);
-    let total = u.spec_facts(&u.azr.spec.clone().unwrap()).len();
+    let total = u.spec_facts(&u.azr.spec.clone().unwrap(), true).len();
     assert!(total > u.spec_facts_fit(&b), "more facts than room");
     assert_eq!(u.studio.facts_first, 0);
-    assert!(u.spec_facts_page(&b, b.list.x + 5, b.list.y + 5));
+    assert!(u.spec_facts_page(&b, true, b.list.x + 5, b.list.y + 5));
     assert!(u.studio.facts_first > 0, "the next facts");
 }

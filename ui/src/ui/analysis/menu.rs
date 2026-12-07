@@ -211,13 +211,17 @@ impl Ui {
             }
             _ => return false,
         }
-        self.ana_restart();
+        self.ana_restart(it);
         true
     }
 
-    /// After a change of an analyser's setting: the averaging and the waterfall start again, the page updates.
-    pub(in crate::ui) fn ana_restart(&mut self) {
+    /// After a change of the analyser's setting `it`: the averaging and the waterfall start again, the page updates. A
+    /// setting of the Spectrum menu also drops the empty rows of the peak list.
+    pub(in crate::ui) fn ana_restart(&mut self, it: Item) {
         self.spec_restart();
+        if self.spectrum_items().contains(&it) {
+            self.azr.peak_rows.fit();
+        }
         if let Some(w) = &mut self.azr.wf {
             w.clear();
         }

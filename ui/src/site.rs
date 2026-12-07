@@ -12,7 +12,10 @@ use crate::scpi::Scpi;
 use crate::shots::Live;
 use crate::ui::Ui;
 use oos_remote::http::Body;
+use oos_system::net::SenderGroup;
+use oos_system::replies::Link;
 use std::net::TcpStream;
+use std::sync::Arc;
 
 /// What an answer of the web server may use: the screen, its last picture, the SCPI interpreter and the live picture,
 /// for one pass of the frame loop.
@@ -58,10 +61,10 @@ impl oos_remote::http::Site for Ctx<'_> {
     }
 
     /// The live picture answers it; 503 without one (tests that ask for no picture).
-    fn picture(&mut self, s: &TcpStream, have: Option<String>, jpeg: bool) {
+    fn picture(&mut self, s: &TcpStream, link: &Link, have: Option<String>, jpeg: bool, senders: &Arc<SenderGroup>) {
         match self.live {
-            Some(live) => live.request(s, have, self.cv, jpeg),
-            None => crate::net::busy_answer(s),
+            Some(live) => live.request(s, link, have, self.cv, jpeg, senders),
+            None => crate::net::busy_answer(s, "no live picture"),
         }
     }
 
@@ -72,7 +75,15 @@ impl oos_remote::http::Site for Ctx<'_> {
 
     /// noVNC as it lies in the program (gzip, which every browser takes), and the VNC page's WebSocket: from there on a
     /// viewer's thread has the connection (`vnc.rs`).
-    fn take(&mut self, route: &str, head: &str, rest: &[u8], s: &TcpStream) -> bool {
+    fn take(
+        &mut self,
+        route: &str,
+        head: &str,
+        rest: &[u8],
+        s: &TcpStream,
+        link: &Link,
+        senders: &Arc<SenderGroup>,
+    ) -> bool {
         let header = |name: &str| {
             head.lines().skip(1).find_map(|l| {
                 let (k, v) = l.split_once(':')?;
@@ -87,8 +98,14 @@ impl oos_remote::http::Site for Ctx<'_> {
                     "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nCache-Control: max-age=3600\r\nConnection: close\r\n\r\n",
                     gz.len()
                 );
-                if !crate::net::send_in_background(s, head, gz) {
-                    crate::net::busy_answer(s);
+                // its room in the reply budget of the remote transports (ADR 0107) until it is sent
+                match link.reserve(head.len() + gz.len()) {
+                    Ok(reply) => {
+                        if !crate::net::send_in_background(s, senders, head, gz, reply) {
+                            crate::net::busy_answer(s, "both sender threads busy");
+                        }
+                    }
+                    Err(_) => crate::net::busy_answer(s, "no room in the reply budget for /novnc.js"),
                 }
                 true
             }
@@ -100,7 +117,7 @@ impl oos_remote::http::Site for Ctx<'_> {
                     _ => false,
                 };
                 if !adopted {
-                    crate::net::busy_answer(s);
+                    crate::net::busy_answer(s, "no VNC viewer taken");
                 }
                 true
             }
@@ -139,19 +156,22 @@ impl oos_remote::http::Site for Ctx<'_> {
             // what a monitor on the HDMI port gets: the frame loop copies its next picture for this request and a thread
             // encodes it; the sender thread waits for it. 409 while no monitor is driven
             "/monitor.png" if !post => match (self.live, ui.hdmi.out) {
-                (Some(live), Some(_)) => {
+                (Some(live), Some((w, h))) => {
                     let (monitor, since) = (std::sync::Arc::clone(&live.monitor), live.monitor.ask());
                     let make = move || {
                         monitor.wait(since, crate::shots::MONITOR_WAIT).map(|png| png.to_vec()).unwrap_or_default()
                     };
-                    Some(("image/png", Body::Later(Box::new(make)), false))
+                    // a PNG of the monitor's picture is below its pixels' 4 bytes each
+                    let most = w as usize * h as usize * 4 + 1024;
+                    Some(("image/png", Body::Later { most, make: Box::new(make) }, false))
                 }
                 _ => Some(("text/plain", Body::Now(b"No monitor is connected".to_vec()), true)),
             },
             // the screen copied here, encoded on a sender thread
             "/screen.bmp" => {
                 let shot = snapshot(self.cv);
-                Some(("image/bmp", Body::Later(Box::new(move || crate::scpi::bmp(&shot))), false))
+                let most = crate::scpi::bmp_len(&shot);
+                Some(("image/bmp", Body::Later { most, make: Box::new(move || crate::scpi::bmp(&shot)) }, false))
             }
             // the files the scope saved, read only (oos-plus)
             "/files" if !post => ok("application/json", files::list(&ui.save_dir()).into_bytes()),

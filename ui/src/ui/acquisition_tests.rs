@@ -724,6 +724,8 @@ fn fast_path_draws_every_queued_frame() {
             .collect();
         crate::board::Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -784,6 +786,8 @@ fn fast_path_on_several_cores_draws_as_one_by_one() {
             });
             crate::board::Frame {
                 reread: false,
+                origin: None,
+                drawn: false,
                 range: Default::default(),
                 seq,
                 dt,
@@ -831,9 +835,8 @@ fn fast_path_on_several_cores_draws_as_one_by_one() {
         }
         // through `step`: 41 queued frames, 40 by the fast path, the newest as the record; nothing left
         shared.lock().unwrap().queue.extend((1..=41).map(frame));
-        // the take handed to the thread is the one before the step: the step then adapts it to the time it
-        // measured, which under load (tests in parallel) is less
-        let take = ui.fast_max() + 1;
+        // the take handed to the thread is the queue's bound and the record, whatever the step's time
+        let take = crate::board::QUEUE_MAX + 1;
         ui.step(0.05);
         assert_eq!(ui.counts.wfm_total, 41);
         assert_eq!(ui.counts.records, 1);
@@ -867,6 +870,8 @@ fn peak_and_high_res_draw_their_records_on_the_fast_path() {
             });
             crate::board::Frame {
                 reread: false,
+                origin: None,
+                drawn: false,
                 range: Default::default(),
                 seq,
                 dt,
@@ -937,6 +942,8 @@ fn the_zoom_picture_is_drawn_on_the_fast_path() {
             .collect();
         crate::board::Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -996,6 +1003,8 @@ fn average_folds_the_queued_frames_and_draws_one_trace() {
             .collect();
         crate::board::Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -1228,6 +1237,8 @@ fn fast_path_bands_draw_as_the_whole_map() {
                     v[pre + 7] = if seq % 3 == 0 { 9.0 } else { -1.5 };
                     crate::board::Frame {
                         reread: false,
+                        origin: None,
+                        drawn: false,
                         range: Default::default(),
                         seq,
                         dt,
@@ -1285,6 +1296,8 @@ fn statistics_take_every_frame_of_the_fast_path() {
             .collect();
         crate::board::Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -1389,7 +1402,8 @@ fn statistics_of_the_fast_path_leave_out_what_pairs_cannot_give() {
     crate::deepmeas::force(None);
 }
 
-/// The fast path takes what fits into its time budget: the newest frames, the older ones are counted as dropped.
+/// The fast path takes the queued frames oldest first up to the queue's bound and leaves the rest for the next step,
+/// none counted as dropped (draw-pipeline plan, step 3b); what fits into its time budget is measured, not a limit.
 #[test]
 fn fast_path_keeps_to_its_budget() {
     use super::*;
@@ -1403,13 +1417,12 @@ fn fast_path_keeps_to_its_budget() {
     };
     shared.lock().unwrap().queue.extend((1..=100).map(frame));
     let mut src = Source::Hw { shared: shared.clone(), seen: 0 };
-    let got = src.drain_newest(30);
-    assert_eq!(got.iter().map(|f| f.seq).collect::<Vec<_>>(), (70..=99).collect::<Vec<_>>());
+    let got = src.drain_newest();
+    assert_eq!(got.iter().map(|f| f.seq).collect::<Vec<_>>(), (1..=99).collect::<Vec<_>>());
     let g = shared.lock().unwrap();
-    assert_eq!((g.queue.len(), g.queue[0].seq, g.dropped), (1, 100, 69));
+    assert_eq!((g.queue.len(), g.queue[0].seq, g.dropped, g.take), (1, 100, 0, crate::board::QUEUE_MAX + 1));
     drop(g);
     let mut ui = crate::ui::testkit::demo_ui();
-    assert_eq!(ui.fast_max(), crate::board::QUEUE_MAX);
     // nothing else in the screen: 28 ms; a slow screen leaves at least 5
     assert_eq!(ui.fast_budget(), 28.0);
     ui.times.render = 40.0;
@@ -1869,6 +1882,8 @@ fn average_starts_from_the_oldest_queued_frame_and_skips_fpga_averages() {
             .collect();
         crate::board::Frame {
             reread: false,
+            origin: None,
+            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -1957,4 +1972,29 @@ fn spectrum_panes_request_native_and_deep_raw_samples() {
     ui.m.spec_src = WaveId::Ref(0);
     assert!(!ui.needs_raw(), "a stored source does not need hardware reads");
     crate::deepmeas::force(None);
+}
+
+// Break it catches: Auto memory offered where it does nothing (a fixed depth, the demo) or missing on the hardware with
+// Auto depth, and a menu step that does not reach the settings of the acquisition thread.
+#[test]
+fn auto_memory_shows_with_auto_depth_on_the_hardware_and_reaches_the_acquisition() {
+    use super::*;
+    let shared: crate::board::HwShared = Default::default();
+    let mut ui = Ui::new(Source::Hw { shared: shared.clone(), seen: 0 });
+    ui.m.tscale = tscales().iter().position(|&x| (x - 500e-6).abs() < 1e-9).unwrap();
+    ui.m.run = RunState::Run;
+    assert!(ui.items(MenuId::Acquire).contains(&Item::AcqAutoDepth));
+    let want = |ui: &mut Ui| {
+        ui.step(0.02);
+        let g = shared.lock().unwrap();
+        let s = g.want.as_ref().unwrap();
+        (s.depth, s.sample_rate.map(|r| r.get()))
+    };
+    assert_eq!(want(&mut ui), (100_000, None));
+    ui.adjust(Item::AcqAutoDepth, 1);
+    assert_eq!(ui.m.auto_depth, AutoDepth::Screen);
+    assert_eq!(want(&mut ui), (70_312, Some(12_500_000)));
+    ui.m.mdepth = mdepths().iter().position(|d| d.1 == 100_000).unwrap();
+    assert!(!ui.items(MenuId::Acquire).contains(&Item::AcqAutoDepth));
+    assert!(!crate::ui::testkit::demo_ui().items(MenuId::Acquire).contains(&Item::AcqAutoDepth));
 }

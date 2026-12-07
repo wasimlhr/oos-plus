@@ -207,6 +207,9 @@ impl Ui {
     fn ssh_import(&mut self) {
         // (no key store: the desktop app. The button said nothing there)
         let Some(dir) = self.ssh.dir.clone() else { return self.toast("SSH keys are kept on a scope: none on this system") };
+        if self.close_refuses("keys not changed") {
+            return;
+        }
         if !self.stick.mounted {
             return self.toast("No USB stick in the front port");
         }
@@ -231,6 +234,9 @@ impl Ui {
     /// A line of the remove picker.
     pub(super) fn ssh_remove_pick(&mut self, k: usize) {
         let Some(dir) = self.ssh.dir.clone() else { return };
+        if self.close_refuses("keys not changed") {
+            return;
+        }
         let mut keys = match Keys::load(&dir) {
             Ok(k) => k,
             Err(e) => return self.toast(&format!("Keys not read: {}", e)),
@@ -313,6 +319,19 @@ mod tests {
         u.activate(Item::SshImport);
         assert_eq!(u.toast.as_ref().unwrap().0, "0 keys added, 1 not taken (a private key, not a public one)");
         assert!(!d.join("ssh").join("authorized_keys").exists(), "nothing written when nothing was added");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    // Break it catches: a key import written to the card after the power tap.
+    #[test]
+    fn keys_are_not_changed_once_close_began() {
+        let (mut u, d) = with_dir("closing");
+        u.stick.mounted = true;
+        std::fs::write(d.join("usb").join("id_ed25519.pub"), ED).unwrap();
+        u.close_begin(crate::ui::PowerAction::Off);
+        u.activate(Item::SshImport);
+        assert_eq!(u.toast.as_ref().unwrap().0, "Shutting down: keys not changed");
+        assert!(!d.join("ssh").join("authorized_keys").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

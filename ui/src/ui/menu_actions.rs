@@ -933,6 +933,9 @@ impl Ui {
     }
 
     pub(super) fn activate(&mut self, it: Item) {
+        if self.close_refuses_save(it) {
+            return;
+        }
         if self.item_blocked_toast(it) {
             return;
         }

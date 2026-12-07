@@ -105,7 +105,7 @@ pub fn download(dir: &Path, name: &str) -> (&'static str, Body, bool) {
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.is_file() && m.len() <= FILE_MAX => {
             let read = move || std::fs::read(&path).unwrap_or_default();
-            (content_type(&name), Body::Later(Box::new(read)), false)
+            (content_type(&name), Body::Later { most: m.len() as usize, make: Box::new(read) }, false)
         }
         Ok(m) if m.is_file() => fail("The file is too large to download"),
         _ => fail("No such file in the save folder"),
@@ -119,7 +119,7 @@ mod tests {
     fn body(b: Body) -> Vec<u8> {
         match b {
             Body::Now(v) => v,
-            Body::Later(make) => make(),
+            Body::Later { make, .. } => make(),
         }
     }
 

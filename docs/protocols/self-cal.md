@@ -23,7 +23,7 @@ Register notation as in `afe-settings.md`: `rNN` = AFE shadow of register NN, `W
 - The AFE zero item does not use the ADC at all: it trims internal amplifier offsets by binary searches against
   comparators inside the AFE (status bits of AFE reg 0).
 - Results have the format of `cal_adc.hex`, `cal_afe_zero.hex`, `cal_vertical.hex`, in the checked container (7.1, 2 x
-  CRC32). OOS writes them to `/oos/cal` only.
+  CRC32). OOS writes them to `/oos/cal` only, as one set (7.3).
 - Never-do items: the *DDR* item (FPGA SPI-flash erase/program, then a forced power cycle), every write to `/rigol/data`,
   deleting calibration files (section 8).
 
@@ -36,8 +36,15 @@ must be pressed twice within 10 s; the first press shows the preconditions (sect
 AFEs in the acquisition thread. A roll acquisition is stopped first. Status shows configurations done of total, the
 current channel and pass. Cancel ends the run at the next configuration and nothing is kept.
 
-On success the results are saved to `/oos/cal` and take effect at the next set-up. `oos-fpgad selfcal
-entry|probe|zero|vertical|all` does the same from the command line. `--save` writes to `/oos/cal` only.
+From the second press until the result is taken the run is owned: the item is Cancel, Status shows `starting ...`
+until the first progress, the top bar shows CAL, and another start (the page, the control FIFO, `:CALibrate:STARt`) is
+refused with `Self-cal is running`. At its start the run resolves the selection once (7.3); when that is not the
+selection its tables were read from, or it is not followed, the tables are read again from it first and the status
+line says `self-cal: calibration tables read again from <folder>`.
+
+On success the results are published as a new calibration set in `/oos/cal` (7.3) and take effect at the next set-up.
+`oos-fpgad selfcal entry|probe|zero|vertical|all` does the same from the command line. `--save` publishes to
+`/oos/cal` only.
 
 ### 1.2 Items and order
 
@@ -333,19 +340,25 @@ this check.
 **Selection.** A reader resolves OOS's folder through the record (`calfile::selection`). The record names a set; the
 set is used when all three files pass the check. Without a record, the flat files of `/oos/cal` are read, each file on
 its own as before sets (legacy). A record that cannot be read, or one whose set does not pass the check (the card lost
-data), is not followed: the flat files are read, and the selection carries a note. Behind OOS's folder come
-`/rigol/data` and `/rigol/data/default`, as before (`calfile::current`), for the factory files and in the legacy case;
-a file of a selected set has no fallback, a set is read whole or not at all. The readers are `adc::CalAdc::load`,
-`afe::Cal::load_from` (it returns the folder of each file, which oos-ui shows at the start) and
+data), is not followed: the flat files are read, and the selection carries a note, which oos-ui's status line (at
+the start and after a reload) and `oos-fpgad selfcal` show as `calibration selection rejected: <note>; using the
+earlier files`. Behind OOS's folder come `/rigol/data` and `/rigol/data/default`, as before (`calfile::current`), for
+the factory files and in the legacy case; a file of a selected set has no fallback, a set is read whole or not at
+all. The readers are `adc::CalAdc::load`, `afe::Cal::load_from` (it returns the folder of each file, which oos-ui
+shows at the start) and
 `boot::CalFiles::load`.
 
-**Publication** (`calfile::publish`). The new results and, for the files the run did not measure, the copies the
+**Publication** (`calfile::publish`; oos-ui's System > Self-cal, `:CALibrate:STARt` and `oos-fpgad selfcal ...
+--save` publish through it). The new results and, for the files the run did not measure, the copies the
 readers use now (the selected set, else the flat file, else the factory file) form the new set in memory; each passes
 the check first. A set is always complete: copying a file in pins the values in use when the set was made. One
 publication runs at a time: it holds a lock on `publish.lock` from before it reads the selection until it returns
 (the kernel drops the lock with the process); a second one meanwhile fails at once. A publication names the
-selection its tables were read from before the run; when another publication has changed it since, nothing is
-published. Then, in this order:
+selection its tables were read from: the caller resolves the selection once and reads all its tables from that
+folder (oos-ui at the start and at every reload, keeping it with the tables, and again at the start of each
+self-calibration, reading its tables again when the selection changed since or is not followed; `oos-fpgad selfcal`
+before the run), so they never come from two sets, and a run measures against the set it names. When another
+publication has changed it since, nothing is published. Then, in this order:
 
 1. a new folder `set-NNNN`, its number above every set folder present and the record's;
 2. each file written and fsynced (`write-NAME`, `fsync-NAME`);
@@ -395,8 +408,9 @@ For a test on the unit, `OOS_CAL_PUBLISH_PAUSE=STEP` makes a publication wait tw
 
 ## 11. OOS implementation
 
-Same file layout, but output only to `/oos/cal`, never `/rigol/data`. OOS reads its own file first (the selected set
-of 7.3, else the flat file) and falls back to `/rigol/data`, then `/rigol/data/default`, both read only.
+Same file layout, but output only to `/oos/cal`, never `/rigol/data`. OOS reads its own copy first, as the selection of
+7.3 resolves it: a file of the selected set comes from that set and has no fallback; without a selected set, the flat
+file comes first, then `/rigol/data`, then `/rigol/data/default`, both read only.
 
 ### 11.1 hal
 
@@ -413,22 +427,25 @@ of 7.3, else the flat file) and falls back to `/rigol/data`, then `/rigol/data/d
    Abortable between configurations; on abort or failure nothing is kept.
 6. `selfcal::adc_cores`: sections 14 and 15.
 7. The new tables take effect at the next set-up: the UI reloads the calibration after a successful run.
-8. `afe::Cal::load` order: OOS's copy (the selected set, 7.3), then `/rigol/data`, then `/rigol/data/default`, the
-   first that passes `calfile::check`. `load_from` reports the source of each file.
+8. `afe::Cal::load` reads each file through `calfile::current_in` (7.3): a file of the selected set from that set only;
+   otherwise OOS's flat copy, then `/rigol/data`, then `/rigol/data/default`, the first that passes `calfile::check`.
+   `load_from` reports the source of each file.
 
 ### 11.2 UI (oos-ui, System page)
 
 See 1.1. The start dialog states the preconditions of section 9, about 5 min per channel and pass, and the target
 directory. The result line gives the configurations measured, the largest relative change of S against the active table, and
-the files saved. The status text is also available over SCPI.
+the set published (its folder, the files with new results and the files kept). The status text is also available over
+SCPI.
 
 ## 13. OOS implementation and unit results
 
-Code: `hal::dho::calfile` (container, atomic save to `/oos/cal`, refuses /rigol), `hal::dho::selfcal` (algorithms against the
+Code: `hal::dho::calfile` (container, the set of 7.3 in `/oos/cal`, refuses /rigol), `hal::dho::selfcal` (algorithms against the
 `CalHw` trait, host model tests, `Unit` on the unit, `run_all`, `save`), `hal::dho::adc::measure`,
 `oos-fpgad selfcal entry|probe|zero|vertical|all`, oos-ui System > Self-cal (runs in the acquisition thread). OOS's own
 data partition: the last 16 MiB of `backup` (`oos-mount-data`, `blkdevparts=` in the OOS bootargs).
-`afe::Cal::load` prefers a valid copy in `/oos/cal` (its selected set, 7.3), then `/rigol/data`, then `/rigol/data/default`.
+`afe::Cal::load` reads OOS's own copy first, as the selection of 7.3 resolves it (a file of a selected set has no
+fallback), then `/rigol/data`, then `/rigol/data/default`.
 
 Hardware facts found on the unit:
 - The comparator self-check and input-select register is **0x2a** (3.2).
@@ -624,7 +641,8 @@ Typical values: gains -16..15 (about +-0.75 %), offsets -74..52 ADC LSB.
 **OOS applies every stored value**: cold boot step 9 writes the parameters of mode 0 (`hal::dho::boot`, `adc::Adc::parameter`:
 reference, 0x1058, 8 gains, 8 offsets, delays), `seq::State::configure` writes `channel_mode` on every channel-set change
 (including the mode-9 exception), and 0x105c is written per mode. Nothing in the file is unused by OOS.
-`CalAdc::load` (`oos-fpgad`, `oos-ui`) and `boot::cal::CalFiles::load` prefer `/oos/cal` (its selected set, 7.3).
+`CalAdc::load` (`oos-fpgad`, `oos-ui`) and `boot::cal::CalFiles::load` read OOS's own copy first, as the selection of
+7.3 resolves it (the selected set's file has no fallback).
 
 ### 14.11 ADC phase (item 2), for completeness
 
@@ -657,7 +675,7 @@ fields (+0x40). Delay fields are usually 0. OOS: skip, keep 0.
    per mode (20 rounds, |e| > 1.5 LSB, results outside -1024..1023 are a failure); cancel = failure.
 4. Host model test: 8 simulated cores with gain/offset errors, a permuted slot order; checks convergence and that a
    cancel returns an error.
-5. Save with `calfile::save("/oos/cal", "cal_adc.hex", ..)`.
+5. Publish with `calfile::publish` (7.3): the new `cal_adc.hex` in a new set.
 6. UI (System > Self-cal): item "ADC cores", run before Vertical, because the vertical levels depend on the core gains.
 
 ### 14.14 Checks on the unit
@@ -688,7 +706,7 @@ Volatile writes only:
 - Offsets outside -1024..1023 end the loop as not converged.
 
 `adc_plan` = table 14.7. `run_all_with` runs it before the vertical passes and hands the new trims to `configure`
-(`CalHw::use_cal_adc`), `save` writes `/oos/cal/cal_adc.hex` and `CalAdc::load` prefers it. UI: System > Self-cal > ADC cores
+(`CalHw::use_cal_adc`), `save` publishes the new `cal_adc.hex` in a set (7.3) and `CalAdc::load` prefers it. UI: System > Self-cal > ADC cores
 (off by default), fpgad `selfcal all --adc`. Host test: an 8-core model with the permuted order 0,2,1,3,4,6,5,7, gain errors
 up to 1.2 % and offsets up to 40 LSB converges (gain spread < 0.2 %, every slot within 1.5 LSB of mid-scale). It needs every
 input of the channel set disconnected.

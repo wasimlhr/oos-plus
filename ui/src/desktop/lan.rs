@@ -23,7 +23,7 @@ impl Services {
     /// list of the window's session (`Ui::acl`), which Remote services > Allowed changes.
     pub fn open(args: &[String], acl: &crate::netacl::Shared) -> Self {
         crate::net::set_loopback_only(!args.iter().any(|a| a == "--lan"));
-        let (web, scpi, vxi, hislip, announce) = crate::lan(false, args, acl);
+        let (web, scpi, vxi, hislip, announce) = crate::lan(false, args, acl, true);
         Self { web, scpi, vxi, hislip, announce, live: shots::Live::default(), next_status: Instant::now() }
     }
 

@@ -234,7 +234,9 @@ fn run(link: &mut Link, b: &Batch, fresh: &mut bool) -> Result<(), Fail> {
 pub fn spawn(target: Target, shared: Arc<Mutex<Shared>>) -> mpsc::Sender<Batch> {
     let (tx, rx) = mpsc::channel::<Batch>();
     shared.lock().unwrap().conn = Conn::Connecting;
+    let running = crate::shutdown::running("bode-generator");
     std::thread::spawn(move || {
+        let _running = running;
         let (mut link, what) = match Link::open(target.usb, &target.addr) {
             Ok(l) => l,
             Err(e) => {

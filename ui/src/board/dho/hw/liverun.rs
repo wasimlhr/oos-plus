@@ -538,11 +538,12 @@ const CASES: &[Case] = &[
         freq_hz: 1e3,
         square: true,
         period_us: Some(1_000),
-        passes: 70,
+        passes: 80,
+        // the frequency phase spans at least two whole 0.25 s gates of simulated time, also with the fine first-trigger poll
         script: &[
             (2, Act::Counter(Some(CounterWant { ch: 0, mode: 0, digits: 3, clear: 0 }))),
-            (25, Act::Counter(Some(CounterWant { ch: 0, mode: 2, digits: 3, clear: 0 }))),
-            (55, Act::Counter(None)),
+            (35, Act::Counter(Some(CounterWant { ch: 0, mode: 2, digits: 3, clear: 0 }))),
+            (65, Act::Counter(None)),
         ],
         ..BASE
     },
@@ -661,12 +662,12 @@ const MASK_TOL: f32 = 0.1;
 /// the scene's signal at its time less `shift` s, +-`MASK_TOL`. The simulated unit records the trigger at `pre`, the
 /// table puts it `mask::SKEW` samples later as on the unit (hwmask.md, round 20): the bands follow the record.
 fn mask_want(case: &Case, m: &Model, (shift, clear): (f64, u64)) -> MaskWant {
-    use oos_hal::dho::{hz, mask, seq};
+    use oos_hal::dho::{mask, seq};
     let volts = signal(case.freq_hz, case.square);
     let w = 10.0 * m.hw_time_per_div() as f64;
     let n = crate::board::MASK_COLUMNS;
     let s = super::settings::settings(m, false);
-    let skew = mask::SKEW / hz::prep(s.mask, seq::tdiv_fs(s.tdiv), s.depth, 0).rate.max(1) as f64;
+    let skew = mask::SKEW / seq::record_geometry(&s).unwrap().rate.max(1) as f64;
     let at = |j: usize| volts(0, m.delay as f64 - w / 2.0 + (j as f64 + 0.5) / n as f64 * w - shift + skew) as f32;
     let lo = (0..n).map(|j| at(j) - MASK_TOL).collect();
     let hi = (0..n).map(|j| at(j) + MASK_TOL).collect();

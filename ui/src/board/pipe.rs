@@ -199,7 +199,8 @@ pub type DecodeInto = Arc<dyn Fn(&[u8], &mut Frame) + Send + Sync>;
 /// One batch for the workers (`Workers::feed`): frames `first..frames` of `fb` bytes in `raw`, recorded under settings
 /// stamp `stamp`, decoded with `decode` or drawn from their words with `codes`. `frames` is the end of that range, not
 /// a count from `first`: the frames of the batch from frame 0 that the workers take (the acquisition thread passes all
-/// but the newest, which it queues itself), and `first` how many of them at the start are left out.
+/// but the newest, which it queues itself; all where they admitted the newest, `newest`, whose queued copy is then for
+/// the screen's other readers), and `first` how many of them at the start are left out.
 pub struct Feed {
     pub raw: Box<dyn RawBatch>,
     pub fb: usize,
@@ -208,10 +209,53 @@ pub struct Feed {
     pub stamp: u64,
     /// the number (`Frame::seq`) of frame 0 of the batch
     pub seq0: u64,
+    /// the frame of `raw` that is the batch's newest record, and the view generation that admitted it to be drawn
+    /// inside the batch (`Workers::admits_newest`); None where none did
+    pub newest: Option<(usize, u64)>,
     pub decode: DecodeInto,
     pub codes: Option<CodesInto>,
     /// the board's read-out buffers in all (its policy): the workers' ledger charges no more of them
     pub pool: usize,
+    /// the batch's admission, taken before its arm (`Workers::admit`): its buffer is lent with the charge reserved
+    /// then; empty where the batch was armed without one
+    pub reservation: Reservation,
+}
+
+/// The workers' admission of one batch (`Workers::admit`), opaque to the board (ADR 0074): kept from before the arm
+/// through the read and handed on with the batch (`Feed::reservation`). Dropped before its batch is read, the batch is
+/// cancelled and the workers count it; read and not fed, it goes back unused (`unused`).
+#[derive(Default)]
+pub struct Reservation(Option<Box<dyn Reserved>>);
+
+/// The workers' side of a `Reservation`.
+pub trait Reserved: Send {
+    /// funded before its batch is read: true once its charge is taken
+    fn fund(&mut self) -> bool;
+    /// its batch was read and is not fed: given back, no cancellation
+    fn unused(self: Box<Self>);
+    /// the workers' own type again, with the batch (`Workers::feed`)
+    fn into_any(self: Box<Self>) -> Box<dyn Any + Send>;
+}
+
+impl Reservation {
+    pub fn new(r: Box<dyn Reserved>) -> Reservation {
+        Reservation(Some(r))
+    }
+    /// Funded before its batch is read (a batch armed ahead is admitted unfunded): true once it is, and always
+    /// without a reservation of the workers.
+    pub fn fund(&mut self) -> bool {
+        self.0.as_mut().is_none_or(|r| r.fund())
+    }
+    /// Its batch was read and is not fed.
+    pub fn unused(self) {
+        if let Some(r) = self.0 {
+            r.unused();
+        }
+    }
+    /// The workers' own reservation, None where there is none.
+    pub fn into_any(self) -> Option<Box<dyn Any + Send>> {
+        self.0.map(Reserved::into_any)
+    }
 }
 
 /// The acquisition thread's share of the deposit work, kept by the thread between batches: the workers' own state,
@@ -223,14 +267,33 @@ pub struct Helper(pub Option<Box<dyn Any + Send>>);
 pub trait Workers: Sync {
     /// They take batches: the UI published a view the fast path applies to.
     fn accepting(&self) -> bool;
-    /// Frames they draw in about one picture, from 1 to `cap` (the batch's planned frames): what the next batch arms
-    /// (ADR 0081). Without a measure of their own, `cap`.
-    fn grant(&self, cap: u32) -> u32 {
-        cap
+    /// The generation of their current view when it admits the newest record `f` of a batch to be drawn inside that
+    /// batch (ADR 0098; draw-pipeline plan, step 2a), None when it does not. The producer asks once, after its filters
+    /// and before it feeds the batch, and that one answer marks the record `Frame::drawn` and goes with the batch
+    /// (`Feed::newest`): the workers draw the record under that generation only. Without a view of their own, None.
+    fn admits_newest(&self, f: &Frame) -> Option<u64> {
+        let _ = f;
+        None
     }
+    /// The admission of a batch before it is armed (ADR 0088 decision 2; draw-pipeline plan, step 3b): the frames
+    /// they draw in one screen step less what they still have to claim, up to `cap` (the batch's planned frames) and
+    /// not below the board's legal `floor` for it, with the reservation that funds the batch's buffer among the
+    /// board's `pool` of read-out buffers. A batch armed `ahead` comes with an unfunded reservation, funded before its
+    /// read (`Reservation::fund`), and its ceiling subtracts no backlog: the readers' places (`pool - 1`) bound it
+    /// instead. Its read is funded only when one is free, so the readers then hold at most `pool - 2` other batches
+    /// (the one fed just before it, with the board's pool of three), each at most one grant: with its own records at
+    /// most `pool - 1` grants are in flight. What is unclaimed at its prearm belongs to the batch whose place it takes.
+    /// None declines the batch: the board does not arm it on their account. Without a measure and a ledger of their
+    /// own, `cap` and an empty reservation.
+    fn admit(&self, cap: u32, floor: u32, pool: usize, ahead: bool) -> Option<(u32, Reservation)> {
+        let _ = (floor, pool, ahead);
+        Some((cap, Reservation::default()))
+    }
+    /// The board gave up an arm opportunity without a funded admission: counted as blocked (ADR 0088 decision 12),
+    /// apart from the records read and left out.
+    fn blocked(&self) {}
     /// Read-out buffers they hold (fed and not back in the pool of `take_buffer` yet, charged to their readers in the
-    /// workers' ledger): while the next batch would find none to swap in, the thread waits before it arms. Without a
-    /// count of their own, none.
+    /// workers' ledger). Without a count of their own, none.
     fn lent(&self) -> usize {
         0
     }
@@ -343,5 +406,31 @@ mod cause_tests {
         assert_eq!((named.iter().sum::<u64>(), total), (5, 5));
         Counters::add(&c.causes[Cause::Unclaimed as usize], 3);
         assert_eq!(c.by_cause(), ([1, 0, 0, 0, 4, 3], 8));
+    }
+
+    /// Workers with only what a stand-in must declare.
+    struct Bare;
+
+    impl Workers for Bare {
+        fn accepting(&self) -> bool {
+            true
+        }
+        fn take_buffer(&self) -> Option<Box<dyn Any + Send>> {
+            None
+        }
+        fn feed(&self, _: Feed) {}
+        fn help(&self, _: &mut Helper) -> bool {
+            false
+        }
+        fn help_done(&self, _: &mut Helper) {}
+    }
+
+    // Break it catches (draw-pipeline plan, step 2a): workers without a view of their own admitting a newest record
+    // to be drawn inside its batch, so the producer would mark it drawn.
+    #[test]
+    fn workers_without_a_view_admit_no_newest_record() {
+        assert_eq!(Bare.admits_newest(&Frame::default()), None);
+        let f = Frame { seq: 3, ch: [vec![0.0; 8], vec![], vec![], vec![]], ..Default::default() };
+        assert_eq!(Bare.admits_newest(&f), None);
     }
 }

@@ -8,7 +8,7 @@
 //! :TIMebase[:MAIN]:SCALe|OFFSet, :TIMebase:DELay:ENABle|SCALe|OFFSet, :TIMebase:VERNier, :TIMebase:HREFerence:MODE, :TIMebase:MODE, :TIMebase:ROLL,
 //! :TIMebase:XY:ENABle|X|Y|Z,
 //! :TRIGger:MODE[?]|TYPe[?] :TRIGger:EDGE:SOURce|LEVel|SLOPe, :TRIGger:COUPling DC|AC|LFR|HFR, :TRIGger:SWEep, :TRIGger:HOLDoff, :TRIGger:STATus?,
-//! :ACQuire:SRATe?|MDEPth[?] (AUTO, 1k..125M)|TYPE NORM/PEAK/AVER/HRES|AVERages|ULTRa:MAXFrame,
+//! :ACQuire:SRATe?|MDEPth[?] (AUTO, 1k..125M)|MDEPth:AUTO[?] (EXTended|SCReen)|TYPE NORM/PEAK/AVER/HRES|AVERages|ULTRa:MAXFrame,
 //! :MEASure:ITEM[?] <item>[,CHANn|Rn[,src]] (the set form adds a readout row), :MEASure:SOURce, :MEASure:CLEar, :MEASure:INDicator,
 //! :MEASure:STRip?, :MEASure:READout?, :EYE:ITEM? <figure>,
 //! :MEASure:STATistic:DISPlay|RESet|POPulation|SHOW|ITEM, :MEASure:REFS 10/90|20/80, :MEASure:TSETup, :MEASure:THOLd,
@@ -65,7 +65,7 @@ use crate::gfx::Canvas;
 use crate::model::*;
 use crate::ui::Ui;
 
-pub use display::bmp;
+pub use display::{bmp, bmp_len};
 
 mod analysis;
 mod counter;
@@ -113,6 +113,8 @@ pub struct Program {
     /// A completed query may legitimately produce zero payload bytes.
     pub has_reply: bool,
     invalid: bool,
+    /// the room of the answer in the reply budget, which the transport gave it (`oos_remote::Room`)
+    room: Option<oos_remote::Room>,
 }
 impl Program {
     pub fn new(text: &str) -> Self {
@@ -163,6 +165,19 @@ impl oos_remote::Program for Program {
     fn has_reply(&self) -> bool {
         self.has_reply
     }
+    fn room(&mut self) -> &mut Option<oos_remote::Room> {
+        &mut self.room
+    }
+}
+
+/// What became of a command's answer (`Scpi::append_program_reply`).
+enum Appended {
+    /// on the program's answer
+    Yes,
+    /// more than the answer may hold: -363, the rest of the program dropped
+    Overrun,
+    /// no room in the reply budget now: the program waits; `again`: the answer was dropped and its command runs again
+    Wait { again: bool },
 }
 
 struct Client {
@@ -173,12 +188,26 @@ struct Client {
     out: crate::net::Outbox,
     /// the client closed its side: it is dropped once its replies are out
     closing: bool,
+    /// the client (`net::client`), for `net::MAX_PER_CLIENT`
+    peer: std::net::IpAddr,
+    /// what its replies hold in the reply budget (`oos_system::replies`), and the room of the reply in `out`
+    link: oos_system::replies::Link,
+    held: Option<oos_system::replies::Reservation>,
 }
 
 impl Client {
-    /// Writes what the socket takes now of the replies not yet written.
+    /// A connection from `peer` (`net::client`), its replies to hold their room on `link`.
+    fn new(s: TcpStream, peer: std::net::IpAddr, link: oos_system::replies::Link, out: crate::net::Outbox) -> Client {
+        Client { s, buf: Vec::new(), program: None, out, closing: false, peer, link, held: None }
+    }
+
+    /// Writes what the socket takes now of the replies not yet written; the room of a reply that is out is given back.
     fn flush(&mut self) -> crate::net::Sent {
-        self.out.flush(&self.s)
+        let sent = self.out.flush(&self.s);
+        if self.out.is_empty() {
+            self.held = None;
+        }
+        sent
     }
 }
 
@@ -248,8 +277,6 @@ fn split_message(text: &str) -> Vec<(String, bool)> {
     flush(start, b.len(), &mut first);
     out
 }
-/// Connections at once.
-const MAX_CLIENTS: usize = 8;
 pub use crate::net::RESP_MAX;
 const ERR_MAX: usize = 20;
 const ERR_LEN: usize = 256;
@@ -259,6 +286,8 @@ pub struct Scpi {
     clients: Vec<Client>,
     /// when a client that does not take its replies is given up (`net::Limits`); a test sets them far out
     send_limits: crate::net::Limits,
+    /// the reply budget of the remote services (`oos_system::replies::shared`; a test gives its own)
+    budget: std::sync::Arc<oos_system::replies::Budget>,
     /// :WAVeform:SOURce, a channel or a reference slot
     wav_src: WaveId,
     /// `:WAVeform:SOURce MATH<n>`: the math channel read instead of `wav_src`
@@ -385,6 +414,7 @@ impl Scpi {
             l: None,
             clients: Vec::new(),
             send_limits: Default::default(),
+            budget: oos_system::replies::shared().clone(),
             wav_src: WAV_DEFAULT.0,
             wav_math: None,
             wav_fmt: WAV_DEFAULT.1,
@@ -547,19 +577,19 @@ impl Scpi {
         // Storage > Run SCPI file: the next command of the file, as a client's
         self.replay_tick(ui, cv);
         if let Some(l) = &self.l {
-            let (clients, limits) = (&mut self.clients, self.send_limits);
-            // each connection costs a read per pass of the frame loop, one that does not wait (`net::read_some`)
+            let (clients, limits, budget) = (&mut self.clients, self.send_limits, &self.budget);
+            // each connection costs a read per pass of the frame loop, one that does not wait (`net::read_some`); one
+            // over the limits in all and per client is closed at once (`net::admit`); at most `net::MAX_ACCEPTS` are
+            // taken a pass, a flood waits in the backlog
             crate::net::accept_from(l, &self.acl, |s| {
-                if clients.len() < MAX_CLIENTS {
-                    clients.push(Client {
-                        s,
-                        buf: Vec::new(),
-                        program: None,
-                        out: crate::net::Outbox::with(limits),
-                        closing: false,
-                    });
+                let peer = crate::net::client_of(&s);
+                if let Err(why) = crate::net::admit(clients.iter().map(|c| c.peer), peer) {
+                    return crate::net::log_refusal_of("SCPI", "closed", Some(peer), why);
                 }
+                clients.push(Client::new(s, peer, budget.link(), crate::net::Outbox::with(limits)));
             });
+            // the count of refusals the log left out, once they have been quiet for a second
+            crate::net::flush_refusals();
         }
         // net.allow changed on the screen: a client the list now leaves out is closed, as at `accept`
         if self.acl.changed(&mut self.acl_seen) {
@@ -582,7 +612,8 @@ impl Scpi {
                 let end = crate::net::read_some(&c.s, &mut c.buf, MAX_LINE, 4096, 65536);
                 (eof, closed) = (end.eof, end.closed);
             }
-            // a program waiting for an operation (`*OPC?`) when the client went is not resumed: no later command of it runs
+            // a program waiting for an operation (`*OPC?`) or for the room of its answer when the client went is not
+            // resumed: no later command of it runs, and the room of its answers so far is given back
             if eof && self.clients[i].program.is_some() {
                 closed = true;
             }
@@ -592,8 +623,14 @@ impl Scpi {
                     let Some(p) = message_end(&self.clients[i].buf) else {
                         break;
                     };
-                    let line: Vec<u8> = self.clients[i].buf.drain(..=p).collect();
-                    self.clients[i].program = Some(Program::new(&String::from_utf8_lossy(&line)));
+                    let c = &mut self.clients[i];
+                    let line: Vec<u8> = c.buf.drain(..=p).collect();
+                    let mut program = Program::new(&String::from_utf8_lossy(&line));
+                    // its answer holds its room on the client's link, at its length with the newline; it waits for
+                    // room as long as the client may take no reply
+                    let framing = oos_remote::Framing::LINE;
+                    program.room = Some(oos_remote::Room::new(c.link.clone(), framing, self.send_limits.stall));
+                    c.program = Some(program);
                 }
                 // there is one: kept from before, or made from the line just taken
                 let Some(mut program) = self.clients[i].program.take() else { break };
@@ -608,8 +645,11 @@ impl Scpi {
                 };
                 if program.has_reply {
                     response.push(b'\n');
-                    self.clients[i].out.push(&response);
-                    closed = self.clients[i].flush() == crate::net::Sent::Gone;
+                    let c = &mut self.clients[i];
+                    // the room of the reply (its length with the newline) stays beside it until it is out
+                    c.held = oos_remote::Program::take_room(&mut program);
+                    c.out.push(&response);
+                    closed = c.flush() == crate::net::Sent::Gone;
                 }
             }
             let c = &mut self.clients[i];
@@ -683,15 +723,29 @@ impl Scpi {
         response
     }
 
-    fn append_program_reply(&mut self, program: &mut Program, response: &[u8]) -> bool {
+    /// `response` on the program's answer, when the answer stays under `RESP_MAX` and the reply budget has room for it
+    /// (`oos_remote::Room`: an answer larger than a client may hold is an overrun as well).
+    fn append_program_reply(&mut self, program: &mut Program, response: Vec<u8>) -> Appended {
         let separator = usize::from(program.has_reply);
-        if response.len() > RESP_MAX.saturating_sub(program.out.len().saturating_add(separator)) {
+        let mut overrun = response.len() > RESP_MAX.saturating_sub(program.out.len().saturating_add(separator));
+        if let Some(room) = program.room.as_mut().filter(|_| !overrun) {
+            match room.fit(program.out.len() + separator + response.len(), response.len()) {
+                oos_remote::Fit::Taken => {}
+                oos_remote::Fit::TooLarge => overrun = true,
+                oos_remote::Fit::Keep => {
+                    room.keep(response);
+                    return Appended::Wait { again: false };
+                }
+                oos_remote::Fit::Again => return Appended::Wait { again: true },
+            }
+        }
+        if overrun {
             self.push_err("-363,\"Output buffer overrun; remaining commands dropped\"".into());
             program.commands.clear();
-            return false;
+            return Appended::Overrun;
         }
-        program.append(response);
-        true
+        program.append(&response);
+        Appended::Yes
     }
 
     fn advance_program(&mut self, ui: &mut Ui, cv: &Canvas, program: &mut Program) -> Option<Vec<u8>> {
@@ -700,6 +754,29 @@ impl Scpi {
             self.push_err("-363,\"Program message too large or too many commands\"".into());
             return Some(Vec::new());
         }
+        // an answer the reply budget had no room for waits: its room is asked for again, nothing runs before it is
+        // there; one that finds none for too long ends the program with what it answered so far
+        if let Some(room) = &mut program.room {
+            match room.ready() {
+                oos_remote::Ready::Wait => return None,
+                oos_remote::Ready::GiveUp => {
+                    // the client waits for an answer: it gets what there is, with the short answer kept for the
+                    // command that waited (a value `*ESR?` cleared is not lost), an empty line when nothing
+                    if let Some(kept) = room.kept() {
+                        program.append(&kept);
+                    }
+                    self.push_err("-363,\"Output buffer overrun; remaining commands dropped\"".into());
+                    program.commands.clear();
+                    program.waiting = None;
+                    program.has_reply = true;
+                    return Some(std::mem::take(&mut program.out));
+                }
+                oos_remote::Ready::Go => {}
+            }
+            if let Some(kept) = room.kept() {
+                program.append(&kept);
+            }
+        }
         if let Some(fence) = &program.waiting {
             match fence.state(ui) {
                 crate::ui::OperationState::Pending => return None,
@@ -707,8 +784,11 @@ impl Scpi {
                 _ if program.wave_wait => (program.waiting, program.wave_wait) = (None, false),
                 crate::ui::OperationState::Complete => {
                     program.waiting = None;
-                    if !self.append_program_reply(program, b"1") {
-                        return Some(std::mem::take(&mut program.out));
+                    // "1" is short: without room it is kept, never asked again
+                    match self.append_program_reply(program, b"1".to_vec()) {
+                        Appended::Yes => {}
+                        Appended::Overrun => return Some(std::mem::take(&mut program.out)),
+                        Appended::Wait { .. } => return None,
                     }
                 }
                 crate::ui::OperationState::Cancelled => {
@@ -736,8 +816,10 @@ impl Scpi {
                     program.waiting = Some(fence);
                     return None;
                 }
-                if !self.append_program_reply(program, b"1") {
-                    break;
+                match self.append_program_reply(program, b"1".to_vec()) {
+                    Appended::Yes => {}
+                    Appended::Overrun => break,
+                    Appended::Wait { .. } => return None,
                 }
             } else if program.deferred && self.wave_waits(ui) && is_waveform(&command) {
                 // the stored record of a STOP still being read whole: the query waits for it, as after a `*OPC?`
@@ -745,8 +827,15 @@ impl Scpi {
                 (program.waiting, program.wave_wait) = (Some(ui.scpi_operations().stop_only()), true);
                 return None;
             } else if let Some(response) = self.exec(ui, cv, &command) {
-                if !self.append_program_reply(program, &response) {
-                    break;
+                match self.append_program_reply(program, response) {
+                    Appended::Yes => {}
+                    Appended::Overrun => break,
+                    Appended::Wait { again } => {
+                        if again {
+                            program.commands.push_front((command, new_line));
+                        }
+                        return None;
+                    }
                 }
             }
         }

@@ -9,6 +9,8 @@
 mod afg;
 #[cfg(any(target_os = "linux", test))]
 mod batch;
+#[cfg(test)]
+mod cal_tests;
 #[cfg(any(target_os = "linux", test))]
 mod config;
 mod decode;
@@ -41,7 +43,7 @@ mod units;
 #[cfg(any(target_os = "linux", test))]
 use self::afg::AfgRun;
 #[cfg(any(target_os = "linux", test))]
-use self::batch::BatchRun;
+use self::batch::{BatchRun, Fresh};
 #[cfg(any(target_os = "linux", test))]
 use self::config::{ConfigRun, Request};
 #[cfg(test)]
@@ -66,6 +68,8 @@ use self::trim::TrimRun;
 use self::units::{counter_tick, unit_key, UnitGuard, UnitJobs};
 pub use self::units::{dvm_hw_on, mask_hw_on, mask_map, mask_map_set, zone_hw_on};
 use super::cores;
+#[cfg(any(target_os = "linux", test))]
+use crate::board::policy::capture::Takeover;
 #[cfg(target_os = "linux")]
 use crate::board::Shared;
 #[cfg(any(target_os = "linux", test))]
@@ -206,9 +210,13 @@ struct Loop<P: port::Port> {
     program_afe: bool,
     /// the folder of the calibration files
     cal_dir: String,
+    /// OOS's calibration folder with its selection record (`calfile::OOS_CAL_DIR`)
+    oos_dir: String,
     out: HwShared,
     cal: Option<afe::Cal>,
     cal_adc: Option<oos_hal::dho::adc::CalAdc>,
+    /// the selection of OOS's calibration set `cal` and `cal_adc` were read from (`load_cal`)
+    cal_sel: oos_hal::dho::calfile::Selected,
     /// the core trim, with the matched core offsets (`trim.rs`)
     trim: TrimRun,
     /// LA pod zero codes (cal_la.hex, read only)
@@ -266,20 +274,23 @@ impl<P: port::Port> Loop<P> {
     /// parts of the loop with nothing done yet.
     fn new(hw: port::Hw<P>, app_mask: u32, program_afe: bool, cal_dir: String, out: HwShared) -> Loop<P> {
         use oos_hal::dho::boot::Clock;
-        use oos_hal::dho::{adc, seq};
+        use oos_hal::dho::seq;
         let status = |s: String| report(&out, s);
         let port::Hw { bar, c2h, afe: afe_bus, lines, mut clock, port: unit } = hw;
-        let cal = match afe::Cal::load_from(&cal_dir) {
-            Ok((c, from)) => {
+        let oos_dir = oos_hal::dho::calfile::OOS_CAL_DIR.to_string();
+        let (sel, cal, mut cal_adc) = load_cal(&oos_dir, &cal_dir);
+        let cal = match cal {
+            Some((c, from)) => {
                 status(format!(
                     "calibration: {}",
                     from.iter().map(|(n, d)| format!("{} from {}", n, d)).collect::<Vec<_>>().join(", ")
                 ));
                 Some(c)
             }
-            Err(_) => None,
+            None => None,
         };
-        let mut cal_adc = adc::CalAdc::load(&cal_dir).ok();
+        report_rejected(&out, &sel);
+        let cal_sel = sel.selected;
         // the core trim, with the matched core offsets: only with `cal.core_offset = tight` (key off = the cal_adc.hex
         // above, unchanged; `trim.rs`)
         let trim = TrimRun::new(cal_adc.as_mut());
@@ -304,9 +315,11 @@ impl<P: port::Port> Loop<P> {
             unit,
             program_afe,
             cal_dir,
+            oos_dir,
             out,
             cal,
             cal_adc,
+            cal_sel,
             trim,
             la_cal,
             state,
@@ -398,25 +411,7 @@ impl<P: port::Port> Loop<P> {
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
             return;
         }
-        // STOP (`stop.rs`): the hold, once, with the newest frame read raw where it is wanted; then the views
-        // read again from the stored record (normal acquisitions only)
-        let (hold, final_req, deep_want) = {
-            let g = lock(&self.out);
-            (g.hold, g.final_req, g.deep_raw)
-        };
-        if hold && (!self.stop.paused || self.armed.unconfirmed) {
-            if let Err(e) = self.stop.hold(
-                io!(self, stamp),
-                &mut self.armed,
-                last_read.as_ref(),
-                &mut self.batch.raw_dma,
-                &mut self.cores,
-                (final_req, deep_want),
-            ) {
-                self.read_failed(e);
-                return;
-            }
-        }
+        let Some((hold, final_req)) = self.hold_step(last_read.as_ref(), &req.want, stamp) else { return };
         if self.armed.unconfirmed {
             self.clock.sleep_us(20_000);
             return;
@@ -441,7 +436,9 @@ impl<P: port::Port> Loop<P> {
         // the levels for the auto set-up, the core trim of the current configuration, the debug slots and :TFORce
         self.units.dvm(io!(self, applied_stamp), &mut self.armed, &s, self.config.configs, seg_recording);
         self.units.levels(io!(self, applied_stamp), &mut self.armed, &s, mode, seg_recording);
-        if !hold {
+        // The core trim writes ADC offsets: it waits in STOP and while a completed SINGLE's record is the one shown and
+        // read again, for the next RUN or SINGLE, as the record was taken with the offsets before it.
+        if !hold && single_wants_more(&s, self.batch.single_done, stamp) {
             self.trim.step(
                 io!(self, stamp),
                 &mut self.armed,
@@ -491,7 +488,76 @@ impl<P: port::Port> Loop<P> {
             self.step_segments(&s, &p, stamp);
             return;
         }
-        self.batch_pass((&s, &p), &req, (hold, final_req), stamp);
+        self.batch_pass((&s, &p), &req, (hold, final_req), (stamp, last_read));
+    }
+
+    /// STOP (`stop.rs`) at the top of a pass, in every mode: the hold, once, with the newest frame read raw where it is
+    /// wanted (the views are read again from the stored record later in the pass), and what the hardware confirmed of
+    /// it; a hold also ends the takeover deadline of the SINGLE completed under `stamp`, and a request (`want`), held
+    /// or not, that no longer shows that SINGLE ends its takeover and its deadline. The screen's hold and final-frame
+    /// request as read; None when a failed read ends the pass.
+    fn hold_step(&mut self, last_read: Option<&batch::Fresh>, want: &Settings, stamp: u64) -> Option<(bool, u64)> {
+        let (hold, final_req, deep_want) = {
+            let g = lock(&self.out);
+            (g.hold, g.final_req, g.deep_raw)
+        };
+        if single_wants_more(want, self.batch.single_done, stamp) {
+            // the request no longer shows the completed SINGLE (a RUN, a SINGLE, an edit with a new stamp, held or not;
+            // roll, scan and segments included): its takeover and its deadline are over
+            self.batch.single_wait = None;
+            self.stop.set_takeover(Takeover::None);
+        } else if hold && self.batch.single_wait.is_some_and(|(st, _)| st == stamp) {
+            // the screen holds: it took the record of the SINGLE completed under this press, whose deadline ends here
+            // (also on the passes that only read views again)
+            self.batch.single_wait = None;
+            self.stop.set_takeover(Takeover::Taken);
+        }
+        if !hold {
+            // a RUN or SINGLE taken: what the hardware confirmed of the STOP before is over
+            self.stop.running();
+        }
+        if hold && self.stop.paused && !self.armed.unconfirmed {
+            // a STOP while arming is still paused from the one before (roll, scan, segments, or a RUN that waited at
+            // the start gate): nothing was armed since, so nothing to stop
+            self.stop.confirm(false, false, &self.out);
+        }
+        if hold && (!self.stop.paused || self.armed.unconfirmed) {
+            let pulse = self.armed.is_some() || self.armed.unconfirmed;
+            let held = self.stop.hold(
+                io!(self, stamp),
+                &mut self.armed,
+                last_read,
+                &mut self.batch.raw_dma,
+                &mut self.cores,
+                (final_req, deep_want),
+            );
+            self.stop.confirm(pulse, self.armed.unconfirmed, &self.out);
+            if let Err(e) = held {
+                self.read_failed(e);
+                return None;
+            }
+        }
+        Some((hold, final_req))
+    }
+
+    /// A completed SINGLE (`single_wants_more` false for `b`): nothing armed while the screen takes its record, one
+    /// diagnosis of a missed takeover (`BatchRun::check_single_wait`). False when the pass arms.
+    fn single_complete(&mut self, b: &Settings, stamp: u64) -> bool {
+        use oos_hal::dho::boot::Clock;
+        if single_wants_more(b, self.batch.single_done, stamp) {
+            // a RUN or SINGLE arms: the takeover of an earlier SINGLE is over, and so is its deadline
+            self.batch.single_wait = None;
+            self.stop.set_takeover(Takeover::None);
+            return false;
+        }
+        let waiting = self.batch.single_wait.is_some();
+        self.batch.check_single_wait(self.clock.now_us(), &self.out);
+        if waiting && self.batch.single_wait.is_none() {
+            self.stop.set_takeover(Takeover::Missed);
+        }
+        disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
+        self.clock.sleep_us(2000);
+        true
     }
 
     fn step_segments(&mut self, s: &Settings, p: &hz::Params, stamp: u64) {
@@ -533,11 +599,10 @@ impl<P: port::Port> Loop<P> {
     }
 
     /// Self-calibration (selfcal.rs) of the channels `chans`, the AFE zero too with `zero`, the ADC cores first with
-    /// `adc_cores`: nothing armed, no segments recorded, no stream; the new tables are loaded when it succeeded, and the
-    /// next pass configures again. The result goes to `Shared::cal_result`.
+    /// `adc_cores`: nothing armed, no segments recorded, no stream; the tables read again first when the selection
+    /// changed since they were read (`cal_resolve`), the new tables loaded when it succeeded, and the next pass
+    /// configures again. The result goes to `Shared::cal_result`.
     fn calibrate(&mut self, chans: &[usize], zero: bool, adc_cores: bool) {
-        use oos_hal::dho::adc;
-        let status = |s: String| report(&self.out, s);
         disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
         if self.armed.unconfirmed {
             lock(&self.out).cal_result = Some(Err("self-cal: acquisition stop unconfirmed".into()));
@@ -545,6 +610,10 @@ impl<P: port::Port> Loop<P> {
         }
         seg_abort(&mut self.segrun, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock, &self.out);
         self.slow.stop(&mut self.state, &mut self.bar);
+        // the selection the run measures against and is based on: a set published by another during the run is not
+        // overwritten
+        let before = self.cal_resolve();
+        let status = |s: String| report(&self.out, s);
         let res = match (self.afe_bus.as_mut(), self.cal.as_ref()) {
             (Some(afe), Some(c)) => {
                 let cancel_out = self.out.clone();
@@ -562,7 +631,7 @@ impl<P: port::Port> Loop<P> {
                     adc_new: None,
                 };
                 let adc_base = if adc_cores { self.cal_adc.as_ref() } else { None };
-                self_cal(&mut unit, c, adc_base, (chans, zero), &self.cal_dir, &self.out)
+                self_cal(&mut unit, c, adc_base, (chans, zero), (&self.cal_dir, before), &self.out)
             }
             _ => Err("self-cal needs the AFE bus (--afe) and the calibration files".into()),
         };
@@ -574,17 +643,40 @@ impl<P: port::Port> Loop<P> {
                 Err(e) => format!("failed: {}", e),
             }
         ));
-        // the new tables take effect at the next set-up
-        if res.is_ok() {
-            self.cal = afe::Cal::load(&self.cal_dir).ok();
-            self.cal_adc = adc::CalAdc::load(&self.cal_dir).ok();
-            // the matched offsets over the new trims; every mode is matched again from there
-            self.trim.recalibrated(self.cal_adc.as_mut());
+        // the new tables take effect at the next set-up; also after a publication that failed once its set was
+        // selected (the last directory sync), or when another publication changed the selection, as every later
+        // reader takes that set
+        if res.is_ok() || oos_hal::dho::calfile::selection(&self.oos_dir).selected != before {
+            let t = load_cal(&self.oos_dir, &self.cal_dir);
+            self.use_cal(t);
         }
         self.config.current = None;
         self.armed.retained = None;
         let mut g = lock(&self.out);
         (g.cal_progress, g.cal_result, g.cal_cancel) = (None, Some(res), false);
+    }
+
+    /// A self-calibration's start: the selection resolved once, and the tables read again from it (`load_cal_from`)
+    /// when the tables in use were read from another (a publication since the loop read them) or it is not followed
+    /// (its note, which the status line shows again). The selection the run measures against and is based on: on the
+    /// older tables, `publish` would refuse its result only after the whole run.
+    fn cal_resolve(&mut self) -> oos_hal::dho::calfile::Selected {
+        let sel = oos_hal::dho::calfile::selection(&self.oos_dir);
+        if sel.selected != self.cal_sel || sel.note.is_some() {
+            report(&self.out, format!("self-cal: calibration tables read again from {}", sel.dir));
+            let t = load_cal_from(sel, &self.cal_dir);
+            self.use_cal(t);
+        }
+        self.cal_sel
+    }
+
+    /// The tables `t`, read from one resolution of the selection (`load_cal`), in use from now: a selection that was
+    /// not followed on the status line, and the core trim's matched offsets over the new trims (every mode is matched
+    /// again from there).
+    fn use_cal(&mut self, (sel, cal, cal_adc): CalTables) {
+        report_rejected(&self.out, &sel);
+        (self.cal_sel, self.cal, self.cal_adc) = (sel.selected, cal.map(|(c, _)| c), cal_adc);
+        self.trim.recalibrated(self.cal_adc.as_mut());
     }
 
     /// `read_failed` of a read that acquires (a batch, roll or scan, hardware segments, not STOP's view of the record
@@ -673,15 +765,15 @@ impl<P: port::Port> Loop<P> {
     /// A pass of normal acquisitions with the settings `s` configured as `p` (`sp`), as `req` asked for them, with
     /// `hold` and the final-frame request of STOP read at the top of the pass: in STOP nothing is armed; else, when
     /// SINGLE wants more, the average cleared when asked, one batch armed (or armed ahead), waited for and read.
-    fn batch_pass(&mut self, sp: (&Settings, &hz::Params), req: &Request, stop: (bool, u64), stamp: u64) {
+    /// `last_read`: the batch the previous pass read (`BatchRun::fresh`), still the one a STOP reads again when this
+    /// pass arms and reads nothing because the workers did not fund it.
+    fn batch_pass(&mut self, sp: (&Settings, &hz::Params), req: &Request, stop: (bool, u64), at: (u64, Option<Fresh>)) {
         use oos_hal::dho::boot::Clock;
         use oos_hal::dho::seq;
-        let status = |s: String| report(&self.out, s);
-        let ((s, p), (hold, final_req), avg_clear) = (sp, stop, req.avg_clear);
+        let ((s, p), (hold, final_req), avg_clear, (stamp, last_read)) = (sp, stop, req.avg_clear, at);
         // STOP, after the hold above: no arming until RUN or SINGLE (the UI's final-frame request is answered there)
         if hold {
             lock(&self.out).final_ack = final_req;
-            self.batch.single_wait = None;
             self.clock.sleep_us(5000);
             return;
         }
@@ -691,12 +783,10 @@ impl<P: port::Port> Loop<P> {
         }
         let next = batch_plan(s, p);
         let mut b = next.clone();
-        if !single_wants_more(&b, self.batch.single_done, stamp) {
-            self.batch.check_single_wait(self.clock.now_us(), &self.out);
-            disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
-            self.clock.sleep_us(2000);
+        if self.single_complete(&b, stamp) {
             return;
         }
+        let status = |s: String| report(&self.out, s);
         // hardware average: CLEAR, RUN or SINGLE start it over (nothing is armed ahead in this mode)
         if let Some((tr, seen, logged)) = self.config.avg.as_mut().filter(|a| a.1 != avg_clear) {
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
@@ -716,19 +806,21 @@ impl<P: port::Port> Loop<P> {
             tr.reset();
             (*seen, *logged) = (avg_clear, 0);
         }
-        // the deposit workers' grant (ADR 0081): a long batch arms no more frames than they draw in about one
-        // picture; a batch armed ahead with these settings keeps the count it was armed with
+        // the deposit workers' admission (ADR 0088 decision 2, ADR 0081): a long batch arms no more frames than they
+        // draw in a screen step less what they have yet to claim; a batch armed ahead with these settings keeps the
+        // count and the admission it was armed with
         let pipe = crate::board::pipe::workers();
-        let admit = plan::admit(&mut b, self.config.avg.is_some());
-        if let Some((a, _)) =
-            self.armed.as_ref().filter(|(a, st)| *st == stamp && Settings { frames: a.frames, ..b.clone() } == *a)
-        {
-            b.frames = a.frames;
-        }
+        let admitting = plan::admitting(&b, self.config.avg.is_some());
+        let kept =
+            self.armed.as_ref().filter(|(a, st)| *st == stamp && Settings { frames: a.frames, ..b.clone() } == *a);
         // one batch: arm, let the ring fill for up to 25 ms after the first frame (none when a record is that long,
         // `plan::fill_wait_ms`), one play, one read
         // armed ahead with these settings and since the last SINGLE press: only the wait is left
-        let ahead = self.armed.as_ref().is_some_and(|(a, st)| *a == b && *st == stamp);
+        let ahead = kept.map(|(a, _)| a.frames);
+        if let Some(frames) = ahead {
+            b.frames = frames;
+        }
+        let ahead = ahead.is_some();
         if !ahead {
             disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
             self.batch.holdoff(&mut self.state, &mut self.bar, &b);
@@ -736,19 +828,21 @@ impl<P: port::Port> Loop<P> {
         if self.armed.unconfirmed {
             return;
         }
-        self.armed.track(b.clone(), stamp);
         // new settings, a view read in STOP, or the STOP itself (`hold`): a wait for a trigger ends at once. The
         // UI waits for the thread to hold before it takes the record of the STOP as its last (#24); in Normal
         // without a trigger that wait was the whole `STOP_FINAL_WAIT`
         let asked = &req.asked;
         let (grace, held) = (plan::hold_grace_looks(&b, p), std::cell::Cell::new(0u32));
         let (changed, workers_changed) = cut_waits(self.out.clone(), asked, stamp, grace, &held);
-        // the workers still hold the buffers the next batch needs (one to read into, one to swap in): wait for them
-        // and draw with them instead of reading a batch that would be dropped
-        if let Some(x) = admit {
-            let free = || x.lent() + 2 <= decode::POOL;
-            plan::wait_for_workers(&mut self.clock, free, || x.help(&mut self.batch.helper), workers_changed);
+        // the read waits until the workers fund it: a fresh arm before it is armed, one armed ahead before its read
+        if let Some(x) = admitting {
+            let (clock, helper) = (&mut self.clock, &mut self.batch.helper);
+            if !plan::fund(clock, helper, &mut self.armed, (x, &mut b, ahead), &workers_changed) {
+                self.batch.fresh = last_read;
+                return;
+            }
         }
+        self.armed.track(b.clone(), stamp);
         // while the FPGA's ring fills this thread draws frames of the last batch (drawpipe.rs), one per look at
         // the frame count, so the read waits at most one frame longer
         let idle = || pipe.is_some_and(|x| x.help(&mut self.batch.helper));
@@ -784,7 +878,7 @@ impl<P: port::Port> Loop<P> {
                 self.batch.clocks.payload().add(count as u64, self.batch.dma.data().len() as u64);
                 // the intake from here: what this thread drew for the workers, handed on above, is not part of it
                 let mut intake = crate::stages::Mark::now();
-                self.armed.consumed();
+                self.batch.reserved = self.armed.consumed();
                 let held = batch::Held {
                     armed: &mut self.armed,
                     avg: &mut self.config.avg,
@@ -792,12 +886,22 @@ impl<P: port::Port> Loop<P> {
                     guard: &mut self.guard,
                 };
                 self.batch.take::<P>(io!(self, stamp), &mut self.lines, (&b, p, count, batch_ms), &next, held);
+                if self.batch.single_wait.is_some_and(|(st, _)| st == stamp) {
+                    self.stop.set_takeover(Takeover::Waiting);
+                }
+                // read and not fed: the admission goes back unused
+                std::mem::take(&mut self.batch.reserved).unused();
                 intake.lap_in(crate::stages::Stage::Intake, self.batch.clocks);
                 self.dma.read_ok();
             }
             // A cancelled wait may already have written any programmed slot, even when DONE was cleared.
             Err(seq::Error::Other(e)) if e == seq::NEW_SETTINGS => {
+                let pulse = self.armed.is_some() || self.armed.unconfirmed;
                 disarm(&mut self.armed, &mut self.state, &mut self.bar, &mut self.c2h, &mut self.clock);
+                // a wait the STOP cut: this stop pulse is the STOP's
+                if lock(&self.out).hold {
+                    self.stop.confirm(pulse, self.armed.unconfirmed, &self.out);
+                }
             }
             // the FPGA did not deliver the play: counted, logged now and then, configured anew; the next arm
             // starts with the stop sequence
@@ -852,16 +956,51 @@ fn cut_wait(
     g.stop_view.is_some()
 }
 
+/// The front ends' calibration tables with the folder of each file (`afe::Cal::load_from`).
+#[cfg(any(target_os = "linux", test))]
+type AfeCal = (afe::Cal, Vec<(String, String)>);
+
+/// The selection with the tables read from it (`load_cal`).
+#[cfg(any(target_os = "linux", test))]
+type CalTables = (oos_hal::dho::calfile::Selection, Option<AfeCal>, Option<oos_hal::dho::adc::CalAdc>);
+
+/// The calibration tables (the front ends', with the folder of each file, and the ADC's) of OOS's selected set in
+/// `oos_dir`, else of `cal_dir` (`afe::Cal::load`, `adc::CalAdc::load`), read from the selection resolved once, with
+/// that selection: what a self-calibration on these tables is based on (`calfile::publish`), and its note.
+#[cfg(any(target_os = "linux", test))]
+fn load_cal(oos_dir: &str, cal_dir: &str) -> CalTables {
+    load_cal_from(oos_hal::dho::calfile::selection(oos_dir), cal_dir)
+}
+
+/// `load_cal` from the selection `sel`, already resolved.
+#[cfg(any(target_os = "linux", test))]
+fn load_cal_from(sel: oos_hal::dho::calfile::Selection, cal_dir: &str) -> CalTables {
+    let afe = afe::Cal::load_with(&sel.dir, cal_dir).ok();
+    let adc = oos_hal::dho::adc::CalAdc::load_from(&sel.dir, cal_dir).ok();
+    (sel, afe, adc)
+}
+
+/// A selection record that was not followed (`Selection::rejected`) on the status line, after the tables' sources.
+#[cfg(any(target_os = "linux", test))]
+fn report_rejected(out: &HwShared, sel: &oos_hal::dho::calfile::Selection) {
+    if let Some(w) = sel.rejected() {
+        eprintln!("oos-ui hw: {}", w);
+        // appended, so the line before it (the calibration sources, a self-calibration's result) stays readable
+        let mut o = lock(out);
+        o.status = if o.status.is_empty() { w } else { format!("{}; {}", o.status, w) };
+    }
+}
+
 /// Self-calibration (selfcal.rs) on `unit` with the tables `c`, the ADC cores first from `adc_base` when given, for
-/// the channels and the AFE zero of `req`; the result saved to /oos/cal. The progress goes to `out`; the line for the
-/// status when it is done.
+/// the channels and the AFE zero of `req`; the result published as a new set in /oos/cal (`calfile::publish`, based
+/// on the selection the tables were read from). The progress goes to `out`; the line for the status when it is done.
 #[cfg(any(target_os = "linux", test))]
 fn self_cal(
     unit: &mut dyn oos_hal::dho::selfcal::CalHw,
     c: &afe::Cal,
     adc_base: Option<&oos_hal::dho::adc::CalAdc>,
     req: (&[usize], bool),
-    cal_dir: &str,
+    (cal_dir, based_on): (&str, oos_hal::dho::calfile::Selected),
     out: &HwShared,
 ) -> Result<String, String> {
     let (chans, zero) = req;
@@ -870,13 +1009,10 @@ fn self_cal(
         lock(&prog_out).cal_progress = Some((d, t, s.to_string()));
     });
     match r {
-        Ok(r) => oos_hal::dho::selfcal::save(&r, cal_dir).map(|files| {
-            format!(
-                "{} configurations, largest change {:.2} %, saved {}",
-                r.measured,
-                r.worst * 100.0,
-                files.join(", ")
-            )
+        // a Cancel, or the close of the card (drain.rs), after the last measurement: nothing is published
+        Ok(_) if lock(out).cal_cancel => Err("cancelled".into()),
+        Ok(r) => oos_hal::dho::selfcal::save(&r, cal_dir, based_on).map(|set| {
+            format!("{} configurations, largest change {:.2} %, saved {}", r.measured, r.worst * 100.0, set)
         }),
         Err(e) => Err(e),
     }

@@ -839,13 +839,15 @@ fn saved_files_are_listed_and_downloaded_from_the_save_folder_only() {
 #[test]
 fn identification_names_the_listeners() {
     let mut h = Web::open(0);
-    h.offer(Offer { scpi_port: Some(5555), vxi11: false, hislip_port: Some(crate::hislip::PORT) });
+    let version = env!("CARGO_PKG_VERSION");
+    h.offer(Offer { scpi_port: Some(5555), vxi11: false, hislip_port: Some(crate::hislip::PORT), version });
     let (mut scpi, mut ui, cv) = crate::ui::testkit::scpi_session();
     let r = request(&mut h, &mut ui, &cv, &mut scpi, b"GET /lxi/identification HTTP/1.1\r\n\r\n".to_vec());
     assert!(r.contains("TCPIP::hislip0::INSTR"), "{}", r);
     assert!(r.contains("TCPIP::5555::SOCKET"), "{}", r);
     assert!(!r.contains("TCPIP::INSTR<"), "{}", r);
     assert!(r.contains("<IdentificationURL>/lxi/identification</IdentificationURL>"), "{}", r);
+    assert!(r.contains(&format!("<FirmwareRevision>oos-ui {version}</FirmwareRevision>")), "oos-ui's version: {r}");
 }
 
 #[test]
