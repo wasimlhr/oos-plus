@@ -153,6 +153,8 @@ mod tests {
     // Break it catches: the eMMC host taken for the card's, the log read although `ios` could be read (also when it
     // names no timing or shows the card off), the log not asked when debugfs is not mounted (no `ios` file), a log
     // still being read or unreadable answered alike
+    // oos-plus: the test builds sysfs's links with Unix symlinks; the Windows desktop build has no boot card
+    #[cfg(unix)]
     #[test]
     fn the_card_host_is_found_and_read() {
         let root = crate::testkit::Scratch::new("bootcard");

@@ -1476,6 +1476,30 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS cc75fc69..92f5fdb0 (upstream #921 to #934, merged 2026-12-07)
+
+Upstream's changes after the first sync of 2026-12-07, not yet released by upstream: its 2 new files are in
+`changelog.d/`. Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus.
+
+Added:
+
+- System > System info shows the boot card's bus timing and clock (`HS 50 MHz`, `SDR104`), amber when the card runs
+  slower than high speed, and `:SYSTem:CARD?` answers the same. Without a timing the line says why (the card off,
+  removed, a log line the device tree contradicts, or the log still being read).
+
+Changed:
+
+- Measurements: the statistics stay when only the screen changes (the Display menu and its Windows page, Labels on
+  trace, a switch to a view of the same measurements over the same stretch of the record, the Bode commands); HW
+  average and HW segments in the menu, and the eye and power settings that the jitter and power measurements read,
+  start them again. Every setting states what its change starts over (upstream ADR 0108). In oos-plus the Density
+  row (Full screen) keeps the statistics too, and a switch of views compares the catalog's measurements as well.
+- Bode: `:BODE:MODE` clears the points of the last sweep when the mode changes, as the menu's Mode does.
+
+Fixed:
+
+- A durable remove of a file syncs its directory afterwards, so a power cut does not bring the file back.
+
 ### From upstream OOS 61e07652..cc75fc69 (upstream #747 to #923, merged 2026-12-07)
 
 Upstream's changes after the sync of 2026-12-06, not yet released by upstream: its 24 new files are in `changelog.d/`.
