@@ -359,7 +359,7 @@ mod dots_tests {
             assert!(!Dots::On.marks(px) && !Dots::Off.marks(px));
         }
         assert_eq!((Dots::from(true), Dots::from(false), Dots::default()), (Dots::On, Dots::Off, Dots::Auto));
-        // a fresh set-up draws Auto, as the fork's release 0.2.2 (*RST and Default restore it, scpi::tests)
-        assert_eq!(crate::model::Model::default().dots, Dots::Auto);
+        // oos-plus: a fresh set-up joins the samples with lines (Off), as since 0.2.3 (upstream: Auto)
+        assert_eq!(crate::model::Model::default().dots, Dots::Off);
     }
 }
