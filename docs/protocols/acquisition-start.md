@@ -349,7 +349,11 @@ A-D only use 0x1000, 0x4004, 0x4008, 0x400c, 0x4010-0x4018, 0x4068, 0x406c, 0x40
 ## Frame grants when arming ahead
 
 A long batch arms at most what the deposit workers admit (ADR 0088 decision 2), with the existing minimum of five
-frames for the validity checks: what they draw in one screen step less the frames they have yet to claim. The
+frames for the validity checks: what they draw in seven eighths of a screen step less the frames they have yet to
+claim (a whole batch takes time besides its drawing: its fill, its read and the wait for its slowest drawer; a batch
+that took longer than a step would leave steps without a new picture). A short
+batch the workers take (two to four frames, at slow time bases or deep records) is admitted too and keeps its planned
+count: it is funded as a long one, so the read-out buffer the workers take it in is there when it has been read. The
 admission is a reservation of the read-out buffer the batch is lent in, funded before the batch is read: a fresh
 batch before its arm, the successor armed ahead before its read. An already armed batch keeps its count and its
 reservation through the wait and read-out. Its successor starts from the uncapped batch plan for the configured
@@ -359,12 +363,70 @@ batch read before it, and with its own at most two grants are in flight. Both a 
 therefore reach the next arm, without
 changing the count or decoding settings of the batch just read, and the arm overlaps the drawing of the batch
 before as it did. STOP disarms the successor and gives its reservation back; RUN and changed settings plan anew.
+Where no batch is armed ahead for a record (live compression and a screen window of a deep record keep the ring for
+the read again at STOP, or arming ahead is off), every batch is armed fresh after the one before was fed, in the
+place of a successor armed ahead: its grant does not subtract the frames still to claim either, as its funding
+before the arm takes a reader place under the same bound. Subtracting the batch fed just before it, still being
+drawn, made every other batch short under live compression. Verified on the host against the simulated unit
+(compression 4 and arming ahead off ask in place, a first fresh arm before a prearm does not); not yet verified on
+hardware.
 
 The read waits for the funding, drawing frames for the workers meanwhile, at most 200 ms (`ADMIT_WAIT_US`), as the
 wait for a free buffer did before. When none comes, that pass reads nothing: a fresh batch is not armed, a batch
 armed ahead stays armed for the next pass; the opportunity is counted as blocked, and the batch read last stays the
 one a STOP reads again. The successor itself is not declined: with no backlog in its grant, the workers admit at
 least the minimum of five. New settings or a STOP end the wait at once, as before.
+
+The funding of a batch takes, before its read, every place it needs or none: its read-out buffer with the readers,
+the place of its newest record in the queue to the screen and, in the software Average, the places of its runs the
+screen has not taken; an Average batch is no longer than those runs allow. A batch whose funding is refused is not
+armed (fresh) or not read (armed ahead), as for a buffer. Verified on the host against the simulated unit; not yet
+verified on hardware.
+
+With each admission OOS also gives the workers the plan of the batch's source: how long one record lasts, all its points
+at its sample rate (a fixed depth can last far longer than the screen), and how long the fill may go on after the first
+record (25 ms, `FILL_MS`; none when one record lasts that long, as for the fill wait itself), and the bytes of one
+record as read; a fresh arm and an arm ahead alike take them from the configured record (with the LA and an analog
+channel shown at half the nominal rate, `la::prep`). The first batch of a view whose drawing is of another kind
+than the last measured (other channels, dots or lines, another acquisition mode, another picture size, the zoom switched
+or its channels, time base or size changed) arms the minimum of five frames; a view of the same kind is granted from the
+last cost scaled by the bytes of a record. Not yet verified on hardware. The workers apply the source plan to the frames
+they grant, not the ones planned, and freeze the screen step the batch is meant for from it; the frame count is not
+changed by it. When a batch has been read, OOS marks its source complete in the workers' record of it, without a
+register access, and seals the records the read delivered: the places armed that no record filled are given back to the
+workers' admission at once and counted nowhere, before the next batch is armed ahead, so its admission does not count
+them. A batch the workers take goes to them whole: none of its records goes to the screen's queue but its newest, so
+the screen never draws part of a batch on its own. The workers draw that newest record with its batch in every view
+they draw (not the software Average, whose newest record the screen blends into the average); the copy in the queue,
+or the newest frame's raw read where live compression or the deep window reads one, is the record for the screen's
+measurements and other readers; the screen draws it only as the stand-in for its batch, in a step whose merge brings
+no batch while the workers still draw it (minimum persistence, one channel shown; draw-pipeline plan, step 3c). Before
+that, a step whose merge would bring nothing while a batch due in it is still drawn waits for that batch, asleep,
+within the step's room and one flip at most, and shows it in that step.
+Verified on the host against the simulated unit (a batch of compression 4: its newest in the workers' range, the raw
+read queued and marked); not yet verified on hardware. Every such batch is funded before its read and so has a read-out
+buffer free to read the next one into; one read without (workers without a ledger of their own) leaves the records it
+would have lent to them out, counted once under `NoBuffer`, and its newest goes to the screen. Verified on the host
+against the simulated unit (ten armed, one read; a short batch of two funded; a batch of twenty without a buffer); not
+yet verified on hardware. A batch with nothing for the workers
+(every frame before its newest left out by the checks of frame 0 and frame 1, and its newest not drawn inside the
+batch, as in a batch of two with frame 1 off the trigger point) is not handed to them: it keeps its read-out buffer, its
+admission goes back unused, and its records are counted as they were. Verified on the host against the simulated unit
+(two of ten read, both off the trigger point); not yet verified on hardware. This is a plan, not a measurement: the
+arm, the read and a slower trigger come on top. Not yet verified on hardware.
+
+The wait for further records after the first is planned against the screen step a batch is meant for: where its
+admission froze a target, the wait is the time left until the batch's source is due, less one record at the fastest
+trigger, if that is shorter than 25 ms (`plan::planned_fill_ms`). It is never longer than before, and without a target
+(no admission, no published step clock) it is 25 ms as before, none when one record lasts that long. A batch whose
+source is already due is read with what the ring holds after its first record. The time left is measured when the
+acquisition is called, before the wait for the first record; the wait starts only after the first record. A first
+record that comes late therefore moves the read past the source deadline by that delay (never more than 25 ms after
+the first record), and a first record already complete when armed ahead loses up to one record period of fill.
+Starting the deadline at the first record is a follow-up (#998). As in the source plan, the read itself and a slower
+trigger are not planned yet. Verified on the host against the simulated unit with a fixed clock (ten granted, a
+trigger every 5 ms: six read without a target, three with the source due 10 ms after the first record, one when it is
+due at once); not yet verified on hardware.
 
 No new hardware operation: the 0x4018 frame count and the read-out range follow the admitted count as before.
 Verified on the host against the simulated unit (ADR 0053), including the frame count written to 0x4018, the

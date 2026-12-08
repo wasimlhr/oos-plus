@@ -810,14 +810,14 @@ impl<P: port::Port> Loop<P> {
             (*seen, *logged) = (avg_clear, 0);
         }
         // the deposit workers' admission (ADR 0088 decision 2, ADR 0081): a long batch arms no more frames than they
-        // draw in a screen step less what they have yet to claim; a batch armed ahead with these settings keeps the
-        // count and the admission it was armed with
+        // draw in seven eighths of a screen step less what they have yet to claim; a batch armed ahead with these
+        // settings keeps the count and the admission it was armed with
         let pipe = crate::board::pipe::workers();
         let admitting = plan::admitting(&b, self.config.avg.is_some());
         let kept =
             self.armed.as_ref().filter(|(a, st)| *st == stamp && Settings { frames: a.frames, ..b.clone() } == *a);
-        // one batch: arm, let the ring fill for up to 25 ms after the first frame (none when a record is that long,
-        // `plan::fill_wait_ms`), one play, one read
+        // one batch: arm, let the ring fill for up to 25 ms after the first frame (none when a record is that long;
+        // sooner where its step needs it, measured from this call: `plan::planned_fill_ms`), one play, one read
         // armed ahead with these settings and since the last SINGLE press: only the wait is left
         let ahead = kept.map(|(a, _)| a.frames);
         if let Some(frames) = ahead {
@@ -839,7 +839,7 @@ impl<P: port::Port> Loop<P> {
         // the read waits until the workers fund it: a fresh arm before it is armed, one armed ahead before its read
         if let Some(x) = admitting {
             let (clock, helper) = (&mut self.clock, &mut self.batch.helper);
-            if !plan::fund(clock, helper, &mut self.armed, (x, &mut b, ahead), &workers_changed) {
+            if !plan::fund(clock, helper, &mut self.armed, (x, &mut b, p, ahead), &workers_changed) {
                 self.batch.fresh = last_read;
                 return;
             }
@@ -863,7 +863,7 @@ impl<P: port::Port> Loop<P> {
             &mut self.batch.dma,
             &mut self.clock,
             ahead,
-            plan::fill_wait_ms(p),
+            plan::planned_fill_ms(p, self.armed.source_left_ns()),
             |_| {},
             changed,
             idle,

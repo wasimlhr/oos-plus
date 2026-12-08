@@ -6,6 +6,7 @@
 use super::{liverun::SimPort, plan, port::Hw, settings, Loop};
 use crate::board::{lock, pipe, HwShared, Shared, Slow};
 use crate::drawpipe::ledger::{Charge, Ledger, Owner, Reservation};
+use crate::drawpipe::record::Record;
 use crate::model::{tscales, Model};
 use oos_hal::dho::sim::{unit, Event, Scene, Unit, View};
 use std::cell::RefCell;
@@ -31,19 +32,46 @@ struct Grants {
     fed: Mutex<Vec<u32>>,
     /// readers that draw each batch while the next one is read: a batch fed is charged until the next comes
     lag: AtomicBool,
+    /// the board's source plan of each admission, armed ahead or not, and the bytes of its records
+    sources: Mutex<Vec<(bool, Option<pipe::Source>, u64)>>,
+    /// of each admission: armed ahead, and in the place of one armed ahead (`Ask::in_place`)
+    places: Mutex<Vec<(bool, bool)>>,
+    /// the record of each funded admission (`fund`)
+    records: Mutex<Vec<Arc<Record>>>,
+    /// the places reserved in `ledger` when each admission was asked: the work before it its target is worked back
+    /// from (`Pipe::admit`)
+    before: Mutex<Vec<u64>>,
+    /// each funded admission's source due this many ns after its admission (0: no target), on a frozen step clock
+    /// (`FROZEN`)
+    source_left: std::sync::atomic::AtomicU64,
 }
+
+/// A step clock that stands still at 1 ns: a record aimed on it has the same time left to its deadlines at every look.
+static FROZEN: crate::pacing::Steps = crate::pacing::Steps::new();
 
 impl pipe::Workers for Grants {
     fn accepting(&self) -> bool {
         true
     }
-    fn admit(&self, cap: u32, _: u32, _: usize, ahead: bool) -> Option<(u32, pipe::Reservation)> {
-        self.caps.lock().unwrap().push(cap);
-        let n = self.grant.load(Relaxed).min(cap);
+    fn admit(&self, ask: pipe::Ask) -> Option<(u32, pipe::Reservation)> {
+        self.caps.lock().unwrap().push(ask.cap);
+        self.sources.lock().unwrap().push((ask.ahead, ask.source, ask.bytes));
+        self.places.lock().unwrap().push((ask.ahead, ask.in_place));
+        self.before.lock().unwrap().push(self.ledger.reserved());
+        let n = self.grant.load(Relaxed).min(ask.cap);
         if !self.fund.load(Relaxed) {
             return Some((n, Default::default()));
         }
-        let r = if ahead { Some(self.ledger.pending(n)) } else { self.ledger.reserve(n) };
+        let r = if ask.ahead { Some(self.ledger.pending(n)) } else { self.ledger.reserve(n) };
+        let left = self.source_left.load(Relaxed);
+        let r = r.map(|r| match left {
+            0 => r.aim(Record::new((0, 0, 0), None, [0; 5], crate::pacing::steps())),
+            _ => {
+                FROZEN.set_now(1);
+                r.aim(Record::new((0, 0, 0), Some(1), [1 + left, 1 + left, 0, 0, 0], &FROZEN))
+            }
+        });
+        self.records.lock().unwrap().extend(r.as_ref().and_then(|r| r.record().cloned()));
         r.map(|r| (n, pipe::Reservation::new(Box::new(r))))
     }
     fn blocked(&self) {
@@ -95,17 +123,28 @@ struct Run {
 
 impl Run {
     fn new(grant: u32) -> Self {
+        Self::with_period(grant, 1_000_000_000)
+    }
+
+    /// `new` with a trigger every `period_fs`.
+    fn with_period(grant: u32, period_fs: i128) -> Self {
+        Self::with_model(grant, period_fs, |_| {})
+    }
+
+    /// `with_period` with CH1 alone at 5 ns/div, then `f`.
+    fn with_model(grant: u32, period_fs: i128, f: impl FnOnce(&mut Model)) -> Self {
         let mut m = Model { tscale: tscales().iter().position(|&t| t == 5e-9).unwrap(), ..Default::default() };
         for (c, ch) in m.ch.iter_mut().enumerate() {
             ch.on = c == 0;
         }
+        f(&mut m);
         let want = settings(&m, false);
         let p = oos_hal::dho::seq::record_geometry(&want).unwrap();
         let scene = Scene {
             volts: Box::new(|_, _| 0.0),
-            la: None,
+            la: want.la.is_some().then(|| Box::new(|_| 0x1234u16) as Box<dyn Fn(f64) -> u16>),
             first_fs: 1_000_000_000,
-            period_fs: Some(1_000_000_000),
+            period_fs: Some(period_fs),
             auto_fs: None,
             view: View {
                 cal: std::array::from_fn(|c| (want.ch[c].scale, want.ch[c].offset)),
@@ -119,6 +158,8 @@ impl Run {
         let out: HwShared = Arc::new(Mutex::new(Shared { want: Some(want.clone()), ..Default::default() }));
         let workers = Box::leak(Box::new(Grants::default()));
         workers.grant.store(grant, Relaxed);
+        // room for the newest record of each batch, funded with it (the tests declare `Samples` as they need it)
+        workers.ledger.declare(Owner::Retained, 64);
         let stand_in = pipe::stand_in(workers);
         plan::force_prearm(Some(true));
         let mut l = Loop::new(hw, want.mask, false, "/nonexistent".into(), out);
@@ -362,27 +403,40 @@ fn arms(u: &Rc<RefCell<Unit>>) -> (Vec<u32>, bool) {
 // or a source that stays unarmed once a buffer is back.
 #[test]
 fn a_withheld_charge_gives_zero_arms() {
-    let mut r = Run::new(5);
-    plan::force_prearm(Some(false));
-    r.workers.fund.store(true, Relaxed);
-    r.workers.ledger.declare(Owner::Samples, 1);
-    r.u.borrow_mut().trace.clear();
-    r.l.pass();
-    assert_eq!(arms(&r.u).0, vec![5]);
-    assert_eq!((r.workers.ledger.admissions(), r.workers.ledger.charged(Owner::Samples)), ((0, 0), 0));
-    // a reader holds the one buffer: the pass waits its bound, arms nothing and counts the opportunity
-    let held = r.workers.ledger.charge(Owner::Samples).expect("room");
-    r.u.borrow_mut().trace.clear();
-    let read = r.l.n;
-    r.l.pass();
-    assert_eq!((arms(&r.u), r.l.n), ((vec![], false), read), "armed without a funded admission");
-    assert_eq!(r.workers.ledger.admissions(), (1, 0));
-    // back: the next pass arms and reads
-    held.release();
-    r.u.borrow_mut().trace.clear();
-    r.l.pass();
-    assert_eq!(arms(&r.u).0, vec![5]);
-    assert_eq!(r.workers.ledger.failed(), 0);
+    // the readers' buffer, and the newest record's place in the queue (draw-pipeline plan, step 3b, `whole_path_fits`)
+    for owner in [Owner::Samples, Owner::Retained] {
+        let mut r = Run::new(5);
+        plan::force_prearm(Some(false));
+        r.workers.fund.store(true, Relaxed);
+        // one buffer for the readers; two places in the queue, one of them its record the screen has not taken
+        r.workers.ledger.declare(Owner::Samples, 1);
+        r.workers.ledger.declare(Owner::Retained, 2);
+        r.u.borrow_mut().trace.clear();
+        r.l.pass();
+        assert_eq!(arms(&r.u).0, vec![5]);
+        let ledger = &r.workers.ledger;
+        assert_eq!(
+            (ledger.admissions(), ledger.charged(Owner::Samples), ledger.charged(Owner::Retained)),
+            ((0, 0), 0, 1)
+        );
+        // the owner's last place held elsewhere: the pass waits its bound, arms nothing and counts the opportunity
+        let held = ledger.charge(owner).expect("room");
+        r.u.borrow_mut().trace.clear();
+        let read = r.l.n;
+        r.l.pass();
+        assert_eq!((arms(&r.u), r.l.n), ((vec![], false), read), "{:?}: armed without a funded admission", owner);
+        let ledger = &r.workers.ledger;
+        assert_eq!(
+            (ledger.admissions(), ledger.charged(Owner::Samples) + ledger.charged(Owner::Retained)),
+            ((1, 0), 2)
+        );
+        // back: the next pass arms and reads
+        held.release();
+        r.u.borrow_mut().trace.clear();
+        r.l.pass();
+        assert_eq!(arms(&r.u).0, vec![5]);
+        assert_eq!(r.workers.ledger.failed(), 0);
+    }
 }
 
 // Break it catches (unit acceptance of #912, 1ch-1us 24 % fewer records a second): a batch armed ahead only when the
@@ -474,4 +528,223 @@ fn an_unfunded_pass_keeps_the_last_batch_for_the_stop_replay() {
     r.l.pass();
     let g = lock(&r.l.out);
     assert!(g.frame.reread && g.queue.iter().any(|f| f.reread), "STOP kept the compressed pairs");
+}
+
+// Break it catches (review of #921): the board's source plan taking a record as long as the screen (a fixed depth holds
+// far more: 1 M points at 1 us/div are some 80 screens), a fill planned after records as long as the fill cut, or a
+// source time for the records planned instead of the ones granted (500 planned at 5 us/div are 25 ms with the fill,
+// a grant of five a few records).
+#[test]
+fn the_source_plan_follows_the_record_and_the_grant() {
+    let prep = |tdiv: f64, depth| oos_hal::dho::hz::prep(1, oos_hal::dho::seq::tdiv_fs(tdiv), depth, 0);
+    let (deep, slow, auto) = (prep(1e-6, 1_000_000), prep(5e-3, 0), prep(5e-6, 0));
+    let ns = plan::record_ns(&deep);
+    assert_eq!(ns, (deep.memsel as f64 * 1e9 / deep.rate as f64) as u64);
+    assert!(ns >= 50 * 10_000, "1 M points at 1 us/div: {} ns, not the screen's 10 us", ns);
+    assert_eq!(plan::source(&deep), pipe::Source { record_ns: ns, fill_ns: 25_000_000 });
+    let long = plan::source(&slow);
+    assert!(long.record_ns >= 25_000_000 && long.fill_ns == 0 && long.ns(10) == long.record_ns, "{:?}", long);
+    let short = plan::source(&auto);
+    assert_eq!(short.fill_ns, 25_000_000);
+    assert!(short.ns(500) >= 25_000_000 && short.ns(5) == 5 * short.record_ns, "{:?}", short);
+}
+
+// Break it catches: an admission without the board's source plan or the bytes of its records (armed ahead or fresh,
+// both with the configured record), or one with those of another record.
+#[test]
+fn every_admission_brings_the_plan_of_its_record() {
+    let mut r = Run::new(5);
+    r.pass(5, 5);
+    lock(&r.l.out).hold = true;
+    r.l.pass();
+    lock(&r.l.out).hold = false;
+    r.pass(5, 5);
+    let p = r.l.config.current.as_ref().map(|(_, p)| *p).expect("configured");
+    let sources = r.workers.sources.lock().unwrap().clone();
+    let (b, ..) = r.l.batch.fresh.clone().expect("read");
+    let known = (Some(plan::source(&p)), oos_hal::dho::seq::frame_bytes(&b, &p) as u64);
+    assert!(known.1 > 0);
+    let ahead: Vec<_> = sources.iter().map(|&(ahead, s, bytes)| (ahead, (s, bytes))).collect();
+    assert_eq!(ahead, [(false, known), (true, known), (false, known), (true, known)], "first, prearm, RUN, prearm");
+}
+
+// Break it catches (draw-pipeline plan, step 3c: the fresh arm's backlog rule under live compression): a fresh arm of a
+// record the board arms none ahead for (live compression, arming ahead off) asked as an ordinary fresh arm, whose grant
+// subtracts the batch fed just before it; or a fresh arm where a prearm follows (the first of a run) asked in place.
+#[test]
+fn a_fresh_arm_without_arming_ahead_asks_in_the_place_of_one() {
+    for (compress, prearm) in [(4, true), (1, false), (1, true)] {
+        let mut r = Run::new(5);
+        lock(&r.l.out).want.as_mut().unwrap().compress = compress;
+        plan::force_prearm(Some(prearm));
+        for _ in 0..3 {
+            r.l.pass();
+        }
+        let places = r.workers.places.lock().unwrap().clone();
+        let fresh = places.iter().filter(|p| !p.0).map(|p| p.1).collect::<Vec<_>>();
+        let want = compress > 1 || !prearm;
+        assert!(!fresh.is_empty() && fresh.iter().all(|&p| p == want), "{} {}: {:?}", compress, prearm, places);
+        assert!(places.iter().all(|p| !(p.0 && p.1)), "a prearm is never in place");
+        assert_eq!(places.iter().any(|p| p.0), !want, "{} {}: armed ahead only where it can be", compress, prearm);
+    }
+    plan::force_prearm(None);
+}
+
+// Break it catches (review of #926): a fresh arm's admission planned with the nominal record of its settings
+// (`seq::record_geometry`) instead of the configured one. With the LA and an analog channel shown the rate is half
+// (`la::prep`, the points the same): the grant took records half as long as they are, aimed at steps too early and
+// planned the fill after the wrong record.
+#[test]
+fn a_fresh_admission_with_the_la_plans_the_configured_record() {
+    let mut r = Run::with_model(5, 1_000_000_000, |m| m.la.on = true);
+    plan::force_prearm(Some(false));
+    r.l.pass();
+    r.l.pass();
+    let (s, p) = r.l.config.current.clone().expect("configured");
+    assert!(s.la.as_ref().is_some_and(|l| l.analog_shown), "the LA with CH1 shown");
+    let nominal = oos_hal::dho::seq::record_geometry(&s).unwrap();
+    assert_eq!((p.memsel, p.rate * 2), (nominal.memsel, nominal.rate), "the configured record at half the rate");
+    assert_eq!(plan::source(&p).record_ns, 2 * plan::source(&nominal).record_ns);
+    let (b, ..) = r.l.batch.fresh.clone().expect("read");
+    let known = (false, Some(plan::source(&p)), oos_hal::dho::seq::frame_bytes(&b, &p) as u64);
+    assert_eq!(*r.workers.sources.lock().unwrap(), [known, known], "two fresh admissions of the configured record");
+}
+
+// Break it catches (draw-pipeline plan, step 3b, `whole_path_fits`: ten armed, one read; the HAL host case
+// `without_work_the_wait_is_unchanged`): a batch granted ten whose ring holds one record at its read sealed as ten, its
+// nine empty places kept reserved, cancelled or counted as left out, or its one record lost.
+#[test]
+fn ten_armed_and_one_read_seal_one_and_give_nine_places_back() {
+    // a trigger every 32 ms: the fill (25 ms after the first) ends with one of the ten places filled
+    let mut r = Run::with_period(10, 32_000_000_000_000);
+    plan::force_prearm(Some(false));
+    let c: &'static pipe::Counters = Box::leak(Box::default());
+    r.l.batch.counters = c;
+    r.workers.fund.store(true, Relaxed);
+    r.workers.ledger.declare(Owner::Samples, 2);
+    // the first batch after the settings is left out by the board's own rule (`first_of_settings`): the second
+    r.l.pass();
+    let (acquired, excluded) = (c.read().0, c.by_cause().1);
+    r.u.borrow_mut().trace.clear();
+    r.l.pass();
+    // the arm's frame count, the first write of 0x4018
+    let armed = r.u.borrow().trace.iter().find_map(|e| match e {
+        Event::Write { off: 0x4018, v, .. } => Some(*v + 1),
+        _ => None,
+    });
+    assert_eq!((armed, arms(&r.u).0), (Some(10), vec![1]), "ten armed, one read");
+    let record = r.workers.records.lock().unwrap()[1].clone();
+    assert_eq!(record.members(), Some((0..1, 10)), "sealed: one member of ten places");
+    assert_eq!((c.read().0 - acquired, c.by_cause().1 - excluded), (1, 0), "one acquired, nothing left out");
+    assert_eq!(lock(&r.l.out).queued(), 1, "the one record on its way, through the queue");
+    let ledger = &r.workers.ledger;
+    assert_eq!((ledger.reserved(), ledger.admissions(), ledger.charged(Owner::Samples)), (0, (0, 0), 0));
+}
+
+// Break it catches (draw-pipeline plan, step 3b, `whole_path_fits`, ten armed and one read, with arming ahead): the
+// successor armed ahead while the batch just read still holds its nine empty places, so its target and deadlines are
+// frozen behind work that will never come (a five-record successor at 100 us a record aimed at step 12, not 11).
+#[test]
+fn a_successor_armed_ahead_sees_the_places_the_seal_gave_back() {
+    let mut r = Run::with_period(10, 32_000_000_000_000);
+    let c: &'static pipe::Counters = Box::leak(Box::default());
+    r.l.batch.counters = c;
+    r.workers.fund.store(true, Relaxed);
+    r.workers.ledger.declare(Owner::Samples, 2);
+    // the first batch after the settings (left out by the board's own rule), its successor armed ahead with ten
+    r.l.pass();
+    r.u.borrow_mut().trace.clear();
+    r.l.pass();
+    assert_eq!(arms(&r.u).0, vec![1], "one of ten read");
+    assert_eq!(r.workers.records.lock().unwrap()[1].members(), Some((0..1, 10)));
+    // the next successor asked with the one member still reserved (it is not fed yet), not the ten places
+    let (sources, before) = (r.workers.sources.lock().unwrap().clone(), r.workers.before.lock().unwrap().clone());
+    assert_eq!((sources.len(), sources[2].0, before[2]), (3, true, 1), "{:?}", before);
+}
+
+// Break it catches: a batch granted ten that read two records, both off the trigger point (the flat signal never
+// crosses the level), fed to the workers with nothing in their range: its reservation lent with it instead of given
+// back unused, its places kept reserved, or its records counted otherwise than as filtered.
+#[test]
+fn two_read_off_the_trigger_point_give_their_reservation_back_unfed() {
+    // a trigger every 20 ms: the fill (25 ms after the first) ends with two of the ten places filled
+    let mut r = Run::with_period(10, 20_000_000_000_000);
+    plan::force_prearm(Some(false));
+    let c: &'static pipe::Counters = Box::leak(Box::default());
+    r.l.batch.counters = c;
+    r.workers.fund.store(true, Relaxed);
+    r.workers.ledger.declare(Owner::Samples, 2);
+    for _ in 0..3 {
+        r.l.pass();
+    }
+    assert_eq!(r.l.batch.fresh.as_ref().map(|f| (f.0.frames, f.2)), Some((10, 2)), "ten armed, two read");
+    let records = r.workers.records.lock().unwrap().clone();
+    assert_eq!(records.last().and_then(|r| r.members()), Some((0..2, 10)), "sealed: two members of ten places");
+    assert!(r.workers.fed.lock().unwrap().is_empty(), "never fed");
+    let filtered = c.by_cause().0[pipe::Cause::Filtered as usize];
+    assert_eq!((filtered, c.read().0), (c.read().2, filtered), "every record read filtered: {:?}", c.by_cause());
+    let ledger = &r.workers.ledger;
+    assert_eq!((ledger.reserved(), ledger.admissions(), ledger.charged(Owner::Samples)), (0, (0, 0), 0));
+}
+
+// Break it catches (draw-pipeline plan, step 3c: the queue route is gone): a short batch the workers take (two frames
+// of 1 M points) armed without their funded admission, so that its read can find no buffer to swap in and its records
+// would go to the screen's queue or be left out; or armed with fewer frames than planned (a short batch keeps its
+// count, `plan::admitted`, as the workers' ceiling never grants it less: `ledger::ceiling`).
+#[test]
+fn a_short_batch_the_workers_take_is_funded_and_keeps_its_count() {
+    let one_m = crate::model::mdepths().iter().position(|d| d.1 == 1_000_000).unwrap();
+    let mut r = Run::with_model(5, 1_000_000_000, |m| m.mdepth = one_m);
+    plan::force_prearm(Some(false));
+    r.workers.fund.store(true, Relaxed);
+    r.workers.ledger.declare(Owner::Samples, 2);
+    for _ in 0..3 {
+        r.u.borrow_mut().trace.clear();
+        r.l.pass();
+        assert_eq!(arms(&r.u).0, vec![2], "armed as planned");
+    }
+    let caps = r.workers.caps.lock().unwrap().clone();
+    assert_eq!(caps, vec![2; 3], "each fresh arm admitted");
+    assert_eq!((plan::admitted(2, 1), plan::admitted(4, 0)), (2, 4), "a short batch keeps its count");
+    let records = r.workers.records.lock().unwrap().clone();
+    assert!(records.len() == 3 && records.iter().all(|r| r.members() == Some((0..2, 2))), "funded, sealed");
+    let ledger = &r.workers.ledger;
+    assert_eq!((ledger.reserved(), ledger.charged(Owner::Samples)), (0, 0), "every admission back");
+}
+
+// Break it catches (ADR 0088 decision 1; draw-pipeline plan, step 3c, the planned fill): the fill wait of a batch
+// whose step needs its source soon kept the fixed 25 ms (`plan::FILL_MS`) after the first record, so a batch with a
+// trigger every 5 ms was read with six records, its source past its deadline; or a batch without a target waited less
+// than the rule. Ten granted, arming ahead off: the rule reads six, a source due 10 ms after the first record reads
+// three, one already due reads the first alone.
+#[test]
+fn the_fill_ends_when_the_batch_s_source_is_due() {
+    let read = |left_after_first: Option<u64>| {
+        let mut r = Run::with_period(10, 5_000_000_000_000);
+        plan::force_prearm(Some(false));
+        r.workers.fund.store(true, Relaxed);
+        r.workers.ledger.declare(Owner::Samples, 2);
+        // the first batch after the settings, left out by the board's own rule; the second is planned
+        r.l.pass();
+        let p = r.l.config.current.clone().expect("configured").1;
+        r.workers.source_left.store(left_after_first.map_or(0, |l| plan::record_ns(&p) + l), Relaxed);
+        r.l.pass();
+        r.l.batch.fresh.as_ref().map(|f| (f.0.frames, f.2)).expect("read")
+    };
+    assert_eq!(read(None), (10, 6), "the rule: 25 ms after the first record");
+    assert_eq!(read(Some(10_000_000)), (10, 3), "due 10 ms after the first record");
+    assert_eq!(read(Some(0)), (10, 1), "due with the first record");
+}
+
+#[test]
+fn the_planned_fill_is_never_longer_than_the_rule() {
+    let p = |tdiv_s: f64| oos_hal::dho::hz::prep(3, (tdiv_s * 1e15) as i128, 100_000, 0);
+    let fast = p(1e-6);
+    let rec = plan::record_ns(&fast);
+    assert_eq!(plan::planned_fill_ms(&fast, None), plan::FILL_MS, "no target: the rule");
+    assert_eq!(plan::planned_fill_ms(&fast, Some(rec + 1_000_000_000)), plan::FILL_MS, "far due: the rule");
+    assert_eq!(plan::planned_fill_ms(&fast, Some(rec + 7_500_000)), 7, "what is left after the first record");
+    assert_eq!(plan::planned_fill_ms(&fast, Some(rec / 2)), 0, "due before the first record is complete");
+    // a record as long as the fill has none, whatever is left
+    assert_eq!(plan::planned_fill_ms(&p(5e-3), Some(1_000_000_000)), 0);
 }

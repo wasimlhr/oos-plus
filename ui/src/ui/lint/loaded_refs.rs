@@ -179,6 +179,7 @@ fn a_loaded_ref_feeds_the_analysers_at_the_files_interval() {
         la: None,
         pairs: false,
         peak: false,
+        point_sampled: false,
         input: Default::default(),
     });
     let rec = u.last[0].as_ref().unwrap();
@@ -306,6 +307,7 @@ fn a_loaded_ref_feeds_the_analysers_at_the_files_interval() {
                 la: None,
                 pairs: false,
                 peak: false,
+                point_sampled: false,
                 input: Default::default(),
             }),
             &[WaveId::Ref(0), WaveId::Ref(1)],

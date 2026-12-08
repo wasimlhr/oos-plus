@@ -185,7 +185,7 @@ fn sine_pairs_record(pairs: bool) -> Record {
         let (lo,hi)=(mid-span..mid+span).map(x).fold((f32::MAX,f32::MIN),|(l,h),y|(l.min(y),h.max(y)));
         [hi,lo]
     }).collect();
-    Record{ input: Default::default(),t0:-1.0,dt:span as f64*dt/2.0,ch:[v,Vec::new(),Vec::new(),Vec::new()],triggered:true,partial:false,raw:None,la:None,pairs,peak:false}
+    Record{ input: Default::default(),t0:-1.0,dt:span as f64*dt/2.0,ch:[v,Vec::new(),Vec::new(),Vec::new()],triggered:true,partial:false,raw:None,la:None,pairs,peak:false,point_sampled:false}
 }
 
 // Break it catches: a channel of min/max pairs (roll, scan, compressed deep records) measured in time on the pairs

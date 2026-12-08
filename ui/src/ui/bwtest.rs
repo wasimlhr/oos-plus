@@ -3,12 +3,22 @@
 
 //! Bandwidth test page (Analysers > Bandwidth, docs/bandwidth-test.md): the front end's step response from a fast
 //! square wave (pulse generator) on one channel. The record is folded over the signal period (equivalent time, also
-//! above Nyquist with a frequency hint), then `oos_dsp::bandwidth::step_response` gives the 10-90 % rise time, the
-//! overshoot and |H(f)| with its -3 dB point. Left: the edge, right: the magnitude response. Updated twice a second.
+//! above Nyquist with a frequency hint), then `oos_dsp::bandwidth::measure` gives the 10-90 % rise time, the
+//! overshoot and |H(f)| with its -3 dB point. In oos-plus `measure_gated` (the same with the fork's gates): a fold
+//! without exactly one rising edge per period, or with an edge under three picture steps, gives no numbers, and the
+//! page says what to change. Left: the edge, right: the magnitude response. Updated at most twice a
+//! second. The record is measured on the `bandwidth` thread, through the cancellable entry point, for the page and for
+//! `:BANDwidth:ITEM?` (bwtest_fold.rs); the newest record goes out when the thread is free, also when no record
+//! follows (STOP, end of Single), and the page shows the last result, marked `updating` while a newer record's fold is
+//! out or waits.
 
 use super::menu_text::on_off;
 use super::*;
 use oos_dsp::bandwidth;
+
+#[path = "bwtest_fold.rs"]
+mod fold;
+pub(in crate::ui) use fold::{Background, Key};
 
 /// Frequency hints: 0 = Auto (the signal is below Nyquist, its tone is taken as it is).
 pub(super) const HINTS: [f64; 16] =
@@ -16,59 +26,41 @@ pub(super) const HINTS: [f64; 16] =
 /// Bins per period of the folded picture.
 pub(super) const BINS: [usize; 5] = [250, 500, 1000, 2000, 5000];
 
-/// A fold of a periodic record and its step response (`Ui::bw_fit`).
-pub(crate) struct BwFit {
-    pub f: f64,
-    pub step: f64,
-    pub r: bandwidth::StepResponse,
-}
-
-/// Why a record gives no step response.
-pub(crate) enum BwFail {
-    NoTone,
-    /// the signal's frequency, when the samples fall on a few phases only
-    Locked(f64),
-    Short(usize, usize),
-    Edges(f64, usize),
-    Sharp(f64, f64),
-    NoEdge,
-}
-
-impl BwFail {
-    /// The two lines the page shows: what is wrong, what to change.
-    fn message(&self, c: usize) -> String {
-        let ch = c + 1;
-        match *self {
-            BwFail::NoTone => format!(
-                "CH{ch}: no periodic edge found
+/// oos-plus: the two lines the page shows for a fold without numbers (`bandwidth::measure_gated`): what is wrong, what
+/// to change.
+pub(super) fn fail_message(fail: bandwidth::Fail, c: usize) -> String {
+    use bandwidth::Fail as BwFail;
+    let ch = c + 1;
+    match fail {
+        BwFail::NoTone => format!(
+            "CH{ch}: no periodic edge found
 Feed a fast square wave from a pulse generator"
-            ),
-            BwFail::Locked(f) => format!(
-                "CH{ch}: {} is locked to the sample clock
+        ),
+        BwFail::Locked(f) => format!(
+            "CH{ch}: {} is locked to the sample clock
 Detune the generator by a few kHz",
-                si(f, "Hz")
-            ),
-            BwFail::Short(n, bins) => format!(
-                "CH{ch}: {} points for {bins} bins per period
+            si(f, "Hz")
+        ),
+        BwFail::Short(n, bins) => format!(
+            "CH{ch}: {} points for {bins} bins per period
 Lower Bins / period or use a longer record",
-                fmt_count(n as f64)
-            ),
-            BwFail::Edges(f, n) => format!(
-                "CH{ch}: folding at {} gives {n} edges per period, not one
+            fmt_count(n as f64)
+        ),
+        BwFail::Edges(f, n) => format!(
+            "CH{ch}: folding at {} gives {n} edges per period, not one
 Set Signal freq to the generator frequency",
-                si(f, "Hz")
-            ),
-            BwFail::Sharp(rise, step) => format!(
-                "CH{ch}: edge of {} is under 3 picture steps ({})
+            si(f, "Hz")
+        ),
+        BwFail::Sharp(rise, step) => format!(
+            "CH{ch}: edge of {} is under 3 picture steps ({})
 Raise Bins / period or check Signal freq",
-                si(rise, "s"),
-                si(step, "s")
-            ),
-            BwFail::NoEdge => format!(
-                "CH{ch}: no clean rising edge in the fold
+            si(rise, "s"),
+            si(step, "s")
+        ),
+        BwFail::NoEdge => format!(
+            "CH{ch}: no clean rising edge in the fold
 Check Signal freq"
-            ),
-        }
+        ),
     }
 }
 
@@ -139,119 +131,35 @@ impl Ui {
             }
             _ => return false,
         }
-        self.azr.bw = None;
-        self.azr.bw_done = false;
+        self.bw_settings_changed();
         true
     }
 
-    /// The samples the test folds for channel `c`, borrowed from the record: the whole hardware frame when there is
-    /// one (the longer, the finer the folding), else the samples the measurements take.
+    /// Where the samples the test folds for channel `c` lie in the record's hardware frame (first, end): the whole frame
+    /// when there is one (the longer, the finer the folding), else the window the measurements take; None for the
+    /// screen record.
+    fn bw_range(&self, rec: &Record, c: usize) -> Option<(usize, usize)> {
+        let r = rec.raw.as_ref()?;
+        if !r.frame.ch[c].is_empty() && r.frame.dt > 0.0 {
+            return Some((0, r.frame.ch[c].len()));
+        }
+        self.meas_frame(rec, c).map(|(_, i0, i1)| (i0, i1))
+    }
+
+    /// The samples the test folds for channel `c`, borrowed from the record (`bw_range`).
     pub(super) fn bw_wave<'a>(&self, rec: &'a Record, c: usize) -> (&'a [f32], f64) {
-        match &rec.raw {
-            Some(r) if !r.frame.ch[c].is_empty() && r.frame.dt > 0.0 => (&r.frame.ch[c], r.frame.dt),
-            _ => self.meas_slice(rec, c),
+        match (self.bw_range(rec, c), &rec.raw) {
+            (Some((i0, i1)), Some(r)) => (&r.frame.ch[c][i0..i1], r.frame.dt),
+            _ => (&rec.ch[c], rec.dt),
         }
     }
 
-    /// Per record (analyzer_update), at most twice a second: fold the whole record of the source, step response.
-    /// A fold that does not show exactly one edge per period, or an edge sharper than the picture can resolve, is
-    /// reported as such instead of numbers: those come from a wrong period, not from the front end.
-    pub(super) fn bw_update(&mut self, rec: &Record) {
-        let frame = Self::bw_frame_of(rec);
-        // a live record is a new frame every time: only a stopped one, which is the same until the next RUN, may
-        // bypass the throttle by being another frame
-        let new_frame = self.m.run == RunState::Stop && frame != self.azr.bw_frame;
-        if self.now - self.azr.bw_t < 0.5 && self.azr.bw.is_some() && !new_frame {
-            return;
-        }
-        (self.azr.bw_t, self.azr.bw_frame) = (self.now, frame);
-        let c = self.m.bw_src.min(NCH - 1);
-        let (v, dt) = self.bw_wave(rec, c);
-        self.azr.bw = None;
-        self.azr.bw_done = true;
-        if v.len() < 1000 {
-            self.azr.bw_info = format!("CH{}: record too short ({} points)\nUse a longer record", c + 1, v.len());
-            return;
-        }
-        match Self::bw_fit(v, dt, self.m.bw_hint, self.m.bw_bins) {
-            Ok(fit) => {
-                self.azr.bw_info = format!(
-                    "{} at {}, {} points, picture step {}",
-                    si(fit.f, "Hz"),
-                    si_short(1.0 / dt, "Sa/s"),
-                    fmt_count(v.len() as f64),
-                    si(fit.step, "s")
-                );
-                self.azr.bw = Some(fit.r);
-            }
-            Err(why) => self.azr.bw_info = why.message(c),
-        }
-    }
-
-    /// The address of the hardware frame of `rec`: what the page folded, or 0 for a record of the screen alone.
-    fn bw_frame_of(rec: &Record) -> usize {
-        rec.raw.as_ref().map_or(0, |r| std::sync::Arc::as_ptr(&r.frame) as *const () as usize)
-    }
-
-    /// The record shown is another hardware frame than the one the page folded: a STOP gave the whole native record
-    /// where the page had a live one. Then the page is not finished, whatever the time since its last fold.
-    pub(crate) fn bw_stale(&self) -> bool {
-        self.m.view == AView::Step
-            && self.m.run == RunState::Stop
-            && self.last[0].as_ref().is_some_and(|r| Self::bw_frame_of(r) != self.azr.bw_frame)
-    }
-
-    /// The page's result is the answer for the record shown now: it finished, nothing was cleared or selected from the
-    /// history since, the analyser is in front (a tab behind another one is not updated), and the record shown is
-    /// the folded one.
-    pub(crate) fn bw_current(&self) -> bool {
-        self.m.view == AView::Step
-            && self.azr.bw_done
-            && self.last[0].is_some()
-            && self.history.pos.is_none()
-            && !self.analyser_tabbed_out()
-            && !self.bw_stale()
-    }
-
-    /// The whole stopped record was just installed as the record shown (`stop_replay`): the page folds it now, whatever
-    /// the time of its last live fold. The per-frame check below alone did not fold it on the unit (2026-12-01: 9.46k
-    /// points after every STOP), so the page is told where the record comes in.
+    /// The whole stopped record was just installed as the record shown (`stop_replay`): the page takes it as its newest
+    /// now (`bw_update`, which sends it when the worker is free). The per-frame check alone did not fold it on the unit
+    /// (2026-12-01: 9.46k points after every STOP), so the page is told where the record comes in (oos-plus).
     pub(super) fn bw_installed(&mut self) {
         if self.m.view == AView::Step && !self.analyser_tabbed_out() {
-            (self.azr.bw, self.azr.bw_done) = (None, false);
             self.analyzer_update();
-        }
-    }
-
-    /// Per frame while stopped: a record the page has not folded is folded now, at once (not after the 0.5 s of the
-    /// live updates, and whichever way the record came in), so the page and `:BANDwidth:ITEM?` never keep a live one.
-    pub(super) fn bw_refresh_stopped(&mut self) {
-        // an analyser behind another tab stays suspended (`dock_activate` folds it when its tab comes forward)
-        if self.bw_stale() && !self.analyser_tabbed_out() {
-            self.analyzer_update();
-        }
-    }
-
-    /// The fold and step response of `v` with the page's gates, one place for the page and `:BANDwidth:ITEM?`: a fold
-    /// that does not show exactly one edge per period, or an edge sharper than the picture can resolve, gives no
-    /// numbers: those come from a wrong period, not from the front end.
-    pub(crate) fn bw_fit(v: &[f32], dt: f64, hint: f64, bins: usize) -> Result<BwFit, BwFail> {
-        let fs = 1.0 / dt;
-        let fa = bandwidth::tone(v, dt).ok_or(BwFail::NoTone)?;
-        let f = if hint > 0.0 { bandwidth::unalias(fa, fs, hint) } else { fa };
-        let Some((w, step)) = bandwidth::fold(v, dt, 1.0 / f, bins) else {
-            // the record is long enough for the bins, so too few of them were reached: the samples fall on a few
-            // phases of the period, as when the generator runs from the ADC clock
-            return Err(if v.len() >= bins { BwFail::Locked(f) } else { BwFail::Short(v.len(), bins) });
-        };
-        let edges = bandwidth::rising_edges(&w);
-        if edges != 1 {
-            return Err(BwFail::Edges(f, edges));
-        }
-        match bandwidth::step_response(&w, step) {
-            Some(r) if r.rise >= 3.0 * step => Ok(BwFit { f, step, r }),
-            Some(r) => Err(BwFail::Sharp(r.rise, step)),
-            None => Err(BwFail::NoEdge),
         }
     }
 
@@ -260,7 +168,13 @@ impl Ui {
         let f = self.fonts();
         let col = CH_COLORS[self.m.bw_src.min(NCH - 1)];
         let Some(r) = &self.azr.bw else {
-            let msg = if self.azr.bw_info.is_empty() { "Waiting for a record" } else { self.azr.bw_info.as_str() };
+            let msg = if self.azr.bw_bg.busy() {
+                "Folding the record"
+            } else if self.azr.bw_info.is_empty() {
+                "Waiting for a record"
+            } else {
+                self.azr.bw_info.as_str()
+            };
             let lines: Vec<&str> = msg.lines().collect();
             let lh = 26;
             let top = a.y + (a.h - lines.len() as i32 * lh) / 2;
@@ -301,7 +215,12 @@ impl Ui {
             }
             prev = Some((x, y));
         }
-        cv.text(&f.s, l, a.y + 18, "Step response", DIM);
+        let title = "Step response";
+        cv.text(&f.s, l, a.y + 18, title, DIM);
+        // the next fold is out: what is shown is of an earlier record (as the Eye page's caption says it)
+        if self.azr.bw_bg.busy() {
+            cv.text(&f.s, l + f.s.width(title) + 12, a.y + 18, "updating", DIM);
+        }
         // ---- right: |H(f)| in dB on a log axis, 0 .. -20 dB, averaged per pixel column (the raw spectrum of a
         // differentiated edge is noisy far above the corner)
         let db_w = f.s.width("-20 dB") + 6;
@@ -422,6 +341,7 @@ mod tests {
         for _ in 0..40 {
             ui.step(0.05);
         }
+        ui.bw_settle();
         let mut cv = Canvas::new(PANEL_W, PANEL_H);
         ui.render(&mut cv);
         // the demo CH1 is a 1 kHz square: an edge is found, the rise time is positive and finite
@@ -456,70 +376,25 @@ mod tests {
     #[test]
     fn a_signal_locked_to_the_sample_clock_says_so_and_a_detuned_one_folds() {
         let dt = 0.8e-9;
-        let locked = Ui::bw_fit(&soft_square(200_000, 125.0, 6.0), dt, 0.0, 2000);
-        match locked {
-            Err(BwFail::Locked(f)) => assert!((f - 10e6).abs() < 1e3, "{f}"),
-            Err(_) => panic!("another failure"),
+        let fit = |v: &[f32]| bandwidth::measure_gated(v, dt, 0.0, 2000, || false).unwrap();
+        match fit(&soft_square(200_000, 125.0, 6.0)) {
+            Err(bandwidth::Fail::Locked(f)) => assert!((f - 10e6).abs() < 1e3, "{f}"),
+            Err(e) => panic!("another failure: {e:?}"),
             Ok(_) => panic!("a fold of 125 phases is not a picture of 2000 bins"),
         }
-        let msg = BwFail::Locked(10e6).message(0);
+        let msg = fail_message(bandwidth::Fail::Locked(10e6), 0);
         assert!(msg.contains("CH1") && msg.contains("locked to the sample clock") && msg.contains("Detune"), "{msg}");
-        let fit = Ui::bw_fit(&soft_square(200_000, 123.4567, 6.0), dt, 0.0, 2000).ok().expect("a detuned fold");
-        assert!(fit.r.rise > 0.0 && (fit.f - 1.0 / (123.4567 * dt)).abs() < 2e3, "{} {}", fit.f, fit.r.rise);
-    }
-
-    /// The query takes the page's answer while the page is finished and folds the record itself while it is not (a
-    /// change of a setting, a STOP not yet analysed), so it never reads the result of the record before.
-    #[test]
-    fn the_query_reads_the_page_only_while_it_is_finished() {
-        let mut ui = crate::ui::testkit::demo_ui();
-        ui.activate(Item::Open(MenuId::BwTest));
-        ui.adjust(Item::BwOn, 1);
-        for _ in 0..40 {
-            ui.step(0.05);
-        }
-        assert!(ui.azr.bw_done && ui.azr.bw.is_some(), "{}", ui.azr.bw_info);
-        let page = ui.fact_bandwidth("RISE", &[]).unwrap();
-        assert_eq!(page, ui.azr.bw.as_ref().unwrap().rise, "the page's answer");
-        ui.adjust(Item::BwBins, -1);
-        assert!(!ui.azr.bw_done && ui.azr.bw.is_none(), "a setting invalidates the page");
-        let own = ui.fact_bandwidth("RISE", &[]).unwrap();
-        assert!(own > 0.0 && own.is_finite(), "folded from the record: {own}");
-        // a record of another frame than the folded one (the whole record of a STOP), arriving within 0.5 s of the
-        // last fold: the page is not finished, the query folds the record shown, the next frame folds it for the page
-        for _ in 0..4 {
-            ui.step(0.05);
-        }
-        (ui.azr.bw_frame, ui.azr.bw_t) = (1, ui.now);
-        assert!(!ui.bw_stale(), "running, every record is a new frame: the page's throttle stands");
-        ui.m.run = RunState::Stop;
-        assert!(ui.bw_stale(), "the record shown is not the one folded");
-        assert!(ui.fact_bandwidth("RISE", &[]).unwrap() > 0.0, "the query folds it, not the page's live result");
-        ui.bw_refresh_stopped();
-        assert!(!ui.bw_stale() && ui.azr.bw_done && ui.azr.bw.is_some(), "folded at once, inside the throttle");
-        // the record comes in: folded at once too, where the page was told of it, inside the throttle
-        (ui.azr.bw_frame, ui.azr.bw_t) = (1, ui.now);
-        ui.bw_installed();
-        assert!(!ui.bw_stale() && ui.azr.bw_done && ui.azr.bw.is_some(), "told of the record: folded");
-        // the page's answer is for the record shown now only: not after a record of the history is selected, not when
-        // the display was cleared
-        assert!(ui.bw_current());
-        ui.history.pos = Some(0);
-        assert!(!ui.bw_current(), "a history record is not the one the page folded");
-        ui.history.pos = None;
-        let kept = ui.last[0].take();
-        assert!(!ui.bw_current(), "no record, no answer");
-        ui.last[0] = kept;
-        (ui.azr.bw, ui.azr.bw_done) = (None, true); // finished without numbers
-        assert!(ui.fact_bandwidth("RISE", &[]).unwrap().is_nan(), "no numbers on the page, none from the query");
+        let m = fit(&soft_square(200_000, 123.4567, 6.0)).expect("a detuned fold");
+        let f = m.frequency_hz;
+        assert!(m.response.rise > 0.0 && (f - 1.0 / (123.4567 * dt)).abs() < 2e3, "{} {}", f, m.response.rise);
     }
 
     /// A square wave of `n` points, period `period` points, edges about two points wide.
-    fn square(n: usize, period: f64) -> Vec<f32> {
+    pub(super) fn square(n: usize, period: f64) -> Vec<f32> {
         (0..n).map(|k| (4.0 * (std::f64::consts::TAU * k as f64 / period).sin()).tanh() as f32).collect()
     }
 
-    fn record(screen: Vec<f32>, dt: f64, frame: Option<(Vec<f32>, f64)>) -> Record {
+    pub(super) fn record(screen: Vec<f32>, dt: f64, frame: Option<(Vec<f32>, f64)>) -> Record {
         Record {
             t0: 0.0,
             dt,
@@ -540,6 +415,7 @@ mod tests {
             }),
             pairs: false,
             peak: false,
+            point_sampled: false,
             input: Default::default(),
         }
     }
@@ -548,10 +424,12 @@ mod tests {
     /// its info line, RISE, BW and OVER of CH1 and of R1. The numbers as bits.
     fn observe(ui: &mut Ui, rec: Option<Record>) -> (Option<[u64; 5]>, String, [u64; 3], [u64; 3]) {
         let facts = |ui: &Ui, id| ["RISE", "BW", "OVER"].map(|k| ui.fact_bandwidth(k, &[id]).unwrap().to_bits());
-        ui.azr.bw = None;
+        // each input on its own, as after a setting of the page (no cadence from the last one)
+        ui.bw_settings_changed();
         ui.azr.bw_info.clear();
         if let Some(rec) = &rec {
             ui.bw_update(rec);
+            ui.bw_settle();
         }
         let page = ui.azr.bw.as_ref().map(|r| {
             let f3db = r.f3db.unwrap_or(f64::NAN);

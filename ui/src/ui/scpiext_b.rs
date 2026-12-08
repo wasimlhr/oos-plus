@@ -407,14 +407,14 @@ impl Ui {
             "BANDwidth:STATe" => return Some(self.sel(Item::BwOn, q, arg)),
             "BANDwidth:SOURce" => {
                 if q { return Some(t(format!("CHAN{}", self.m.bw_src + 1))); }
-                match parse_wave(arg) { Some(WaveId::Ch(c)) if c < n_ch() => { self.m.bw_src = c; self.azr.bw = None; self.azr.bw_done = false; DONE } _ => Err(bad(arg)) }
+                match parse_wave(arg) { Some(WaveId::Ch(c)) if c < n_ch() => { self.m.bw_src = c; self.bw_settings_changed(); DONE } _ => Err(bad(arg)) }
             }
             "BANDwidth:FREQuency" => {
                 if q { return Some(t(en(self.m.bw_hint))); }
                 let Some(v) = num(arg).filter(|v| *v >= 0.0) else { return Some(Err(bad(arg))) };
                 let i = bwtest::HINTS.iter().enumerate().min_by(|a, b| (a.1 - v as f64).abs().total_cmp(&(b.1 - v as f64).abs())).map_or(0, |x| x.0);
                 self.m.bw_hint = bwtest::HINTS[i];
-                self.azr.bw = None; self.azr.bw_done = false;
+                self.bw_settings_changed();
                 DONE
             }
             "BANDwidth:BINS" => {
@@ -422,7 +422,7 @@ impl Ui {
                 let Some(v) = num(arg).filter(|v| *v >= 1.0) else { return Some(Err(bad(arg))) };
                 let i = bwtest::BINS.iter().enumerate().min_by(|a, b| (*a.1 as f32 - v).abs().total_cmp(&(*b.1 as f32 - v).abs())).map_or(0, |x| x.0);
                 self.m.bw_bins = bwtest::BINS[i];
-                self.azr.bw = None; self.azr.bw_done = false;
+                self.bw_settings_changed();
                 DONE
             }
             // ---- data logger

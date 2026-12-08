@@ -59,7 +59,27 @@ pub fn volt(x: u16, s: Scale) -> f32 {
 /// batch is any range of samples; `out` keeps its room from one call to the next.
 pub fn lane_volts_into(bytes: &[u8], lane: Lane, r: Range<usize>, s: Scale, out: &mut Vec<f32>) {
     out.clear();
-    out.extend(r.map(|i| volt(lane.code(bytes, i), s)));
+    out.reserve(r.len());
+    // the group size as a constant keeps the loop over whole groups vectorised
+    match (lane.stride, lane.word < lane.stride) {
+        (1, true) => lane_groups::<2>(bytes, lane, r, s, out),
+        (2, true) => lane_groups::<4>(bytes, lane, r, s, out),
+        (4, true) => lane_groups::<8>(bytes, lane, r, s, out),
+        _ => out.extend(r.map(|i| volt(lane.code(bytes, i), s))),
+    }
+}
+
+/// `lane_volts_into` with groups of `G` bytes (`lane.stride` words): the samples in whole groups in one pass, then the
+/// one a short last group holds.
+fn lane_groups<const G: usize>(bytes: &[u8], lane: Lane, r: Range<usize>, s: Scale, out: &mut Vec<f32>) {
+    let j = 2 * lane.word;
+    let (groups, _) = bytes.get(r.start * G..).unwrap_or_default().as_chunks::<G>();
+    let whole = groups.len().min(r.len());
+    out.resize(whole, 0.0);
+    for (d, g) in out.iter_mut().zip(&groups[..whole]) {
+        *d = volt(u16::from_le_bytes([g[j], g[j + 1]]), s);
+    }
+    out.extend((r.start + whole..r.end).map(|i| volt(lane.code(bytes, i), s)));
 }
 
 /// The answer of `refine_lane`.
@@ -76,7 +96,8 @@ pub struct Refined {
 /// The trigger refinement of a dense record from the codes of its trigger source: the answer of
 /// `edges::near::edge_smooth_near` (every time accepted) on the `n` decoded samples, bit for bit, while only the near
 /// window around `pre` (`edges::near::near_window`) is decoded. All `n` samples are decoded and searched only where the
-/// near search cannot decide; a `span` within the near window (AC and LF-reject coupling) is always answered from it.
+/// near search cannot decide; a `span` within the near window and a bounded one (`EdgeSeek::near`: AC and LF-reject
+/// coupling, whatever the smoothing) are always answered from it.
 ///
 /// `decode(r, v)` puts the volts of samples `r` into `v` (cleared first): `lane_volts_into` is the reference, a
 /// board's own decode gives the same volts. `v` is the scratch the samples are decoded into.
@@ -87,7 +108,7 @@ pub fn refine_lane(
     seek: EdgeSeek,
     v: &mut Vec<f32>,
 ) -> Refined {
-    let (a, b) = near_window(pre, n, seek.l);
+    let (a, b) = near_window(pre, n, seek);
     decode(a..b, v);
     if let Some((edge, any)) = edge_near_window(v, a, n, pre, seek, |_| true) {
         return Refined { edge, any, wide: false };

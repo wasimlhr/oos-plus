@@ -303,14 +303,14 @@ fn settle(p: &Pipe) {
     }
 }
 
-/// Sets wait in the mailbox: the full one or parked ones.
+/// Sets wait in the mailbox: the one for the screen, or the staged maps of a batch not whole yet.
 fn pending(p: &Pipe) -> bool {
     let mb = p.mail.lock().unwrap();
-    mb.full.is_some() || mb.parked.iter().any(Option::is_some)
+    mb.full.is_some() || mb.staged.iter().any(|s| s.1.is_some())
 }
 
-/// Merges until the mailbox is empty, as the screens after a run do: the full set, then the parked ones, one a
-/// merge. Returns the sums and the pixels each merge added.
+/// Merges until the mailbox is empty, as the screens after a run do, one set a merge. Returns the sums and the pixels
+/// each merge added.
 fn merge_all(
     p: &Pipe,
     ph: &mut Phosphor,
@@ -391,10 +391,8 @@ fn batch_picture_equals_each_frame_drawn() {
         let what = format!("{} s/div, {} workers, helper {}", tdiv, workers, helper);
         assert_eq!((n.frames, n.triggered), (41, trig), "{}", what);
         assert!(clear == Renew::Keep && trig > 30 && trig < 41, "{}: {} triggered", what, trig);
-        // minimum persistence: the first set swapped in, nothing added on the UI's thread; a parked set after it
-        // is added (the blocks with counts of one map a channel on)
-        assert_eq!(px[0], 0, "{}", what);
-        assert!(px[1..].iter().all(|&x| x > 0 && x <= (w * h * (1 + two as usize)) as u64), "{}: {:?}", what, px);
+        // minimum persistence: both batches whole, published together and swapped in, nothing added on the UI's thread
+        assert_eq!(px, [0], "{}", what);
         assert_eq!(edges, wedges, "{}", what);
         assert!((off.0 - woff.0).abs() <= 1e-9 * woff.0.abs().max(1.0) && off.1 == woff.1);
         for c in 0..NCH {
@@ -803,11 +801,12 @@ fn the_buffer_comes_back_with_the_last_frame_drawn() {
     drop(b);
 }
 
-// Break it catches (unit 2026-11-18, more frames dropped at 4 channels): the drawers folding their maps into the
-// mailbox after every batch (folds a screen that grow with the batches: worker time and memory traffic on the
-// small cores taken from drawing), or frames lost while they park their maps between screens.
+// Break it catches (unit 2026-11-18, more frames dropped at 4 channels; draw-pipeline plan, step 3c): a drawer folding
+// its maps into the mailbox after every claim instead of once a batch (worker time and memory traffic on the small
+// cores taken from drawing), a batch folded into the screen's set more than once, or frames lost while the batches are
+// staged. Each batch: at most one fold a drawer that drew it (into what the others staged, then into the screen's set).
 #[test]
-fn the_drawers_fold_once_a_screen() {
+fn the_drawers_fold_a_batch_once_each() {
     let (w, h) = (970, 448);
     let m = model(1e-6, false, false);
     let (bytes, fb, s, p) = batch(40, 12_512, false);
@@ -831,8 +830,8 @@ fn the_drawers_fold_once_a_screen() {
     let folds = pipe.mail.lock().unwrap().folds;
     frames += merge_all(&pipe, &mut ph, &mut Renew::Clear, &mut [0; 4], &mut (0.0, 0.0)).0.frames;
     assert_eq!((frames, c.read()), (40 * per * screens, (0, 0, 0)));
-    // each of the 5 drawers hands its maps on once a screen at most, the first into the empty mailbox
-    assert!(folds <= 4 * screens, "{} folds in {} screens of {} batches", folds, screens, per);
+    // 40 frames are ten claims: the 5 drawers fold once each at most, the first into an empty slot
+    assert!(folds <= 4 * per * screens + per * screens, "{} folds of {} batches", folds, per * screens);
 }
 
 // Break it catches (unit 2026-11-18, 9-14 % fewer frames at 4 channels): a fold or a clear that goes over the whole
@@ -1067,78 +1066,6 @@ fn a_frame_triggered_on_the_other_slope_is_not_drawn() {
     assert!(m.trig_mode == TrigMode::Auto && ph.map[0].iter().any(|&x| x > 0), "Auto: left out");
 }
 
-// Break it catches (AC and LF-reject trigger coupling): a frame moved to a level crossing far from the hardware
-// trigger point (the trace jumps), the codes path refused or another picture from it, a crossing in the near window
-// not taken; a frame of the other slope (#581) drawn; DC and HF reject no longer searching up to half a screen.
-#[test]
-fn a_filtered_trigger_path_stays_near_the_hardware_point() {
-    let (w, h) = (970, 448);
-    // a ripple of 2000 samples a period, rising through its middle at the hardware point (sample 50,000), on -0.5 V,
-    // and a step to +1 V at sample 70,000: the frame mean puts the software level at about -0.05 V, which the ripple of
-    // 0.3 V does not reach and the step crosses 20,000 samples (2 div) from the hardware point; at 0.6 V it crosses
-    // about 270 samples after it (within the near window)
-    let ripple = |a: f64| {
-        move |_k: usize, _c: usize, i: usize| {
-            let r = a * ((i as f64 - 50_000.0) / 2000.0 * std::f64::consts::TAU).sin();
-            if i < 70_000 {
-                r - 0.5
-            } else {
-                1.0
-            }
-        }
-    };
-    let draw = |m: &Model, sig: &dyn Fn(usize, usize, usize) -> f64| {
-        let (bytes, fb, s, p) = frames_of(1, 100_000, 1, sig);
-        let f = crate::board::dho::hw::decode(&bytes, &s, &p, 0);
-        assert_eq!(f.pre, 50_000);
-        let (mut a, mut b) = (Phosphor::new(w, h), Phosphor::new(w, h));
-        let (mut sa, mut sb) = (([0u64; 4], (0.0, 0.0)), ([0u64; 4], (0.0, 0.0)));
-        let ta = draw_frame(&mut a, m, &f, Some(Stats { edges: &mut sa.0, off: &mut sa.1 }));
-        let mut g = Frame::default();
-        let lay = crate::board::dho::hw::codes_into(&bytes[..fb], &s, &p, 0, &mut g).expect("raw frame");
-        let tb = draw_frame_codes(&mut b, m, &g, &bytes[..fb], &lay, Some(Stats { edges: &mut sb.0, off: &mut sb.1 }));
-        let coup = m.trig_coupling();
-        assert!(tb == Some(ta) && a.map[0] == b.map[0] && sa == sb, "{:?}: the codes path differs or refused", coup);
-        (ta, a, sa)
-    };
-    // a falling step at the hardware point (1.2 V to -1 V), rising to +1 V at sample 70,000 (software level about
-    // 0.7 V): only the other slope near the hardware point, the set one 2 div away
-    let fall = |_k: usize, _c: usize, i: usize| match i {
-        0..50_000 => 1.2,
-        50_000..70_000 => -1.0,
-        _ => 1.0,
-    };
-    // falling through the frame mean at the hardware point only: no rising edge within half a screen (#581)
-    let other =
-        |_k: usize, _c: usize, i: usize| -0.6 * ((i as f64 - 50_000.0) / 100_000.0 * std::f64::consts::PI).sin();
-    let mut m = model(1e-5, false, false);
-    m.trig_mode = TrigMode::Normal;
-    // where a frame lies with its trace at the hardware point: a level no sample reaches
-    let at_pre = |sig: &dyn Fn(usize, usize, usize) -> f64| draw(&Model { trig_level: 5.0, ..m.clone() }, sig).1;
-    let (ripple_at_pre, fall_at_pre) = (at_pre(&ripple(0.3)), at_pre(&fall));
-    for coup in [TrigCoup::Ac, TrigCoup::LfReject] {
-        m.trig_coup = coup;
-        let wide = WIDE.with(|n| n.get());
-        let (t, ph, (edges, off)) = draw(&m, &ripple(0.3));
-        assert!(t && edges == [0, 0, 0, 1] && ph.map[0] == ripple_at_pre.map[0], "{:?}: {:?} {:?}", coup, edges, off);
-        // nothing near the hardware point: the codes path decoded the near window only
-        assert_eq!(WIDE.with(|n| n.get()), wide, "{:?}: wide search", coup);
-        let (t, ph, (edges, off)) = draw(&m, &fall);
-        assert!(t && edges == [0, 0, 0, 1] && ph.map[0] == fall_at_pre.map[0], "{:?}: {:?} {:?}", coup, edges, off);
-        let (t, ph, (edges, off)) = draw(&m, &ripple(0.6));
-        assert!(t && edges == [0, 0, 1, 0] && (off.1 - 270.0).abs() < 40.0, "{:?}: {:?} off {:?}", coup, edges, off);
-        assert!(ph.map[0] != ripple_at_pre.map[0]);
-        let (t, ph, _) = draw(&m, &other);
-        assert!(!t && ph.map[0].iter().all(|&x| x == 0), "{:?}: the other slope drawn", coup);
-    }
-    // DC and HF reject: the step, 20,000 samples away, is the edge
-    for coup in [TrigCoup::Dc, TrigCoup::HfReject] {
-        m.trig_coup = coup;
-        let (_, _, (edges, off)) = draw(&m, &ripple(0.3));
-        assert!(edges == [0, 0, 1, 0] && (off.1 - 20_000.0).abs() < 100.0, "{:?}: {:?} off {:?}", coup, edges, off);
-    }
-}
-
 // Break it catches: an Average run folded on the workers whose average differs in any bit from folding each frame's
 // screen record (`wave::to_record`): another trigger point, other places or another interpolation of the points,
 // a channel left out, the sparse or the min/max branch of the record not taken.
@@ -1276,13 +1203,11 @@ fn acquired_frames_are_used_left_out_or_in_flight_at_every_cut() {
     let (c, mut g, mut ph) = (fresh(), crate::board::Shared::default(), Phosphor::new(w, h));
     let pipe = Pipe::start(0, false, c);
     pipe.declare_pool(super::TEST_POOL);
-    // a worker run on this thread: the helper has the mailbox's slot 0, the worker slot 1
-    Mail::lock(&pipe.mail).parked.push(None);
     let worker = |b: &Arc<Batch>| {
         let (tx, rx) = sync_channel(1);
         tx.send(b.clone()).unwrap();
         drop(tx);
-        work(1, rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
     };
     let mut hp = Helper::default();
     // the acquisition thread's batch of `n` frames: all but the newest fed, the newest queued
@@ -1434,8 +1359,6 @@ fn the_screens_mode_switches_leave_no_deposit_in_flight() {
     let c = fresh();
     let pipe: &'static Pipe = Box::leak(Box::new(Pipe::start(0, false, c)));
     let _own = own(pipe);
-    // a worker run on this thread: the helper has the mailbox's slot 0, the worker slot 1
-    Mail::lock(&pipe.mail).parked.push(None);
     let (bytes, fb, s, p) = batch(10, 1408, false);
     let shared: crate::board::HwShared = Default::default();
     let mut ui = crate::ui::Ui::new(Source::Hw { shared: shared.clone(), seen: 0 });
@@ -1458,7 +1381,7 @@ fn the_screens_mode_switches_leave_no_deposit_in_flight() {
         tx.send(b.clone()).unwrap();
         drop(tx);
         while pipe.help(hp) {}
-        work(1, rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
     };
     let mut hp = Helper::default();
     step(&mut ui);
@@ -1519,6 +1442,8 @@ fn nothing_stays_in_flight_at_rest_after_stop() {
         let mut g = shared.lock().unwrap();
         (g.hold, g.final_ack) = (true, g.final_req);
     }
+    ui.step(1.0 / 30.0);
+    // the first stopped step: nothing whole to commit (`Ui::commit_stopped`, the batches tested in `barrier`)
     ui.step(1.0 / 30.0);
     // then the batch armed before the STOP ends: its frames drawn and handed on, its newest queued
     let b = pipe.feed_codes(Box::new(Bytes(bytes[..9 * fb].to_vec())), fb, 0, 9, ui.m.hw_stamp, dec(&s, &p), None);
@@ -1689,7 +1614,6 @@ fn retaining(c: &'static Counters) -> (&'static Pipe, crate::board::pipe::StandI
 // it leaves: across a settings change, until the screen takes it, leaves it out or the state goes.
 #[test]
 fn retained_frames_stay_charged_across_a_settings_change_until_taken_or_left_out() {
-    use crate::board::Kept;
     let c = fresh();
     let (pipe, _w) = retaining(c);
     let l = pipe.pool.ledger();
@@ -1699,7 +1623,7 @@ fn retained_frames_stay_charged_across_a_settings_change_until_taken_or_left_out
     // a settings change (`Source::hw_hold`): the frames queued before it are stale, still held and still charged
     g.stamp = 2;
     g.queue.push_back(frame(5, 2));
-    g.replay = Kept::new(frame(6, 2));
+    assert!(g.keep_replay(frame(6, 2)));
     assert_eq!(l.charged(Owner::Retained), 6);
     // the screen takes the current frame, the stale ones before it left out: each charge back as its frame leaves
     let f = g.pop_current(2, c).expect("the current frame");
@@ -1708,7 +1632,7 @@ fn retained_frames_stay_charged_across_a_settings_change_until_taken_or_left_out
     assert_eq!(l.charged(Owner::Retained), 0);
     // taken by the screen's step (`drain_queue`), left out at RUN (`discard_queue`), dropped with the state
     g.queue.extend((7..=10).map(|k| frame(k, 2)));
-    g.replay = Kept::new(frame(11, 2));
+    assert!(g.keep_replay(frame(11, 2)));
     assert_eq!((g.queue.drain(..2).count(), l.charged(Owner::Retained)), (2, 3));
     g.queue.retain(|f| f.seq != 9);
     assert_eq!(l.charged(Owner::Retained), 2);
@@ -1779,7 +1703,7 @@ fn contributions_are_charged_until_merged_taken_or_left_out() {
     let c = fresh();
     let pipe = Pipe::start(0, false, c);
     let l = pipe.pool.ledger().clone();
-    assert_eq!(l.bound(Owner::Contribution), 2 + 2 + Mail::RUNS, "the helper's slot");
+    assert_eq!(l.bound(Owner::Contribution), 3 + 2 + Mail::RUNS, "the helper alone");
     let charged = || l.charged(Owner::Contribution);
     let mut m = model(1e-7, false, false);
     let feed = || pipe.feed_codes(Box::new(Bytes(bytes.clone())), fb, 0, 6, 0, dec(&s, &p), None);
@@ -1803,15 +1727,14 @@ fn contributions_are_charged_until_merged_taken_or_left_out() {
     // the screen leaves the fast path (`Ui::step_live`): the set left out, its charge back
     pipe.discard(true, true);
     assert_eq!((charged(), c.by_cause().0[Cause::ObsoleteView as usize]), (0, 6));
-    // the Average: a worker (`work`, slot 1, on this thread) folds runs, one charge each
-    Mail::lock(&pipe.mail).parked.push(None);
+    // the Average: a worker (`work`, on this thread) folds runs, one charge each
     m.acq = AcqMode::Average;
     pipe.set_view(Some(&m), 970, 448);
     let work_on = || {
         let (tx, rx) = sync_channel(1);
         tx.send(feed()).unwrap();
         drop(tx);
-        work(1, rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
     };
     work_on();
     work_on();
@@ -1852,7 +1775,7 @@ fn the_average_runs_stay_bounded_over_batches_the_screen_does_not_take() {
         let (tx, rx) = sync_channel(1);
         tx.send(pipe.feed_codes(Box::new(Bytes(bytes.clone())), fb, 0, AVG_CLAIM, 0, dec(&s, &p), None)).unwrap();
         drop(tx);
-        work(0, rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
     };
     let no_buffer = || c.by_cause().0[Cause::NoBuffer as usize];
     let over = 3;
@@ -1896,11 +1819,11 @@ fn teardown_waits_for_the_readers_and_reports_every_charge() {
     assert!(Owner::ALL.iter().all(|o| o.blocks_start() == (*o == Owner::Samples)));
 }
 
-// Break it catches (draw-pipeline plan, step 2a): a newest record admitted to be drawn inside its batch without a view,
-// under a view newer than its settings, in the software Average, with a second channel in the view or in the record,
-// or where the workers do not draw it from its codes (sparse, Dots).
+// Break it catches (draw-pipeline plan, steps 2a and 3c): a newest record admitted to be drawn inside its batch without
+// a view, under a view newer than its settings or in the software Average; or one left to the screen's early route in
+// a view the workers draw maps in: a second channel in the view or in the record, a sparse view, Dots.
 #[test]
-fn only_a_dense_channel_one_newest_is_admitted() {
+fn the_newest_is_admitted_in_every_view_the_workers_draw() {
     let (w, h) = (970, 448);
     let record = |two: bool, stamp: u64| {
         let (bytes, fb, s, p) = batch(1, 100_000, two);
@@ -1921,17 +1844,17 @@ fn only_a_dense_channel_one_newest_is_admitted() {
         "settings newer than the view, as the workers take one"
     );
     assert_eq!(pipe.admits_newest(&record(false, 1)), None, "settings the view has left");
-    assert_eq!(pipe.admits_newest(&record(true, 2)), None, "two channels in the record");
-    let views = [
-        Model { acq: AcqMode::Average, ..m.clone() },
-        Model { hw_stamp: 2, ..model(1e-5, true, false) },
-        Model { hw_stamp: 2, ..model(1e-5, false, true) },
-        Model { hw_stamp: 2, ..model(1e-8, false, false) },
-    ];
+    assert_eq!(pipe.admits_newest(&record(true, 2)), Some(gen), "two channels in the record");
+    // two channels, Dots, a sparse view: each admits it under its own generation
+    let views =
+        [model(1e-5, true, false), model(1e-5, false, true), model(1e-8, false, false), model(1e-8, true, true)];
     for (k, v) in views.iter().enumerate() {
-        pipe.set_view(Some(v), w, h);
-        assert_eq!(pipe.admits_newest(&record(false, 2)), None, "view {}", k);
+        pipe.set_view(Some(&Model { hw_stamp: 2, ..v.clone() }), w, h);
+        let gen = lock(&pipe.view).gen;
+        assert_eq!(pipe.admits_newest(&record(k % 2 == 1, 2)), Some(gen), "view {}", k);
     }
+    pipe.set_view(Some(&Model { acq: AcqMode::Average, ..m.clone() }), w, h);
+    assert_eq!(pipe.admits_newest(&record(false, 2)), None, "the software Average");
     pipe.set_view(None, 0, 0);
     assert_eq!(pipe.admits_newest(&record(false, 2)), None, "the fast path off");
 }
@@ -1940,12 +1863,15 @@ fn only_a_dense_channel_one_newest_is_admitted() {
 // other than the one that admitted it (the screen does not draw it, so that view's picture would hold a contribution
 // the admission never named), left uncounted or counted twice when it leaves, or the other frames of the batch held
 // back with it. The view moves between the admission and the drawing without a new settings stamp (a new picture size).
+// Step 3c: the same in views beyond a dense channel 1 (two channels with Dots, a sparse view), the batch's picture with
+// its newest that of each frame drawn.
 #[test]
 fn the_newest_record_is_drawn_only_under_the_view_that_admitted_it() {
     let (w, h) = (970, 448);
-    let m = model(1e-6, false, false);
-    let (bytes, fb, s, p) = batch(6, 12_512, false);
-    for moved in [false, true] {
+    let views = [(1e-6, 12_512, false, false), (1e-6, 12_512, true, true), (2e-8, 400, true, false)];
+    for ((tdiv, memsel, two, dots), moved) in views.into_iter().flat_map(|v| [(v, false), (v, true)]) {
+        let m = model(tdiv, two, dots);
+        let (bytes, fb, s, p) = batch(6, memsel, two);
         let c = fresh();
         let pipe = Pipe::start(0, false, c);
         pipe.set_view(Some(&m), w, h);
@@ -1966,11 +1892,31 @@ fn the_newest_record_is_drawn_only_under_the_view_that_admitted_it() {
         let n = pipe.merge(&mut got, None, &mut Renew::Keep, &mut [0; 4], &mut (0.0, 0.0));
         // the newest (frame 5) drawn under its own view, else left out once as an obsolete view, the others drawn
         let left = c.by_cause().0[Cause::ObsoleteView as usize];
-        assert_eq!((n.frames, left, c.by_cause().1), if moved { (5, 1, 1) } else { (6, 0, 0) }, "moved {}", moved);
+        let at = format!("{} s/div, two {}, dots {}, moved {}", tdiv, two, dots, moved);
+        assert_eq!((n.frames, left, c.by_cause().1), if moved { (5, 1, 1) } else { (6, 0, 0) }, "{}", at);
         let (want, ..) = reference(&bytes[..if moved { 5 * fb } else { 6 * fb }], fb, &s, &p, &m, w, got.h);
-        assert!((0..NCH).all(|c| got.map[c] == want.map[c]), "moved {}", moved);
+        assert!((0..NCH).all(|c| got.map[c] == want.map[c]), "{}", at);
     }
 }
 
 // The frame-loop tests of the newest record inside its batch (step 2a).
 mod newest;
+
+// The frame-loop tests of the whole-batch barrier (step 3c).
+mod barrier;
+
+// The workers' trigger and the record path's on one frame (step 4: one refinement provenance). Test-only for
+// `board::boundary`: it reads frames through the board's decode, as the tests of this file do.
+#[cfg(test)]
+mod near;
+
+// The software Average folded from the read-out words (step 10); test-only for the board boundary check.
+#[cfg(test)]
+mod average_codes;
+
+// The statistics epoch of the drawers' statistics (step 8b).
+mod epoch;
+
+// The per-frame measurements of frames drawn from their codes (step 8); it reads frames as the board does.
+#[cfg(test)]
+mod codes_measure;

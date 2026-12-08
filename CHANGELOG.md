@@ -1476,6 +1476,62 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS cc75fc69..25b4705b (upstream #837 to #1010, merged 2026-12-08)
+
+Upstream's changes after the sync of 2026-12-07, not yet released by upstream: its 30 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Added:
+
+- WLAN joins WPA3-only (SAE) networks; the list marks them `WPA3`. A password or name with `"` and `#` in it now reads
+  back whole. Before going back to an older build, forget a WPA3-only network: older builds cannot read it.
+- System > System info and `:SYSTem:CARD?` show the boot card's bus timing (from the kernel log).
+- `xdma.msi = on` in `/oos/system.conf` loads the DMA driver of a cold start with MSI completion instead of polling;
+  off by default until verified on a DHO924S.
+- `tools/flicker-meter.py` compares how steadily two builds deliver their pictures, without a camera.
+
+Changed:
+
+- Analysers > Bandwidth measures the record on a worker thread: a deep record no longer slows the screen, the page
+  shows the last result marked `updating`, and the last record is measured after STOP or a Single too.
+  `:BANDwidth:ITEM?` of a record over 65536 points waits for that worker up to 3 s (`9.9E37` if it is not ready). In
+  oos-plus the worker measures with the fork's gates (`bandwidth::measure_gated`): a fold without exactly one rising
+  edge per period, or with an edge under three picture steps, gives no numbers, and the page says what to change, as
+  before.
+- Live display compression is on by default (`acq.compress = off` switches it off). Upstream also made Dots Auto the
+  default; oos-plus keeps Off as the choice of a new set-up.
+- The threads run on fixed cores by default (`perf.place = off` goes back).
+- The statistics of the measurements stay when only the screen changes (the Display menu and its Windows page, Labels,
+  a view of the same measurements); each setting states what its change resets. HW average and HW segments in the menu,
+  a new trigger source, and the eye and power settings the measurements read start them over. `:BODE:MODE` clears the
+  points of the last sweep. In oos-plus Run, Stop and Single keep them, as before.
+- The drawing pipeline: a picture holds whole batches, batches are admitted with their read-out buffer and the screen
+  step they are for, the software Average folds deep frames from their codes and waits for room, the first batch of a
+  new view is five records. Voltage measurements of long records read the samples as they come from the acquisition.
+- A math channel that reads every channel of a deep record shares it instead of copying it.
+
+Fixed:
+
+- Measurements: the newest record of a batch is counted once in the statistics, statistics after a change no longer
+  start with a record from before it, and frames of a Reset or an older scale no longer reach the new ones.
+- Average draws a thin trace where a record holds several samples a point (point-sampled, not min/max pairs).
+- A capture stopped in Peak detect keeps its pairs when it is drawn again in another mode.
+- In STOP, a view read again from the stopped record is shown only for the view it was read for.
+- After a settings change, the trigger lamp, the mask test and the zone test no longer act on a reading of the
+  settings before.
+- Trigger with AC or LF-reject coupling: a record whose only crossing lies far from the trigger point stays at that
+  point; the picture and the record of a capture look in the same window.
+- Eye/Jitter names a missing source or clock and keeps the last result marked Held until it returns.
+- The HDMI monitor is no longer blacked out for a moment when the picture's size changes, and a refused page flip
+  keeps the picture before it.
+- Startup no longer formats the data area after an incomplete read of it; a malformed kexec install word no longer
+  suppresses the ordinary start.
+- The host scripts find a hash tool on OpenBSD and NetBSD; `tools/sdcard-clone.sh` handles sizes above 2 GiB.
+
+Merge in oos-plus: the fork's Vavg (trapezoid mean) is kept on upstream's piecewise statistics; the fork's prearm with
+its holdoff spread stays at upstream's new place of the prearm; the fork's waiting `:WAVeform` query after STOP stays
+beside upstream's query fence.
+
 ### From upstream OOS 61e07652..cc75fc69 (upstream #747 to #923, merged 2026-12-07)
 
 Upstream's changes after the sync of 2026-12-06, not yet released by upstream: its 24 new files are in `changelog.d/`.

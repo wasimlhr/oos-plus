@@ -16,12 +16,16 @@
 //! `math_expr<N>`, `math_window`, and the other channels, `m<N>.*`: one block per channel under other keys (`op`,
 //! `win`, ...), which an indexed row would carry for three of their nine fields.
 
-use super::{spectrum, Arg, Choice, Scpi, Setting, Ty, Unknown, Val};
+use super::{spectrum, Arg, Choice, Resets, Scpi, Setting, Ty, Unknown, Val};
 use crate::math::{FFT_MAX_HZ, FILT_RESPS, WINDOWS};
 use crate::model::{decades, ladder_step, si_short, step_index, time_ladder};
 
 /// The slices, in the order of the docs table.
 pub const SLICES: [&[Setting]; 5] = [&FFT_UNIT, &WINDOW_BW, &FFT_RANGE, &FC, &FILT];
+
+/// What a change of a row of this table makes start over, unless the row says otherwise: a math trace is measured like
+/// a channel.
+const RESETS: Resets = Resets::Statistics;
 
 /// Why the filters' frequencies have no command of their own.
 const CORNERS: &str = "set through `:MATH<n>:FILTer:W1` and `:W2`, the corner frequencies (below)";
@@ -50,6 +54,7 @@ pub const FFT_UNIT: [Setting; 1] = [Setting {
     doc: "The FFT's vertical unit: dBV (1 Vrms is 0 dBV, the scale in dB/div) or Vrms (linear, the scale in V/div, 0 \
           Vrms on the bottom line). A new unit starts the FFT's scale and offset over: 10 dB/div with +20 dBV on top, \
           or the source's V/div.",
+    resets: RESETS,
     accept: None,
     step: None,
     get: |m, _| Val::Index(usize::from(m.fft_vrms)),
@@ -65,6 +70,7 @@ pub const WINDOW_BW: [Setting; 2] = [
         label: "Window",
         #[cfg(test)]
         doc: "The window the FFT multiplies the record with before the transform.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(WINDOWS.iter().position(|&w| w == m.fft_win).unwrap_or(0)),
@@ -77,6 +83,7 @@ pub const WINDOW_BW: [Setting; 2] = [
         label: "Bandwidth",
         #[cfg(test)]
         doc: "The width of the band of the band-pass and band-stop filters. The menu steps 1-2-5 in periods.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.math_bw),
@@ -111,6 +118,7 @@ pub const FFT_RANGE: [Setting; 2] = [
         label: "Centre",
         #[cfg(test)]
         doc: "The frequency at the middle of the FFT's screen, while a span is set. The menu steps 1-2-5.",
+        resets: RESETS,
         accept: None,
         step: Some(|m, _, d| Val::F64(spectrum::freq_step(m.fft_center, d))),
         get: |m, _| Val::F64(m.fft_center),
@@ -124,6 +132,7 @@ pub const FFT_RANGE: [Setting; 2] = [
         #[cfg(test)]
         doc: "The band the FFT's screen spans around the centre; Full (0) shows 0 to half the sample rate. The menu \
               steps 1-2-5 from 10 Hz after Full, as the stock's commands do not go below 10 Hz.",
+        resets: RESETS,
         accept: None,
         step: Some(|m, _, d| Val::F64(span_step(m.fft_span, d))),
         get: |m, _| Val::F64(m.fft_span),
@@ -140,6 +149,7 @@ pub const FC: [Setting; 1] = [Setting {
     #[cfg(test)]
     doc: "The cut-off frequency of the low- and high-pass filters, the centre of the band filters. The menu steps \
           1-2-5 in periods.",
+    resets: RESETS,
     accept: None,
     step: None,
     get: |m, _| Val::F32(m.math_fc),
@@ -176,6 +186,7 @@ pub const FILT: [Setting; 6] = [
         label: "Response",
         #[cfg(test)]
         doc: "The response of the filter: Simple (the plain filter of the operator) or one the designer makes:               Butterworth, Chebyshev, Bessel, Gaussian, raised cosine, root raised cosine, a delay, or Custom: the taps of a filter file, loaded as a reference and chosen as Source B.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(FILT_RESPS.iter().position(|&r| r == m.math_filt.resp).unwrap_or(0)),
@@ -188,6 +199,7 @@ pub const FILT: [Setting; 6] = [
         label: "Order",
         #[cfg(test)]
         doc: "The order of a Butterworth, Chebyshev or Bessel filter (of each pass of a band filter).",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::U32(m.math_filt.order),
@@ -200,6 +212,7 @@ pub const FILT: [Setting; 6] = [
         label: "Ripple",
         #[cfg(test)]
         doc: "The pass band ripple of a Chebyshev filter. The menu steps by 0.25 dB.",
+        resets: RESETS,
         accept: None,
         step: Some(|m, _, d| Val::F32((m.math_filt.ripple + 0.25 * d as f32).clamp(0.01, 6.0))),
         get: |m, _| Val::F32(m.math_filt.ripple),
@@ -212,6 +225,7 @@ pub const FILT: [Setting; 6] = [
         label: "Symbol time",
         #[cfg(test)]
         doc: "The symbol duration of a raised cosine or root raised cosine filter. The menu steps 1-2-5.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.math_filt.symbol),
@@ -224,6 +238,7 @@ pub const FILT: [Setting; 6] = [
         label: "Roll-off",
         #[cfg(test)]
         doc: "The roll-off factor of a raised cosine or root raised cosine filter, 0 to 1. The menu steps by 0.05.",
+        resets: RESETS,
         accept: None,
         step: Some(|m, _, d| Val::F32((m.math_filt.rolloff + 0.05 * d as f32).clamp(0.0, 1.0))),
         get: |m, _| Val::F32(m.math_filt.rolloff),
@@ -236,6 +251,7 @@ pub const FILT: [Setting; 6] = [
         label: "Delay",
         #[cfg(test)]
         doc: "The delay of the Delay response. The menu steps 1-2-5.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.math_filt.delay),
