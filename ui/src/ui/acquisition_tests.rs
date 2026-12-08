@@ -120,12 +120,10 @@ fn live_raw_at(tdiv: f64) {
         ui.meas_bg.worker.as_mut().unwrap().busy = false;
         // steps until the worker has answered the record waiting for it (however slow or loaded the computer)
         let t = std::time::Instant::now();
-        loop {
-            ui.step(0.02);
-            if (!ui.meas_bg.worker.as_ref().unwrap().busy && !ui.meas_bg.want) || t.elapsed().as_secs() > 20 {
-                break;
-            }
+        ui.step(0.02);
+        while (ui.meas_bg.worker.as_ref().unwrap().busy || ui.meas_bg.want) && t.elapsed().as_secs() <= 20 {
             std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.step(0.02);
         }
         let avg = ui.meas(0, Meas::Vavg);
         assert!((avg - high as f64 / 4.0).abs() < 0.03, "Mean live at {} s/div, round {}: {}", tdiv, round, avg);
@@ -1964,8 +1962,7 @@ fn spectrum_panes_request_native_and_deep_raw_samples() {
     ui.xy = false;
     ui.step(0.0);
     assert!(ui.m.spectrum_needs_every_raw());
-    // oos-plus: upstream checks here its densities Four and Scope, which hide the pane. The fork has the arrangements
-    // instead (windows.rs), and every one of them keeps the pane: XY above is the case of a hidden pane
+    // oos-plus: upstream's densities Four and Scope hid the pane here; the fork's arrangements all keep it (XY hides it)
     ui.m.pane = 0;
     ui.step(0.0);
     assert!(!shared.lock().unwrap().needs_raw);

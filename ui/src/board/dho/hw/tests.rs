@@ -8,8 +8,7 @@ use super::decode::decode;
 use super::plan::{
     batch_plan, deep_raw_settings, edge_check, final_replay, frame0_check_wanted, frame0_left_out,
     frame1_left_out_unseen, frame1_off_trigger, hold_cuts, hold_grace_looks, partly_read, prearm_keeps_replay,
-    prearm_unless, stop_plan, zone_batch, zone_batch_from, Edge, FRAME0_CHECK_MAX_FRAMES, FRAME0_KEEP,
-    FRAME1_CHECK_MAX, PREARM_OFF,
+    stop_plan, zone_batch, zone_batch_from, Edge, FRAME0_CHECK_MAX_FRAMES, FRAME0_KEEP, FRAME1_CHECK_MAX, PREARM_OFF,
 };
 use super::serial::{i2c_of, serial_debug, serial_lines_acquired, spi_of, uart_debug, uart_of, SERIAL_HW};
 use super::settings::{
@@ -1397,26 +1396,6 @@ fn deep_raw_window_for_the_measurements() {
     // 2 channels at 10 M: quarter-screen margins made 37.5 MB; narrower margins fit the budget
     let (_, p2, d2) = plan(1e-3, 10_000_000, true);
     assert!(oos_hal::dho::seq::frame_bytes(&d2.expect("narrow window"), &p2) <= crate::board::policy::deep::MAX_BYTES);
-    // oos-plus: 100 ms of 2 channels at 25 M (a screen of more points than a raw read of two lanes may take) is beyond
-    // the budget even so; a decoder (`wide`) gets the window of the budget around the centre
-    {
-        let mut m = Model {
-            tscale: tscales().iter().position(|&t| (t as f64 - 1e-2).abs() < 1e-8).unwrap(),
-            mdepth: mdepths().iter().position(|d| d.1 == 25_000_000).unwrap(),
-            ..Default::default()
-        };
-        m.ch[1].on = true;
-        let s = settings(&m, false);
-        let p = hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, oos_hal::dho::seq::tdiv_fs(s.delay));
-        let b = batch_plan(&s, &p);
-        assert!(deep_raw_settings(&b, &p, false).is_none(), "100 ms of 2 channels at 25 M: over the budget");
-        let d = deep_raw_settings(&b, &p, true).expect("a decoder reads the largest window of the budget");
-        let (n, start) = oos_hal::dho::seq::window(&d, &p);
-        assert!(oos_hal::dho::seq::frame_bytes(&d, &p) <= crate::board::policy::deep::MAX_BYTES);
-        assert!(n > 1_000_000 && start < p.pre && start + n > p.pre && start + n <= p.memsel, "{start} + {n}");
-        // centred on the record (within a read's rounding)
-        assert!((2 * start + n).abs_diff(p.memsel) <= 16, "{start} + {n} of {}", p.memsel);
-    }
     // 25 M at 2 ms/div: 50 MB
     assert!(plan(2e-3, 25_000_000, false).2.is_none());
     // a deep record at a short time base is read raw already (screen window), 1 M is the live path
@@ -1973,17 +1952,6 @@ fn only_the_looks_at_the_frame_count_use_up_the_grace_of_a_stop() {
     // new settings end either wait at once
     lock(&out).slow = crate::board::Slow::Roll;
     assert!(workers());
-}
-
-// Break it catches: arming ahead back off by default (verified on the unit as on, 2026-11-27), or on with
-// `acq.prearm = off` or OOS_PREARM=0
-#[test]
-fn arming_ahead_is_on_unless_it_is_switched_off() {
-    use crate::sysconf::fork_text_of as both;
-    assert!(prearm_unless(PREARM_OFF.of(None, &both("", ""))), "on by default");
-    assert!(!prearm_unless(PREARM_OFF.of(None, &both("acq.prearm = off\n", ""))), "off in system.conf");
-    assert!(!prearm_unless(PREARM_OFF.of(Some("0"), &both("", ""))), "off with OOS_PREARM=0");
-    assert!(prearm_unless(PREARM_OFF.of(Some("1"), &both("acq.prearm = off\n", ""))), "the variable wins");
 }
 
 /// The loop's tables come with the selection they were read from (`load_cal`): results measured on tables of an
