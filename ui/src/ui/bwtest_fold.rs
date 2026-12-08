@@ -393,7 +393,8 @@ impl Ui {
             let bg = &mut self.azr.bw_bg;
             bg.release_page(|_| true);
             (bg.newest, bg.shown) = (None, false);
-            self.azr.bw_info = format!("CH{}: record too short ({} points)", c + 1, n);
+            self.azr.bw_info = format!("CH{}: record too short ({} points)
+Use a longer record", c + 1, n);
             return;
         }
         let key = self.bw_key(rec, c);

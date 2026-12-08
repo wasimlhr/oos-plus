@@ -740,6 +740,10 @@ mod tests {
         u.view_go(0);
         assert!(u.results.rows.iter().all(|r| r.n == 0), "the statistics of the zoom window stayed");
         u.set_measurement_full_record(true);
+        // oos-plus: the gate is part of a view (its slot keeps it), so view 1 is set to the full record too
+        u.view_go(1);
+        u.set_measurement_full_record(true);
+        u.view_go(0);
         let n = count(&mut u);
         assert!(n >= 2);
         u.view_go(1);

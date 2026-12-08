@@ -478,10 +478,12 @@ impl Ui {
         }
         // the steppers that add a step to a value and stop at the limits of the range table (`ranges.rs`)
         if self.range_step(it, d) {
-            // the reference level restarts the averaging and the picture of the spectrum
+            // the reference level restarts the averaging and the picture of the spectrum, and nothing else (its row's
+            // resets, as upstream's menu row)
             if it == Item::SpecRef {
                 self.azr.spec_avg = None;
                 self.analyzer_update();
+                return;
             }
             // a level of a reference trigger does not restart what was measured
             if !(matches!(it, Item::TrigLevel | Item::TrigLevel2) && self.m.trig_ref.is_some()) {
@@ -498,8 +500,9 @@ impl Ui {
             return;
         }
         let _ = self.adjust_scope(it, d) || self.adjust_tools(it, d) || self.adjust_more(it, d);
-        // nor does which values a trend chart shows
-        if matches!(it, Item::TrendSel(_)) {
+        // nor does which values a trend chart shows, nor the dock of the strip (the fork's own row of `strip`, which
+        // resets nothing, as upstream's dock row: the statistics card follows it)
+        if matches!(it, Item::TrendSel(_) | Item::StripDock) {
             self.relayout();
             if self.m.run == RunState::Run { self.dirty_map = true; }
             return;

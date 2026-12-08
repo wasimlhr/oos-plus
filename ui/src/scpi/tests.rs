@@ -759,14 +759,15 @@ fn reset_restores_the_waveform_transfer() {
     assert_eq!(line(&mut s, &mut ui, &cv, ask), before);
 }
 
-// Break it catches: `*RST` leaving Dots as a client set it, or restoring On instead of the default Auto
+// Break it catches: `*RST` leaving Dots as a client set it, or restoring another choice than the default (oos-plus:
+// Off, upstream: Auto)
 #[test]
 fn reset_draws_dots_auto() {
     let (mut s, mut ui, cv) = reference_session();
     line(&mut s, &mut ui, &cv, ":DISP:TYPE DOTS");
     assert_eq!(line(&mut s, &mut ui, &cv, ":DISP:TYPE?"), "DOTS");
     line(&mut s, &mut ui, &cv, "*RST");
-    assert_eq!(line(&mut s, &mut ui, &cv, ":DISP:TYPE?"), "AUTO");
+    assert_eq!(line(&mut s, &mut ui, &cv, ":DISP:TYPE?"), "VECT");
 }
 
 #[test]

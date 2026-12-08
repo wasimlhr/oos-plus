@@ -168,7 +168,8 @@ impl Ui {
         }
         match it {
             // the lower pane is its own choice: the arrangement of the traces and Full screen stay as they are; the pane
-            // that shows the values does not change what was measured (no `settings_changed`)
+            // that shows the values does not change what was measured (its row's resets: the picture, not the
+            // statistics)
             Item::PaneSel => {
                 if self.m.pane != 0 && self.m.density == Density::Full {
                     self.m.density = Density::Scope;
@@ -179,10 +180,6 @@ impl Ui {
                     self.toast("No room for a second pane here: fewer LA lanes or the scope view");
                 }
                 self.relayout();
-                if self.m.run == RunState::Run {
-                    self.dirty_map = true;
-                }
-                return true;
             }
             // the Layout costs the panel frames; a new mode sets the other picture up after the settings changed
             Item::Hdmi => {
@@ -372,6 +369,10 @@ mod tests {
         })
     }
 
+    /// oos-plus: the rows whose menu entry is the fork's own, not a row of the table (`bode_link`, `strip`, `density`;
+    /// `every_row_has_its_item_and_a_step_changes_it` says why each).
+    const FORK_OWN_MENU: [&str; 3] = ["bode_link", "strip", "density"];
+
     /// The menu item of a row; a numbered row by the item of its first instance.
     fn item_of(s: &Setting) -> Item {
         let it = ITEMS.iter().find(|(_, k)| *k == s.key).map(|(i, _)| *i);
@@ -449,10 +450,19 @@ mod tests {
         };
         for (slices, root, _, _) in GROUPS {
             for s in slices.iter().flat_map(|g| g.iter()) {
-                let mut ui = crate::ui::testkit::demo_ui();
-                armed(&mut ui);
-                assert!(ui.setting_adjust(item_of(s), 1), "{}", s.key);
-                assert_eq!(started_over(&ui), expected(s, &ui, true), "{}: the menu row", s.key);
+                // oos-plus: a row whose menu entry is the fork's own has no menu row of the table to step (see
+                // `every_row_has_its_item_and_a_step_changes_it`); its SCPI command is checked all the same
+                if !FORK_OWN_MENU.contains(&s.key) {
+                    let mut ui = crate::ui::testkit::demo_ui();
+                    armed(&mut ui);
+                    // oos-plus: the reference level steps in the range table (`Ui::range_step`)
+                    if item_of(s) == Item::SpecRef {
+                        ui.adjust(Item::SpecRef, 1);
+                    } else {
+                        assert!(ui.setting_adjust(item_of(s), 1), "{}", s.key);
+                    }
+                    assert_eq!(started_over(&ui), expected(s, &ui, true), "{}: the menu row", s.key);
+                }
                 let crate::settings::Scpi::Cmd(c) = s.scpi else { continue };
                 let (mut sc, mut ui, cv) = scpi_session();
                 armed(&mut ui);
@@ -574,7 +584,12 @@ mod tests {
             let n = ui.results.rows.first().map_or(0, |r| r.n);
             let more = count(&mut ui);
             assert!(more > n, "{:?}: no new results", it);
-            assert!(ui.setting_adjust(it, 1));
+            // oos-plus: the strip's row is the fork's own menu row (`strip_docks`), not a row of the table
+            if it == Item::StripDock {
+                ui.adjust(it, 1);
+            } else {
+                assert!(ui.setting_adjust(it, 1), "{:?}", it);
+            }
             assert_eq!(ui.results.rows.first().map_or(0, |r| r.n), more, "{:?} cleared the statistics", it);
         }
         for it in [Item::ChScale(0), Item::ChOffset(0), Item::HScale, Item::HDelay, Item::TrigLevel, Item::AcqMode] {

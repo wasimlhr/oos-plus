@@ -246,8 +246,9 @@ fn dots_of_older_setups_and_auto_round_trip() {
     }
     assert!(setup_text(&parse_setup("dots = true\n").unwrap()).contains("dots = true"));
     // every setup is written with its dots line: the key is missing only from a file older than the setting
-    assert!(setup_text(&Model::default()).contains("dots = auto"));
-    assert_eq!(parse_setup("zoom = false\n").unwrap().dots, Dots::Auto);
+    // oos-plus: the default of a new set-up is Off (upstream: Auto)
+    assert!(setup_text(&Model::default()).contains("dots = false"));
+    assert_eq!(parse_setup("zoom = false\n").unwrap().dots, Dots::Off);
 }
 
 #[test]
