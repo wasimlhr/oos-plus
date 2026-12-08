@@ -221,7 +221,7 @@ mod measrow;
 pub(crate) mod slots;
 mod workflow;
 mod workspace;
-pub(crate) use scpi_operations::{OperationState, OperationToken, Operations};
+pub(crate) use scpi_operations::{OperationState, OperationToken, Operations, QueryFence};
 mod backlight;
 mod bus_candidate;
 mod capture_memory;
@@ -922,9 +922,9 @@ impl MeasSrc {
 }
 
 /// One record's measurements: (channel, samples, dt, the smallest swing that counts as a signal, min/max pairs).
-type MeasJob = (u64, Vec<(usize, MeasSrc, f64, f64, bool)>);
+type MeasJob = (records::MeasTag, Vec<(usize, MeasSrc, f64, f64, bool)>);
 type MeasWork<'a> = (usize, &'a [f32], f64, f64, bool);
-type MeasDone = (u64, Vec<(usize, Stats, oos_dsp::measure::Analysis)>);
+type MeasDone = (records::MeasTag, Vec<(usize, Stats, oos_dsp::measure::Analysis)>);
 
 /// The frame holds every sample of its acquisition: not min/max pairs, not a part read for a view.
 fn whole_frame(f: &crate::board::Frame) -> bool {
@@ -972,10 +972,10 @@ impl MeasWorker {
             .spawn(move || {
                 let _running = running;
                 crate::placement::to_little_cores();
-                while let Ok((n, work)) = jobs.recv() {
+                while let Ok((tag, work)) = jobs.recv() {
                     let w: Vec<MeasWork> =
                         work.iter().map(|(c, v, dt, min, p)| (*c, v.samples(), *dt, *min, *p)).collect();
-                    if done.send((n, measure_channels(&w))).is_err() {
+                    if done.send((tag, measure_channels(&w))).is_err() {
                         break;
                     }
                 }
@@ -1276,6 +1276,12 @@ impl Ui {
     /// 2026-11-20, `:STOP` dropped a count of 104 to 1; the Run/Stop key keeps them).
     pub fn mark_run_state(&mut self) {
         self.acquiring_changed();
+    }
+
+    /// `mark_changed` of a row of the settings table: what its change makes start over (`Setting::resets`), as the
+    /// menu row does.
+    pub fn mark_changed_by(&mut self, resets: crate::settings::Resets) {
+        self.settings_changed_by(resets);
     }
 
     pub fn toast(&mut self, s: &str) {
@@ -1685,6 +1691,8 @@ mod acquisition_fork_tests;
 mod average_native_tests;
 #[cfg(test)]
 mod menu_tests;
+#[cfg(test)]
+mod newest_counted_once_tests;
 #[cfg(test)]
 mod stop_tests;
 #[cfg(test)]

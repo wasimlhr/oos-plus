@@ -513,6 +513,8 @@ pub struct Page {
     short: usize,
     /// the note under the page head, and whether it speaks of a limit
     pub(super) status: [String; 2],
+    /// a required input is missing; the displayed result is held, but current readings are unavailable
+    pub(super) missing: Option<[String; 2]>,
     pub(super) title: String,
     /// the eye as levels of the heat scale, 0 where nothing was hit, in rows of `img_w`
     pub(super) img: Vec<u8>,
@@ -555,6 +557,7 @@ impl Default for Page {
             t: f64::NEG_INFINITY,
             short: 0,
             status: ["Waiting for edges".into(), String::new()],
+            missing: None,
             title: String::new(),
             img: Vec::new(),
             img_w: 0,

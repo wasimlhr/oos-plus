@@ -207,8 +207,7 @@ pub fn add_spans(band: &mut [u16], w: usize, r_lo: usize, s: &Spans, wgt: u16) {
 /// go down a row at a time over all its columns.
 #[inline(always)]
 pub fn diff_span(band: &mut [u16], bw: usize, x: usize, r0: usize, r1: usize, wgt: u16) {
-    band[r0 * bw + x] = band[r0 * bw + x].wrapping_add(wgt);
-    band[(r1 + 1) * bw + x] = band[(r1 + 1) * bw + x].wrapping_sub(wgt);
+    oos_dsp::columns::diff_span(band, bw, x, r0, r1, wgt);
 }
 
 /// `add_spans` into a band of the collecting differences (`diff_span`): `band` holds the columns `c_lo ..`, `h + 1`
@@ -257,31 +256,7 @@ pub fn deposit_dots_t(band: &mut [u16], h: usize, c_lo: usize, v: &[f32], m: &Ma
 /// row-major `map` (`w` x `h`) and clears them: down each band a row at a time, its columns side by side (vector
 /// instructions), rows with nothing running pass the map by.
 pub fn fold_t(map: &mut [u16], acc: &mut [u16], w: usize, h: usize, band_cols: usize, rows: std::ops::Range<usize>) {
-    let hp = h + 1;
-    // the entry below the last row touched holds its -w
-    let (r_lo, r_end) = (rows.start.min(h), (rows.end.min(h) + 1).min(hp));
-    if r_lo >= r_end || band_cols == 0 {
-        return;
-    }
-    for (b, band) in acc.chunks_mut(band_cols * hp).enumerate() {
-        let (c_lo, bw) = (b * band_cols, band.len() / hp);
-        // Each packed band has hp whole rows. No span starts above r_lo, so its differences are the initial sums.
-        let (run, rest) = band[r_lo * bw..r_end * bw].split_at_mut(bw);
-        let mut following = rest.chunks_exact_mut(bw);
-        for r in r_lo..r_end {
-            if r < h && run.iter().any(|&v| v != 0) {
-                for (pixel, &v) in map[r * w + c_lo..][..bw].iter_mut().zip(run.iter()) {
-                    *pixel = pixel.saturating_add(v);
-                }
-            }
-            if let Some(row) = following.next() {
-                for (sum, diff) in run.iter_mut().zip(row) {
-                    *sum = sum.wrapping_add(std::mem::take(diff));
-                }
-            }
-        }
-        run.fill(0);
-    }
+    oos_dsp::columns::fold_packed_bands(map, acc, w, h, band_cols, rows).expect("invalid packed fold geometry");
 }
 
 /// The first fold: differences column by column (`h + 1` a column), summed down the columns in tiles (the reference
@@ -1042,6 +1017,71 @@ mod validation;
 
 #[cfg(test)]
 mod tests {
+    // The whole-map and packed (with its fold) renderer routes, and the row-band test reference, give native-code dots.
+    #[test]
+    fn dots_routes_match_native_codes() {
+        use oos_dsp::{
+            codes::{volt, Scale},
+            columns::{self, Projection},
+        };
+
+        let (w, h) = (19, 9);
+        let noisy: Vec<u16> = (0..256u16).map(|i| 2048 + (i * 73 % 256) - 128).collect();
+        let flat = vec![2048; 256];
+        for samples in [&noisy[..], &flat[..], &[2047, 2048, 2049, 2048][..]] {
+            let words: Vec<u16> = samples.iter().flat_map(|&x| [0, x, 65535]).collect();
+            let codes = columns::Codes { words: &words[..words.len() - 1], stride: 3, lane: 1 };
+            for scale in
+                [Scale { zero: 2048, per_code: 0.5, offset: 0.0 }, Scale { zero: 2048, per_code: -0.037, offset: 0.19 }]
+            {
+                let volts: Vec<_> = samples.iter().map(|&x| volt(x, scale)).collect();
+                for (ti, xps, x0, y0) in
+                    [(0.0, 1.0, 0.0, 4.0), (37.25, 0.125, 1.5, 4.5), (0.0, 0.0625, 0.0, -0.5), (0.0, 0.0625, 0.0, 8.5)]
+                {
+                    let m = Map { ti, x_per_sample: xps, x0, y_per_volt: 1.0, y0 };
+                    let projection = Projection { ti, x_per_sample: xps, x0, y_per_volt: 1.0, y0 };
+                    // At most 256 samples, so the collected weight fits u16 even if all hit one pixel.
+                    // A dirty destination can still saturate during the fold.
+                    for weight in [0, 1, 255] {
+                        for dirty in [false, true] {
+                            let initial: Vec<u16> =
+                                (0..w * h).map(|i| if dirty { u16::MAX - (i % 17) as u16 } else { 0 }).collect();
+                            let mut expected = initial.clone();
+                            assert!(columns::deposit_dots(codes, projection, scale, w, h, weight, &mut expected));
+                            let context = format!(
+                                "samples={} first={} {scale:?} {m:?} weight={weight} dirty={dirty}",
+                                samples.len(),
+                                samples[0]
+                            );
+                            let mut whole = initial.clone();
+                            deposit_dots(&mut whole, w, h, &volts, &m, weight);
+                            assert_eq!(whole, expected, "whole {context}");
+                            let mut rows = initial.clone();
+                            for (i, band) in rows.chunks_mut(w * 4).enumerate() {
+                                deposit_dots_band(band, w, i * 4, h, &volts, &m, weight);
+                            }
+                            assert_eq!(rows, expected, "row bands {context}");
+                            let mut packed = initial;
+                            let mut acc = vec![0; w * (h + 1)];
+                            for bc in [1, 7, w] {
+                                // Restore the starting contents before each independent band partition.
+                                for (i, cell) in packed.iter_mut().enumerate() {
+                                    *cell = if dirty { u16::MAX - (i % 17) as u16 } else { 0 };
+                                }
+                                for (i, band) in acc.chunks_mut(bc * (h + 1)).enumerate() {
+                                    deposit_dots_t(band, h, i * bc, &volts, &m, weight);
+                                }
+                                fold_t(&mut packed, &mut acc, w, h, bc, 0..h);
+                                assert_eq!(packed, expected, "packed bands {bc} {context}");
+                                assert!(acc.iter().all(|&x| x == 0), "uncleared accumulator {context}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Spans of random heights in random columns (some saturating), folded by rows in bands: the same map as the
     /// first fold column by column, for several row ranges, band widths and widths that are no multiple of them.
     #[test]

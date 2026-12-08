@@ -221,6 +221,47 @@ pub struct Feed {
     pub reservation: Reservation,
 }
 
+/// What the board asks the workers to admit before it arms a batch (`Workers::admit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ask {
+    /// the batch's planned frames, uncapped
+    pub cap: u32,
+    /// the board's legal minimum for it
+    pub floor: u32,
+    /// the board's read-out buffers in all (its policy)
+    pub pool: usize,
+    /// armed ahead, while the batch before is read: funded before its own read
+    pub ahead: bool,
+    /// a fresh arm in the place of a batch armed ahead: the board arms none ahead for its record (live compression and
+    /// a screen window keep the ring for the read again at STOP, or arming ahead is off), so every batch is armed fresh
+    /// after the one before was fed. Its funding bounds its backlog as the readers' places bound that of a batch armed
+    /// ahead: its grant subtracts no records still unclaimed
+    pub in_place: bool,
+    /// the board's plan of its source, from which with the workers' own projection follows the screen step the batch
+    /// is meant for; None where the board has none
+    pub source: Option<Source>,
+    /// the bytes of one of its records as read (0: not known): a new view's cost follows the last one's by them
+    pub bytes: u64,
+}
+
+/// The board's plan of a batch's source (`Ask::source`): how long one record lasts, and how long after the first the
+/// fill may go on for more (0: none, the read follows the first), in ns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub record_ns: u64,
+    pub fill_ns: u64,
+}
+
+impl Source {
+    /// The planned source time of `frames` records (ns): the first, then the others back to back, the trigger at its
+    /// fastest, up to the end of the fill. For the records the workers grant, not the ones planned: a short grant is
+    /// read early. A slower trigger, the arm and the read come on top.
+    pub fn ns(&self, frames: u32) -> u64 {
+        let more = (frames.saturating_sub(1) as u64).saturating_mul(self.record_ns);
+        self.record_ns.saturating_add(more.min(self.fill_ns))
+    }
+}
+
 /// The workers' admission of one batch (`Workers::admit`), opaque to the board (ADR 0074): kept from before the arm
 /// through the read and handed on with the batch (`Feed::reservation`). Dropped before its batch is read, the batch is
 /// cancelled and the workers count it; read and not fed, it goes back unused (`unused`).
@@ -233,6 +274,21 @@ pub trait Reserved: Send {
     fn fund(&mut self) -> bool;
     /// its batch was read and is not fed: given back, no cancellation
     fn unused(self: Box<Self>);
+    /// its batch was read: the source's stage complete
+    fn read(&mut self) {}
+    /// its batch delivered `delivered` records: its membership sealed, the places no record filled given back
+    fn seal(&mut self, delivered: u32) {
+        let _ = delivered;
+    }
+    /// the time left (ns) until its batch's source is due for the screen step it is meant for (recorded and read,
+    /// `Ask::source`); None without a target
+    fn source_left_ns(&self) -> Option<u64> {
+        None
+    }
+    /// the charge in their ledger of the batch's newest record, taken when it was funded, for the queue to the screen
+    fn retained(&mut self) -> Option<Box<dyn Held>> {
+        None
+    }
     /// the workers' own type again, with the batch (`Workers::feed`)
     fn into_any(self: Box<Self>) -> Box<dyn Any + Send>;
 }
@@ -245,6 +301,29 @@ impl Reservation {
     /// without a reservation of the workers.
     pub fn fund(&mut self) -> bool {
         self.0.as_mut().is_none_or(|r| r.fund())
+    }
+    /// Its batch was read: its source complete, stamped in the workers' record of it.
+    pub fn read(&mut self) {
+        if let Some(r) = self.0.as_mut() {
+            r.read();
+        }
+    }
+    /// Its batch delivered `delivered` records (counted acquired): sealed once, the places no record filled given back
+    /// with no exclusion (draw-pipeline plan, step 3b, reservation and delivery).
+    pub fn seal(&mut self, delivered: u32) {
+        if let Some(r) = self.0.as_mut() {
+            r.seal(delivered);
+        }
+    }
+    /// The time left (ns) until its batch's source is due (`Reserved::source_left_ns`): the board plans its fill
+    /// against it (ADR 0088 decision 1). None without a reservation or a target.
+    pub fn source_left_ns(&self) -> Option<u64> {
+        self.0.as_ref().and_then(|r| r.source_left_ns())
+    }
+    /// The charge of its batch's newest record, funded with it, for the queue to the screen (`board::Kept`); None
+    /// without one (the queue charges the record itself).
+    pub fn retained(&mut self) -> Option<Box<dyn Held>> {
+        self.0.as_mut().and_then(|r| r.retained())
     }
     /// Its batch was read and is not fed.
     pub fn unused(self) {
@@ -275,19 +354,19 @@ pub trait Workers: Sync {
         let _ = f;
         None
     }
-    /// The admission of a batch before it is armed (ADR 0088 decision 2; draw-pipeline plan, step 3b): the frames
-    /// they draw in one screen step less what they still have to claim, up to `cap` (the batch's planned frames) and
-    /// not below the board's legal `floor` for it, with the reservation that funds the batch's buffer among the
-    /// board's `pool` of read-out buffers. A batch armed `ahead` comes with an unfunded reservation, funded before its
-    /// read (`Reservation::fund`), and its ceiling subtracts no backlog: the readers' places (`pool - 1`) bound it
-    /// instead. Its read is funded only when one is free, so the readers then hold at most `pool - 2` other batches
-    /// (the one fed just before it, with the board's pool of three), each at most one grant: with its own records at
-    /// most `pool - 1` grants are in flight. What is unclaimed at its prearm belongs to the batch whose place it takes.
-    /// None declines the batch: the board does not arm it on their account. Without a measure and a ledger of their
-    /// own, `cap` and an empty reservation.
-    fn admit(&self, cap: u32, floor: u32, pool: usize, ahead: bool) -> Option<(u32, Reservation)> {
-        let _ = (floor, pool, ahead);
-        Some((cap, Reservation::default()))
+    /// The admission of a batch before it is armed (ADR 0088 decision 2; draw-pipeline plan, step 3b, `Ask`): the
+    /// frames they draw in seven eighths of a screen step less what they still have to claim, up to `cap` (the batch's
+    /// planned frames)
+    /// and not below the board's legal `floor` for it, with the reservation that funds the batch's buffer among the
+    /// board's `pool` of read-out buffers and names the screen step the batch is meant for. A batch armed `ahead` comes
+    /// with an unfunded reservation, funded before its read (`Reservation::fund`), and its ceiling subtracts no backlog:
+    /// the readers' places (`pool - 1`) bound it instead. Its read is funded only when one is free, so the readers then
+    /// hold at most `pool - 2` other batches (the one fed just before it, with the board's pool of three), each at most
+    /// one grant: with its own records at most `pool - 1` grants are in flight. What is unclaimed at its prearm belongs
+    /// to the batch whose place it takes. None declines the batch: the board does not arm it on their account. Without
+    /// a measure and a ledger of their own, `cap` and an empty reservation.
+    fn admit(&self, ask: Ask) -> Option<(u32, Reservation)> {
+        Some((ask.cap, Reservation::default()))
     }
     /// The board gave up an arm opportunity without a funded admission: counted as blocked (ADR 0088 decision 12),
     /// apart from the records read and left out.

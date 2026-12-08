@@ -63,10 +63,27 @@ impl Armed {
         &self.next.insert((settings, stamp)).0
     }
 
-    /// The armed batch was read: its admission, for its feed (`BatchRun::reserved`).
+    /// A batch of `count` frames of the settings `b`, record `p`, was read: its newest record in the ring for a
+    /// STOP's read again (`retained`, when there is one).
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn took(&mut self, b: &Settings, p: &hz::Params, count: u32) {
+        if count > 0 {
+            self.retained = Some((b.clone(), *p, count - 1));
+        }
+    }
+
+    /// The armed batch was read: its admission, its source stamped complete, for its feed (`BatchRun::reserved`).
     pub(super) fn consumed(&mut self) -> crate::board::pipe::Reservation {
         self.next = None;
-        std::mem::take(&mut self.reserved)
+        let mut r = std::mem::take(&mut self.reserved);
+        r.read();
+        r
+    }
+
+    /// The time left until the source of the armed batch is due (`Reservation::source_left_ns`), for its fill
+    /// (`planned_fill_ms`).
+    pub(super) fn source_left_ns(&self) -> Option<u64> {
+        self.reserved.source_left_ns()
     }
 
     /// The workers' admission of the batch being armed (`track`).
@@ -139,7 +156,7 @@ pub(super) fn prearm<B: oos_hal::dho::bus::Bus, R: std::io::Read, C: oos_hal::dh
     let super::slow::Io { state, bar, c2h, clock, out, stamp, .. } = io;
     let mut next = next.clone();
     let reserved = match admitting(&next, false) {
-        Some(x) => match admit(next.frames, x, true) {
+        Some(x) => match admit(&next, p, x, true) {
             Some((frames, r)) => {
                 next.frames = frames;
                 r
@@ -203,12 +220,40 @@ pub(super) const FILL_MS: u64 = 25;
 /// (fumingcaps, release v0.2.2) shortens this wait at slow time bases the same way.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn fill_wait_ms(p: &hz::Params) -> u64 {
-    let record_ms = p.memsel as f64 * 1e3 / p.rate.max(1) as f64;
-    if record_ms >= FILL_MS as f64 {
+    if record_ns(p) >= FILL_MS * 1_000_000 {
         0
     } else {
         FILL_MS
     }
+}
+
+/// The fill wait planned for a batch of the record `p` (ADR 0088 decision 1; draw-pipeline plan, step 3c): the board's
+/// rule (`fill_wait_ms`), ended earlier where the screen step the batch is meant for needs its source sooner. `left_ns`
+/// is the time left until the batch's source is due (`Reservation::source_left_ns`: the workers froze it at the
+/// admission from the board's own plan of the source, `source`); the fill then lasts what is left of it less one
+/// record at the fastest trigger. As in that plan the read itself and a slower trigger are not planned yet. Never
+/// longer than the rule; the rule where the batch has no target (no reservation, no published step clock).
+/// `left_ns` is taken when the acquisition is called, before the wait for the first record, and the fill starts
+/// after it: a late first record moves the read past the deadline by that delay, and a first record already
+/// complete (armed ahead) loses up to one record period of fill. Starting the deadline at the first record: #998.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn planned_fill_ms(p: &hz::Params, left_ns: Option<u64>) -> u64 {
+    let rule = fill_wait_ms(p);
+    left_ns.map_or(rule, |left| rule.min(left.saturating_sub(record_ns(p)) / 1_000_000))
+}
+
+/// How long one record of `p` lasts (ns): all its points at its sample rate, not only the screen's (a fixed depth can
+/// hold far more).
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn record_ns(p: &hz::Params) -> u64 {
+    (p.memsel as f64 * 1e9 / p.rate.max(1) as f64) as u64
+}
+
+/// The board's plan of the source of a batch of the record `p` (`pipe::Source`): one record's duration and the fill
+/// after the first (`fill_wait_ms`).
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn source(p: &hz::Params) -> crate::board::pipe::Source {
+    crate::board::pipe::Source { record_ns: record_ns(p), fill_ns: fill_wait_ms(p) * 1_000_000 }
 }
 
 /// Frames a batch arms with the deposit workers' grant (`pipe::Workers::admit`, ADR 0081): a batch planned with up to
@@ -219,45 +264,66 @@ pub(super) fn admitted(planned: u32, grant: u32) -> u32 {
     planned.min(grant.max(FRAME0_CHECK_MAX_FRAMES as u32 + 1))
 }
 
-/// The workers that admit batch `b` before it is armed: a long batch, not in hardware average, while they take
-/// batches. Asked for a fresh arm and again just before prearm (ADR 0081).
+/// The workers that admit batch `b` before it is armed: every batch they take (more than one frame, not in hardware
+/// average, while they take batches), a short one too: a batch they take goes to them whole, never to the screen's
+/// queue (draw-pipeline plan, step 3c), and its funding keeps the buffer to swap in for it. A short batch keeps its
+/// planned count (`admitted`). Asked for a fresh arm and again just before prearm (ADR 0081).
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn admitting(b: &Settings, average: bool) -> Option<&'static dyn crate::board::pipe::Workers> {
-    crate::board::pipe::workers().filter(|x| b.frames as usize > FRAME0_CHECK_MAX_FRAMES && !average && x.accepting())
+    crate::board::pipe::workers().filter(|x| b.frames > 1 && !average && x.accepting())
 }
 
-/// One admission by `x` of a long batch planned with `cap` frames (uncapped), armed `ahead` or fresh
-/// (`Workers::admit`): the frames it arms (`admitted`) and the reservation it keeps through its read; None when they
-/// decline it, and it is not armed on their account (ADR 0088 decision 2).
+/// One admission by `x` of a long batch `b` (its planned frames uncapped) of the configured record `p`, armed
+/// `ahead` or fresh (`Workers::admit`), with the plan of its source (`source`) and the bytes of one of its records: the
+/// frames it arms (`admitted`) and the reservation it keeps through its read; None when they decline it, and it is
+/// not armed on their account (ADR 0088 decision 2). A fresh arm of a record the board arms none ahead for (`in_place`)
+/// asks in the place of one armed ahead (`Ask::in_place`).
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn admit(
-    cap: u32,
+    b: &Settings,
+    p: &hz::Params,
     x: &dyn crate::board::pipe::Workers,
     ahead: bool,
 ) -> Option<(u32, crate::board::pipe::Reservation)> {
-    let (granted, r) = x.admit(cap, FRAME0_CHECK_MAX_FRAMES as u32 + 1, super::decode::POOL, ahead)?;
-    Some((admitted(cap, granted), r))
+    let floor = FRAME0_CHECK_MAX_FRAMES as u32 + 1;
+    let (source, bytes) = (Some(source(p)), seq::frame_bytes(b, p) as u64);
+    let in_place = !ahead && in_place(b, p);
+    let pool = super::decode::POOL;
+    let ask = crate::board::pipe::Ask { cap: b.frames, floor, pool, ahead, in_place, source, bytes };
+    let (granted, r) = x.admit(ask)?;
+    Some((admitted(b.frames, granted), r))
+}
+
+/// Whether a fresh arm of batch `b` of the record `p` stands in the place of one armed ahead: arming ahead is off, or
+/// the batch's record is not kept for a read again at STOP once a batch is armed ahead (live compression's raw newest,
+/// a screen window of a deep record, `prearm_keeps_replay`), so every batch of it is armed fresh after the one before
+/// was fed (draw-pipeline plan, step 3c: the fresh arm's backlog rule under live compression). The deep measurements'
+/// raw window, which keeps a prearm off only while it is wanted, is not counted here.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn in_place(b: &Settings, p: &hz::Params) -> bool {
+    !prearm_on() || !prearm_keeps_replay(b, p, None)
 }
 
 /// The wait before the read of `b` until the workers `x` fund it: a batch armed `ahead` its reservation from the
-/// prearm, a fresh arm a new admission (`admit`). While they hold the buffers the next batch needs (one to read into,
-/// one to swap in) or, before a fresh arm, have a step's worth still to claim, the thread draws with them (`helper`)
-/// instead of reading a batch that would be dropped. Funded fresh: `b` takes their count, and `armed` their
-/// reservation. False when the wait ended unfunded (`changed`, or its bound: counted blocked): nothing is read, and a
-/// batch armed ahead stays armed for the next pass.
+/// prearm, a fresh arm a new admission of the configured record `p` (`admit`, as `prearm` does: with the LA and an
+/// analog channel shown its rate is half the nominal one, `la::prep`). While they hold the buffers the next batch
+/// needs (one to read into, one to swap in) or, before a fresh arm, have a step's worth still to claim, the thread
+/// draws with them (`helper`) instead of reading a batch that would be dropped. Funded fresh: `b` takes their count,
+/// and `armed` their reservation. False when the wait ended unfunded (`changed`, or its bound: counted blocked):
+/// nothing is read, and a batch armed ahead stays armed for the next pass.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn fund<C: oos_hal::dho::boot::Clock>(
     clock: &mut C,
     helper: &mut crate::board::pipe::Helper,
     armed: &mut Armed,
-    (x, b, ahead): (&dyn crate::board::pipe::Workers, &mut Settings, bool),
+    (x, b, p, ahead): (&dyn crate::board::pipe::Workers, &mut Settings, &hz::Params, bool),
     changed: impl Fn() -> bool,
 ) -> bool {
     let mut funded = None;
     let free = || match ahead {
         true => armed.reserved.fund(),
         false => {
-            funded = admit(b.frames, x, false);
+            funded = admit(b, p, x, false);
             funded.is_some()
         }
     };
@@ -324,11 +390,18 @@ pub(super) const FRAME0_KEEP: crate::sysconf::Flag = crate::sysconf::Flag { key:
 pub(super) const FRAME0_CHECK_MAX_FRAMES: usize = 4;
 
 /// Whether frame 0 of a batch of `avail` frames is worth the edge check (one more decode): the rule of #5 is on
-/// (`drop`), the batch holds several frames and at most `FRAME0_CHECK_MAX_FRAMES`, and the record is short enough for
-/// the decode (`FRAME1_CHECK_MAX` points).
+/// (`drop`), the batch holds several frames and at most `FRAME0_CHECK_MAX_FRAMES`, and the frame read is short enough
+/// for the decode (`points` per channel at most `FRAME1_CHECK_MAX`, `read_points`).
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn frame0_check_wanted(avail: usize, drop: bool, memsel: u32) -> bool {
-    drop && (2..=FRAME0_CHECK_MAX_FRAMES).contains(&avail) && memsel <= FRAME1_CHECK_MAX
+pub(super) fn frame0_check_wanted(avail: usize, drop: bool, points: u32) -> bool {
+    drop && (2..=FRAME0_CHECK_MAX_FRAMES).contains(&avail) && points <= FRAME1_CHECK_MAX
+}
+
+/// The points per channel a frame of batch `b` holds as read, the decode's cost: the record's, divided by the factor
+/// of the FPGA compression (a 1 M record of the live compression at 1 ms/div, k 156, is 6.4 k points).
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn read_points(b: &Settings, p: &hz::Params) -> u32 {
+    p.memsel / seq::compress_k(b, p)
 }
 
 /// Whether frame 0 of a batch of `avail` frames is left out: never with the rule of #5 off (`drop` false) or in a
@@ -401,13 +474,19 @@ pub(super) fn frame1_off_trigger(f: &Frame, s: &Settings) -> bool {
 
 #[cfg(any(target_os = "linux", test))]
 /// The check of `frame1_off_trigger`: whether `f` has a crossing of the level in the trigger's direction within
-/// `FRAME1_SPAN` samples of `pre`, for an edge trigger on a channel with DC or HF reject coupling.
+/// `FRAME1_SPAN` samples of `pre`, for an edge trigger on a channel with DC or HF reject coupling. A frame of min/max
+/// pairs (`Frame::envelope`, the live compression) is checked on its points: a crossing in the trigger's direction
+/// between two samples always shows as one between two points (the point before stays on the old side, the pair that
+/// holds the edge reaches over the level), so a record at the trigger point is never left out; a pair that holds an
+/// edge of the other direction can show one too, so the check passes a little more than on raw samples. The window is
+/// `FRAME1_SPAN` samples wide for pairs too (`FRAME1_SPAN / k + 2` points, k samples a point). Left
+/// unchecked, frame 0 of every batch of two at 1 ms/div was left out (unit 2026-12-08, 1 ch 100 kpts k 15: 23 of 45
+/// records a second against 46 of 46 raw).
 pub(super) fn edge_check(f: &Frame, s: &Settings) -> Edge {
     use oos_hal::dho::tpu::{Coupling, Slope};
     if !matches!(s.trigger, oos_hal::dho::seq::Trig::Edge)
         || !(1..=4).contains(&s.trig_src)
         || !matches!(s.trig_couple, Coupling::Dc | Coupling::HfReject)
-        || f.envelope
     {
         return Edge::Unchecked;
     }
@@ -419,10 +498,15 @@ pub(super) fn edge_check(f: &Frame, s: &Settings) -> Edge {
     // a fifth of a division: an edge the trigger took crosses it, noise on a flat level near the level does not
     let hyst = (0.2 * s.ch[tc].scale) as f32;
     let level = s.level as f32;
+    // pairs count in points, k samples each (`dt` is k sample periods of the acquisition): the window stays 32 samples
+    // wide, as on raw samples. For pairs `SLOW_EDGE_SPAN` is in points too, so it covers the whole record and
+    // `slow_slope` never applies to them; the slow cases still come out `At` through the in-band crossing.
+    let k = if f.envelope { (f.dt * f.acq.0).round().max(1.0) as usize } else { 1 };
+    let span1 = if f.envelope { FRAME1_SPAN.div_ceil(k) + 2 } else { FRAME1_SPAN };
     let near = |span| {
         oos_dsp::edges::edge_near(v, f.pre, level, hyst, s.slope != Slope::Falling, s.slope == Slope::Either, span)
     };
-    if near(FRAME1_SPAN).is_some() {
+    if near(span1).is_some() {
         return Edge::At;
     }
     // a slow edge: the comparator does not fire exactly at the level, and a slow slope takes many samples between the

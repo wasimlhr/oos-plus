@@ -6,6 +6,7 @@
 //! settings they bring along. A new item gets its action here and its text in `menu_text.rs`.
 
 use super::*;
+use crate::settings::Resets;
 
 impl Ui {
     /// The shared rows a protocol's set-up gives (its baud rate, bits, parity ...) into the decoder of `m`.
@@ -470,15 +471,19 @@ impl Ui {
                 let pos = sources.iter().position(|&id| id == selected).unwrap_or(0);
                 let id = sources[(pos as i32 + d).rem_euclid(sources.len() as i32) as usize];
                 self.set_trigger_source(id, secondary);
+                // a new source changes what is captured: as `:TRIGger:...:SOURce`, the statistics start over
+                self.settings_changed();
             }
             return;
         }
         // the steppers that add a step to a value and stop at the limits of the range table (`ranges.rs`)
         if self.range_step(it, d) {
-            // the reference level restarts the averaging and the picture of the spectrum
+            // the reference level restarts the averaging and the picture of the spectrum, and nothing else (its row's
+            // resets, as upstream's menu row)
             if it == Item::SpecRef {
                 self.azr.spec_avg = None;
                 self.analyzer_update();
+                return;
             }
             // a level of a reference trigger does not restart what was measured
             if !(matches!(it, Item::TrigLevel | Item::TrigLevel2) && self.m.trig_ref.is_some()) {
@@ -495,8 +500,9 @@ impl Ui {
             return;
         }
         let _ = self.adjust_scope(it, d) || self.adjust_tools(it, d) || self.adjust_more(it, d);
-        // nor does which values a trend chart shows
-        if matches!(it, Item::TrendSel(_)) {
+        // nor does which values a trend chart shows, nor the dock of the strip (the fork's own row of `strip`, which
+        // resets nothing, as upstream's dock row: the statistics card follows it)
+        if matches!(it, Item::TrendSel(_) | Item::StripDock) {
             self.relayout();
             if self.m.run == RunState::Run { self.dirty_map = true; }
             return;
@@ -572,9 +578,6 @@ impl Ui {
                     m.zdelay = m.delay + place * new * HDIV;
                 }
             }
-            Item::TrigSrc => {
-                m.trig_src = src_step(m.trig_src, NCH, d);
-            }
             Item::TrigType => {
                 let i = TRIG_TYPES.iter().position(|&x| x == m.trig_type).unwrap_or(0);
                 let t = TRIG_TYPES[cycle(i, TRIG_TYPES.len(), d)];
@@ -588,7 +591,6 @@ impl Ui {
                     m.trig_level2 = m.trig_level2.min(m.trig_level);
                 }
             }
-            Item::TrigSrc2 => m.trig_src2 = src_step(m.trig_src2, NCH, d),
             Item::TrigWhen => {
                 let all: &[WhenKind] = if m.trig_type == TrigType::Runt {
                     &[WhenKind::Off, WhenKind::Gt, WhenKind::Lt, WhenKind::In, WhenKind::Out]
@@ -908,17 +910,30 @@ impl Ui {
             let keys = self.m.row_keys();
             self.m.meas_slots.retain(|(_, k)| keys.contains(k));
         }
+        self.meas_bg.tally.clear();
         self.replay.clear_deferred_statistics();
         self.reset_catalog_statistics();
     }
 
+    /// A change of what is measured: the picture, an armed Single and the statistics start over.
     pub(super) fn settings_changed(&mut self) {
+        self.settings_changed_by(Resets::Statistics);
+    }
+
+    /// A change that makes `resets` start over (a row's `Setting::resets`, settings.rs): `Statistics` the picture,
+    /// an armed Single and the statistics of the measurements, `Picture` the first two, `Nothing` nothing.
+    pub(super) fn settings_changed_by(&mut self, resets: Resets) {
+        if matches!(resets, Resets::Nothing { .. }) {
+            return;
+        }
         self.acquiring_changed();
-        self.clear_measurement_statistics();
+        if resets == Resets::Statistics {
+            self.clear_measurement_statistics();
+        }
     }
 
     /// What a change of a setting and a Run, Stop or Single have in common, without clearing the statistics: those
-    /// three change no setting, so the statistics of what was acquired stay.
+    /// three change no setting, so the statistics of what was acquired stay (oos-plus).
     pub(super) fn acquiring_changed(&mut self) {
         // whatever moved the upper level (50 %, SCPI's LEVel, a fit) leaves the two levels in order
         self.m.order_trigger_levels();

@@ -10,11 +10,14 @@
 //! row of its own; the density sets them), the lower pane Split keeps (`split_pane`: no menu row) and the window of
 //! each trace (the menu offers the windows the layout has).
 
-use super::{Arg, Choice, CustomIo, Scpi, Setting, Ty, Unknown, Val};
+use super::{Arg, Choice, CustomIo, Resets, Scpi, Setting, Ty, Unknown, Val};
 use crate::model::{step_index, Density, Grid, DOTS, HDMI_MODES, PANES, PANES_N, PERSIST, TEXT_SIZES};
 
 /// The slices, in the order of the docs table.
 pub const SLICES: [&[Setting]; 5] = [&VIEW, &DENSITY, &PANE, &DRAW, &TEXT];
+
+/// What a change of a row of this table makes start over, unless the row says otherwise.
+const RESETS: Resets = Resets::picture("how the trace and the screen look, not what is measured");
 
 /// Written after `mdepth`.
 pub const VIEW: [Setting; 5] = [
@@ -25,6 +28,7 @@ pub const VIEW: [Setting; 5] = [
         label: "Persistence",
         #[cfg(test)]
         doc: "How long a drawn waveform stays on the screen.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(m.persist),
@@ -37,6 +41,7 @@ pub const VIEW: [Setting; 5] = [
         label: "Intensity",
         #[cfg(test)]
         doc: "Brightness of the waveforms; 0 is refused, a value below 10 sets 10.",
+        resets: RESETS,
         accept: Some((1.0, 100.0)),
         step: None,
         get: |m, _| Val::U32(m.intensity),
@@ -57,6 +62,7 @@ pub const VIEW: [Setting; 5] = [
         label: "Grid",
         #[cfg(test)]
         doc: "Selects the graticule and preserves accumulated measurement statistics and an armed Single capture.",
+        resets: Resets::nothing("the screen draws the grid style it reads, and nothing else changes"),
         accept: None,
         step: None,
         get: |m, _| Val::Index(GRIDS.iter().position(|&g| g == m.grid).unwrap_or(0)),
@@ -69,6 +75,7 @@ pub const VIEW: [Setting; 5] = [
         label: "Grid bright.",
         #[cfg(test)]
         doc: "Brightness of the graticule; a value below 10 sets 10.",
+        resets: RESETS,
         accept: Some((0.0, 100.0)),
         step: None,
         get: |m, _| Val::U32(m.grid_bright),
@@ -81,6 +88,7 @@ pub const VIEW: [Setting; 5] = [
         label: "Grid frame",
         #[cfg(test)]
         doc: "A frame around the graticule with ticks every fifth of a division; none with the grid off.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Bool(m.grid_frame),
@@ -105,6 +113,7 @@ pub const DENSITY: [Setting; 1] = [Setting {
     doc: "On the Windows page (Full screen): what the screen shows around the plot, the bars and cards, or the plot \
           alone. A setup that says Split or Four reads as Scope: the windows and the lower pane are their own \
           settings now.",
+    resets: Resets::nothing("the screen's layout: the menu sets the windows and the panes up itself"),
     accept: None,
     step: None,
     get: |m, _| Val::Index(Density::ALL.iter().position(|&d| d == m.density).unwrap_or(0)),
@@ -121,6 +130,7 @@ pub const PANE: [Setting; 1] = [Setting {
     doc: "On the Windows page: what shows under the plot, a pane of the spectrum, the results, the events, the trend \
           or the bus view, or nothing. It does not depend on the arrangement of the traces or on Full screen (which \
           takes it away and gives it back).",
+    resets: RESETS,
     accept: None,
     step: None,
     get: |m, _| Val::Index(m.pane),
@@ -136,6 +146,7 @@ pub const DRAW: [Setting; 5] = [
         label: "Colour grade",
         #[cfg(test)]
         doc: "Colours the persistence by how often a point was hit.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Bool(m.color_grade),
@@ -148,6 +159,7 @@ pub const DRAW: [Setting; 5] = [
         label: "HDMI lines",
         #[cfg(test)]
         doc: "The live channels on the monitor (HDMI Waveform or Layout) are thin lines at the monitor's resolution (on), or               the phosphor of the panel stretched to it (off: persistence and colour grade, with blocky edges).",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Bool(m.hdmi_lines),
@@ -159,8 +171,9 @@ pub const DRAW: [Setting; 5] = [
         ty: Ty::Custom(&DOTS_IO),
         label: "Dots",
         #[cfg(test)]
-        doc: "Off joins the samples with lines, On draws every sample as a dot, Auto draws lines with the samples \
-              marked once they lie 8 pixels apart, and dots in XY.",
+        doc: "Off joins the samples with lines, On draws every sample as a dot, Auto draws lines with \
+              the samples marked once they lie 8 pixels apart, and dots in XY.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(m.dots as usize),
@@ -180,6 +193,7 @@ pub const DRAW: [Setting; 5] = [
         label: "Bottom bar",
         #[cfg(test)]
         doc: "The bottom bar as cards or as one compact line.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(m.bar_compact as usize),
@@ -201,6 +215,7 @@ pub const DRAW: [Setting; 5] = [
         #[cfg(test)]
         doc: "What a monitor on the HDMI port shows: the panel, the waveform alone, or a layout of its own; the menu \
               steps to the end of the list and stops.",
+        resets: RESETS,
         accept: None,
         step: Some(|m, _, d| {
             let i = HDMI_MODES.iter().position(|&h| h == m.hdmi).unwrap_or(0);
@@ -227,6 +242,7 @@ pub const TEXT: [Setting; 1] = [Setting {
     label: "Text size",
     #[cfg(test)]
     doc: "The size of the text on the screen; the menu steps to the end of the list and stops.",
+    resets: RESETS,
     accept: None,
     step: Some(|m, _, d| Val::Index(step_index(m.text_size.index(), TEXT_SIZES.len(), d))),
     get: |m, _| Val::Index(m.text_size.index()),

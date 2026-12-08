@@ -235,8 +235,7 @@ impl Ui {
             let next = (self.bode_source() as i32 + d).rem_euclid(SOURCES.len() as i32) as usize;
             self.m.bode_gen = [BUILTIN, self.ext_model(), FREE][next];
             if self.bode_mode() != before {
-                self.bode.points.clear();
-                self.bode.cursor = 0;
+                self.bode_forget_points();
             }
             return true;
         }
@@ -677,6 +676,20 @@ impl Ui {
     /// SCPI: start/stop the sweep and the result as "f,middle,phase_deg;..." (empty while none).
     /// The middle field is dB for the control loop and for PSRR (and always for a free sweep). In impedance mode it
     /// is the linear Vout/Vin ratio.
+    /// The mode row (settings/bode.rs) changed from `before`, in its menu row or by `:BODE:MODE`: the points of the
+    /// last sweep are of the mode before, so they go.
+    pub fn bode_mode_changed_from(&mut self, before: bode::Mode) {
+        if self.m.bode_mode != before {
+            self.bode_forget_points();
+        }
+    }
+
+    /// The points of the last sweep go, and the cursor with them.
+    fn bode_forget_points(&mut self) {
+        self.bode.points.clear();
+        self.bode.cursor = 0;
+    }
+
     pub fn bode_run(&mut self, on: bool) {
         if on != self.bode.running {
             self.bode_activate(Item::BodeRun);
@@ -1134,6 +1147,7 @@ mod tests {
             la: None,
             pairs: false,
             peak: false,
+            point_sampled: false,
             input: Default::default(),
         });
         ui.m.run = RunState::Stop;

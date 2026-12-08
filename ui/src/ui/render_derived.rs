@@ -466,7 +466,7 @@ impl Ui {
     /// Test/legacy adapter; production rendering reuses immutable timed results.
     #[cfg(test)]
     pub(super) fn math_source(&self, s: usize, below: usize) -> Vec<f32> {
-        self.math_source_record(s, below).map_or_else(Vec::new, |w| w.v.as_ref().clone())
+        self.math_source_record(s, below).map_or_else(Vec::new, |w| w.v.to_vec())
     }
 
     /// The waveform of math channel `k` (empty for FFT/Off or missing sources).
@@ -474,7 +474,7 @@ impl Ui {
         if self.m.math_ch(k).op == MathOp::Fft {
             return Vec::new();
         }
-        self.math_record(k).ok().flatten().map_or_else(Vec::new, |w| w.v.as_ref().clone())
+        self.math_record(k).ok().flatten().map_or_else(Vec::new, |w| w.v.to_vec())
     }
 
     /// The waveform of the selected math channel.
@@ -520,7 +520,7 @@ impl Ui {
             label: format!("M{}", k + 1),
             t0: sig.t0,
             dt: sig.dt,
-            v: sig.v.clone(),
+            v: sig.v.to_arc(),
             vpd: sc[c.scale.min(sc.len() - 1)] as f32,
             offset: 0.0,
             on: true,
@@ -646,7 +646,7 @@ impl Ui {
                 return None;
             };
             let df = w.dt;
-            let db = w.v.as_ref();
+            let db = &w.v[..];
             if db.is_empty() {
                 cv.no_clip();
                 return None;

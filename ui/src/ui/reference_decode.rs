@@ -288,7 +288,7 @@ impl Ui {
             }
             let scales = math_scales();
             let vpd = scales[c.scale.min(scales.len() - 1)] as f32;
-            return Ok((Samples::Shared(Arc::clone(&sig.v)), sig.dt, sig.t0, vpd));
+            return Ok((Samples::Shared(sig.v.to_arc()), sig.dt, sig.t0, vpd));
         }
         let (v, dt, t0, vpd) = match decode_wave(id).ok_or("Invalid decoder source")? {
             WaveId::Ref(i) => {
@@ -649,6 +649,7 @@ mod tests {
                 la: None,
                 pairs,
                 peak: rec_peak,
+                point_sampled: false,
                 input: Default::default(),
             });
             ui.counts.wfm_total += 1;
@@ -692,6 +693,7 @@ mod tests {
                 la: None,
                 pairs: false,
                 peak: rec_peak,
+                point_sampled: false,
                 input: Default::default(),
             });
             ui.search_events().len()
@@ -875,6 +877,7 @@ mod tests {
             la: None,
             pairs: false,
             peak: false,
+            point_sampled: false,
             input: Default::default(),
         };
         rec.ch[1] = clock.v.as_ref().clone();
@@ -939,6 +942,7 @@ mod tests {
             la: None,
             pairs: false,
             peak: false,
+            point_sampled: false,
             input: Default::default(),
         };
         ui.m.dec_src = 0;
@@ -993,6 +997,7 @@ mod tests {
             la: None,
             pairs: envelope,
             peak: false,
+            point_sampled: false,
         };
         ui.m.dec_src = 0;
         ui.last[0] = Some(record(false, frame.clone()));

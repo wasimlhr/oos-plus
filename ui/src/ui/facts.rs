@@ -418,22 +418,17 @@ impl Ui {
             [a] => *a,
             _ => return Err(()),
         };
-        // the page, while it shows this channel, has the answer already (the same fold, the same gates): the query does
-        // not fold a whole deep record again, which took seconds and answered after the next command
-        let shown = id == WaveId::Ch(self.m.bw_src.min(n_ch() - 1)) && self.bw_current();
-        let r = match shown {
-            // a finished page without numbers (a locked signal, two edges) is the answer too: no fold of the record again
-            true => match self.azr.bw.clone() {
-                Some(r) => r,
-                None => return Ok(f64::NAN),
-            },
-            false => {
-                let Some((v, dt)) = self.bw_samples(id) else { return Ok(f64::NAN) };
-                if v.len() < 1000 || !(dt > 0.0) {
-                    return Ok(f64::NAN);
+        // bounded on the frame loop (bwtest_fold.rs, `bw_fact`)
+        let r = match self.bw_fact(id) {
+            Ok(Some(r)) => r,
+            Ok(None) => return Ok(f64::NAN),
+            // a record over the frame loop's bound: the query waits for its fold on the worker (`QueryFence`)
+            Err(key) => {
+                if !matches!(item, "RISE" | "BW" | "OVER") {
+                    return Err(());
                 }
-                let Ok(fit) = Self::bw_fit(v, dt, self.m.bw_hint, self.m.bw_bins) else { return Ok(f64::NAN) };
-                fit.r
+                self.bw_wait(key);
+                return Ok(f64::NAN);
             }
         };
         Ok(match item {

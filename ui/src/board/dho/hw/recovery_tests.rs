@@ -3,6 +3,7 @@
 
 use super::*;
 use oos_hal::dho::{boot::Clock, bus::Bus, seq, sim};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::{cell::RefCell, io::Read, rc::Rc};
 
 #[derive(Default)]
@@ -17,6 +18,8 @@ struct Fault {
     fail_la: bool,
     /// while set: the play never reports done, and each look at it runs this (a settings change during the wait)
     no_trigger: Option<Box<dyn Fn()>>,
+    /// run once at the next C2H transfer (the screen acting while the thread reads)
+    during_read: Option<Box<dyn FnOnce()>>,
 }
 struct Bar(sim::Bar, Rc<RefCell<Fault>>);
 impl Bus for Bar {
@@ -56,7 +59,11 @@ impl Read for Stream {
         if f.reads == f.stall {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
+        let during = f.during_read.take();
         drop(f);
+        if let Some(during) = during {
+            during();
+        }
         self.0.read(buf)
     }
 }
@@ -79,14 +86,20 @@ impl port::Port for Port {
 }
 
 fn fixture() -> (Loop<Port>, Rc<RefCell<Fault>>) {
+    fixture_every(50_000_000_000)
+}
+
+/// `fixture` with a trigger every `period_fs`.
+fn fixture_every(period_fs: i128) -> (Loop<Port>, Rc<RefCell<Fault>>) {
     plan::force_prearm(Some(false));
+    crate::board::policy::compress::force(Some(false)); // raw batches: the intake these tests count, not the pairs
     let want = settings(&crate::model::Model::default(), false);
     let p = seq::State::handover(want.mask, None).configure(&want, None, None).unwrap().1;
     let scene = sim::Scene {
         volts: Box::new(|_, _| 0.0),
         la: None,
         first_fs: 1_000_000_000,
-        period_fs: Some(50_000_000_000),
+        period_fs: Some(period_fs),
         auto_fs: None,
         view: sim::View {
             cal: std::array::from_fn(|c| (want.ch[c].scale, want.ch[c].offset)),
@@ -510,30 +523,30 @@ fn a_batch_read_laps_read_and_intake_and_adds_its_payload() {
 
 // Break it catches: frames the loop hands the deposit pipe (`BatchRun::take`, `Pipe::feed`) or its queue counted in
 // no place or in two, read with the production answer. With no worker thread holding it, the fed batch ends at once,
-// its frames unclaimed.
+// its frames unclaimed. The view admits the newest record (draw-pipeline plan, step 3c): it goes with its batch, and its
+// copy queued for the screen's readers counts nothing.
 #[test]
 fn a_batch_fed_through_the_loop_balances_at_each_cut() {
     use crate::board::pipe::Cause;
     let (mut l, _) = fixture();
     let c = own_counters(&mut l);
     let pipe: &'static crate::drawpipe::Pipe = Box::leak(Box::new(crate::drawpipe::Pipe::start(0, false, c)));
-    // oos-plus: Dots On, upstream's default (the fork's is Off): the view admits no newest record to the workers
-    // (`Pipe::admits_newest`), so the newest frame is the screen's queue's, as this test counts it
-    let m = crate::model::Model { dots: crate::model::Dots::On, ..Default::default() };
-    pipe.set_view(Some(&m), 970, 448);
+    // Dots On (oos-plus: the default is Off, upstream's Auto): the pipe leaves the newest record to the screen's
+    // queue, the cut the second half counts (Auto admits it)
+    pipe.set_view(Some(&crate::model::Model { dots: crate::model::Dots::On, ..Default::default() }), 970, 448);
     let _workers = crate::board::pipe::stand_in(pipe);
     l.pass();
     let [acquired, used, dropped, in_flight, _] = counts(c, &l);
     let causes = c.by_cause().0;
     assert!(causes[Cause::Unclaimed as usize] > 0, "the loop fed the pipe: {:?}", causes);
-    assert_eq!((acquired, used, in_flight), (dropped + 1, 0, 1), "the newest frame queued");
-    // the screen's step takes the queued frame
-    let queued = {
+    assert_eq!((acquired, used, in_flight), (dropped, 0, 0), "the newest frame went with its batch");
+    // the screen's step takes the queued copy, for its readers only
+    let copy = {
         let mut g = lock(&l.out);
         let stamp = g.stamp;
-        g.pop_current(stamp, c).is_some() as u64
+        g.pop_current(stamp, c)
     };
-    crate::board::pipe::Counters::add(&c.used, queued);
+    assert!(copy.is_some_and(|f| f.drawn), "the copy of a record the workers draw");
     let [acquired, used, dropped, in_flight, _] = counts(c, &l);
     assert_eq!((in_flight, acquired), (0, used + dropped));
 }
@@ -572,13 +585,16 @@ fn a_failed_display_read_of_a_segment_is_no_lost_capture() {
     assert_eq!(counts(c, &l)[4], 0);
 }
 
-/// Workers that give no buffer back: the loop runs out of them (`Cause::NoBuffer`).
+/// Workers that give no buffer back: the loop runs out of them (`Cause::NoBuffer`). They admit every newest record.
 /// What they take ends unclaimed, as a pipe's batch that nobody draws.
 struct Hoard(&'static crate::board::pipe::Counters);
 
 impl crate::board::pipe::Workers for Hoard {
     fn accepting(&self) -> bool {
         true
+    }
+    fn admits_newest(&self, _: &crate::board::Frame) -> Option<u64> {
+        Some(0)
     }
     fn take_buffer(&self) -> Option<Box<dyn std::any::Any + Send>> {
         None
@@ -594,11 +610,105 @@ impl crate::board::pipe::Workers for Hoard {
     fn help_done(&self, _: &mut crate::board::pipe::Helper) {}
 }
 
-// Break it catches: a batch of two whose newest frame is off the trigger point while the workers hold every buffer
-// counted twice or not at all on its way through `BatchRun::take` (frame 0 for want of a buffer, frame 1 filtered):
-// the intake does not return to zero, or the balance fails.
+// Break it catches (draw-pipeline plan, step 3c: the queue route is gone): a batch the workers take, read while they
+// hold every buffer (not funded: workers without a ledger), sent to the screen's queue to be drawn there over several
+// steps, split from its newest, or its records counted twice or not at all on their way through `BatchRun::take`.
+// Without a buffer to swap in the workers' share is left out for want of one, once; its newest goes to the screen,
+// drawn there, and frames 0 and 1 are filtered as in any long batch; the intake returns to zero and the balance holds.
+// The trigger is AC coupled, which the edge check cannot judge, and the workers admit the newest, so each batch has
+// frames for them and asks for a buffer.
 #[test]
-fn no_buffer_and_a_filtered_newest_frame_leave_the_intake_once() {
+fn a_batch_without_a_buffer_to_swap_leaves_the_workers_share_out() {
+    use crate::board::pipe::Cause;
+    let (mut l, _) = fixture();
+    // 100 k points of one channel: a long batch of twenty frames (`plan::batch_plan`)
+    let m = crate::model::Model {
+        mdepth: crate::model::mdepths().iter().position(|d| d.1 == 100_000).unwrap(),
+        trig_coup: crate::model::TrigCoup::Ac,
+        ..Default::default()
+    };
+    lock(&l.out).want = Some(settings(&m, false));
+    let c = own_counters(&mut l);
+    let _workers = crate::board::pipe::stand_in(Box::leak(Box::new(Hoard(c))));
+    for _ in 0..12 {
+        let (before, fed) = (counts(c, &l)[0], c.by_cause().0[Cause::Unclaimed as usize]);
+        let (nobuf, filtered) = (c.by_cause().0[Cause::NoBuffer as usize], c.by_cause().0[Cause::Filtered as usize]);
+        l.pass();
+        let [acquired, used, dropped, in_flight, _] = counts(c, &l);
+        assert_eq!((c.intake.load(std::sync::atomic::Ordering::Relaxed), used), (0, 0));
+        assert_eq!(acquired, dropped + in_flight, "{:?}", c.by_cause());
+        if acquired > before && c.by_cause().0[Cause::Unclaimed as usize] == fed {
+            // read and not fed: frames 0 and 1 filtered, the newest queued, the rest left out once for want of a buffer
+            let read = acquired - before;
+            let nobuf = c.by_cause().0[Cause::NoBuffer as usize] - nobuf;
+            let filtered = c.by_cause().0[Cause::Filtered as usize] - filtered;
+            assert!(read > 4, "a long batch: {}", read);
+            assert_eq!((filtered, nobuf), (2, read - 3), "{:?}", c.by_cause());
+            assert!(lock(&l.out).queue.back().is_some_and(|f| !f.drawn), "its newest queued, drawn by the screen");
+            return;
+        }
+        assert_eq!(c.by_cause().0[Cause::NoBuffer as usize], nobuf, "fed: no record left out for want of a buffer");
+    }
+    panic!("the workers' buffers never ran out: {:?}", c.by_cause());
+}
+
+/// Workers that count what the loop asks of them: the batches fed and the buffers asked for. They admit every newest
+/// record offered.
+#[derive(Default)]
+struct Tally {
+    fed: AtomicUsize,
+    asked: AtomicUsize,
+}
+
+impl crate::board::pipe::Workers for Tally {
+    fn accepting(&self) -> bool {
+        true
+    }
+    fn admits_newest(&self, _: &crate::board::Frame) -> Option<u64> {
+        Some(0)
+    }
+    fn take_buffer(&self) -> Option<Box<dyn std::any::Any + Send>> {
+        self.asked.fetch_add(1, Relaxed);
+        None
+    }
+    fn feed(&self, _: crate::board::pipe::Feed) {
+        self.fed.fetch_add(1, Relaxed);
+    }
+    fn help(&self, _: &mut crate::board::pipe::Helper) -> bool {
+        false
+    }
+    fn help_done(&self, _: &mut crate::board::pipe::Helper) {}
+}
+
+// Break it catches: the unit readings of a batch (trigger lamp, mask and zone units) published without the stamp of
+// the settings it was read under, so the UI cannot tell them from the readings of its current settings.
+#[test]
+fn a_batch_publishes_its_readings_with_its_stamp() {
+    let _workers = crate::drawpipe::keep_out();
+    let (mut l, f) = fixture();
+    lock(&l.out).stamp = 7;
+    // the UI moves to stamp 8 while the batch of stamp 7 is read: its readings still carry 7
+    let out = l.out.clone();
+    f.borrow_mut().during_read = Some(Box::new(move || lock(&out).stamp = 8));
+    for _ in 0..3 {
+        if lock(&l.out).trig_fired.is_some() {
+            break;
+        }
+        l.pass();
+    }
+    let read = l.batch.fresh.as_ref().map(|f| f.4);
+    let g = lock(&l.out);
+    assert!(f.borrow().during_read.is_none(), "the batch was read");
+    assert_eq!((read, g.readings_stamp, g.stamp), (Some(7), 7, 8), "the readings carry the batch's stamp");
+    assert!(g.trig_fired.is_some(), "the trigger status read");
+}
+
+// Break it catches: a batch of two whose frame 0 and frame 1 are both off the trigger point (the flat signal of the
+// fixture never crosses the level) still fed to the workers with an empty range: its buffer swapped for one of theirs,
+// its reservation lent and every worker woken for nothing; its frames counted otherwise than as filtered, or the
+// intake not back at zero.
+#[test]
+fn a_batch_with_nothing_for_the_workers_is_not_fed() {
     use crate::board::pipe::Cause;
     let (mut l, _) = fixture();
     // 1 M points of one channel: two frames fill a read (`plan::batch_plan`)
@@ -608,25 +718,42 @@ fn no_buffer_and_a_filtered_newest_frame_leave_the_intake_once() {
     };
     lock(&l.out).want = Some(settings(&m, false));
     let c = own_counters(&mut l);
-    let _workers = crate::board::pipe::stand_in(Box::leak(Box::new(Hoard(c))));
-    let mut causes = c.by_cause().0;
-    for _ in 0..12 {
-        let (before, queued) = (counts(c, &l)[0], lock(&l.out).queued());
+    let w: &'static Tally = Box::leak(Box::default());
+    let _workers = crate::board::pipe::stand_in(w);
+    for _ in 0..6 {
         l.pass();
         let [acquired, used, dropped, in_flight, _] = counts(c, &l);
-        assert_eq!((c.intake.load(std::sync::atomic::Ordering::Relaxed), used), (0, 0));
-        assert_eq!(acquired, dropped + in_flight, "{:?}", c.by_cause());
-        let now = c.by_cause().0;
-        if now[Cause::NoBuffer as usize] > causes[Cause::NoBuffer as usize] {
-            let d = |k: Cause| now[k as usize] - causes[k as usize];
-            let read = acquired - before;
-            assert_eq!((read, d(Cause::NoBuffer), d(Cause::Filtered)), (2, 1, 1), "{:?} -> {:?}", causes, now);
-            assert_eq!(lock(&l.out).queued(), queued, "the newest frame is not queued");
-            return;
-        }
-        causes = now;
+        assert_eq!((c.intake.load(Relaxed), used, in_flight), (0, 0, 0));
+        assert_eq!((acquired, c.by_cause().0[Cause::Filtered as usize]), (dropped, dropped), "{:?}", c.by_cause());
     }
-    panic!("the workers' buffers never ran out: {:?}", c.by_cause());
+    let acquired = counts(c, &l)[0];
+    assert!(acquired >= 6 && acquired.is_multiple_of(2), "batches of two read: {}", acquired);
+    assert_eq!((w.fed.load(Relaxed), w.asked.load(Relaxed)), (0, 0), "never fed, no buffer asked for");
+}
+
+// Break it catches: a hardware average batch of two frames off the trigger point (the fixture's flat signal never
+// crosses the level) left out by the checks of frame 0 and frame 1, which are off in average mode (`f0_drop`): the
+// average publishes no frame, or goes to the workers. The batch shows its newest frame, the other is not taken.
+#[test]
+fn hardware_average_publishes_a_batch_of_two_frames_off_the_trigger_point() {
+    use crate::board::pipe::Cause;
+    // a trigger every 20 ms: the fill (25 ms after the first) ends with two
+    let (mut l, _) = fixture_every(20_000_000_000_000);
+    let m = crate::model::Model { acq: crate::model::AcqMode::Average, avg_hw: true, ..Default::default() };
+    lock(&l.out).want = Some(settings(&m, false));
+    let c = own_counters(&mut l);
+    let w: &'static Tally = Box::leak(Box::default());
+    let _workers = crate::board::pipe::stand_in(w);
+    for n in 1..=4 {
+        l.pass();
+        assert!(l.config.avg.is_some(), "hardware average configured");
+        assert_eq!(l.batch.fresh.as_ref().map(|f| f.2), Some(2), "a batch of two frames");
+        let g = lock(&l.out);
+        assert_eq!(g.queue.iter().filter(|f| f.hw_avg).count(), n, "each batch publishes its average");
+        assert_eq!(c.by_cause().0[Cause::Filtered as usize], 0, "no frame left out by the edge checks");
+        assert_eq!(c.by_cause().0[Cause::NotTaken as usize], n as u64, "the older frame of each batch not taken");
+    }
+    assert_eq!((w.fed.load(Relaxed), w.asked.load(Relaxed)), (0, 0), "an average is not for the workers");
 }
 
 /// Workers that take every batch and give no buffer back (what they take ends unclaimed), and admit its newest record
@@ -697,6 +824,32 @@ fn the_admitted_newest_of_a_fed_batch_is_marked_and_its_number_kept() {
     let g = lock(&l.out);
     assert!(!g.queue.is_empty() && g.queue.iter().all(|f| !f.drawn));
     assert_eq!(l.batch.fresh.as_ref().and_then(|f| f.5), g.queue.back().map(|f| f.seq));
+}
+
+// Break it catches (draw-pipeline plan, step 3c): the newest record of a live-compressed batch, whose raw read stands
+// for it as the screen's record, left out of its batch for the screen to draw ahead of the others (the early-newest
+// route), or its raw read no longer the record queued for the screen's readers.
+#[test]
+fn a_compressed_batch_takes_its_newest_and_the_raw_read_stays_the_record() {
+    let (mut l, f) = fixture();
+    let c = own_counters(&mut l);
+    lock(&l.out).want.as_mut().unwrap().compress = 4;
+    let w: &'static Admit = Box::leak(Box::new(Admit {
+        c,
+        admit: true,
+        gen: 3.into(),
+        asked: Default::default(),
+        fed: Default::default(),
+    }));
+    let _workers = crate::board::pipe::stand_in(w);
+    l.pass();
+    assert_eq!(f.borrow().reads, 2, "the batch, then its newest frame raw");
+    let frames = l.batch.fresh.as_ref().map_or(0, |f| f.2 as usize);
+    assert!(frames > 1, "a batch for the workers");
+    assert_eq!(w.fed.lock().unwrap().clone(), vec![Some((frames - 1, 3))], "the newest in the workers' range");
+    let g = lock(&l.out);
+    let newest = g.queue.back().expect("the newest frame queued");
+    assert!(newest.drawn && !newest.envelope, "the raw read, not the pairs, marked as drawn by the workers");
 }
 
 // Break it catches (draw-pipeline plan, step 2a): the workers' range leaving out the newest record they admitted, or

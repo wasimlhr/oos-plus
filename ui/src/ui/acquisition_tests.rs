@@ -120,12 +120,10 @@ fn live_raw_at(tdiv: f64) {
         ui.meas_bg.worker.as_mut().unwrap().busy = false;
         // steps until the worker has answered the record waiting for it (however slow or loaded the computer)
         let t = std::time::Instant::now();
-        loop {
-            ui.step(0.02);
-            if (!ui.meas_bg.worker.as_ref().unwrap().busy && !ui.meas_bg.want) || t.elapsed().as_secs() > 20 {
-                break;
-            }
+        ui.step(0.02);
+        while (ui.meas_bg.worker.as_ref().unwrap().busy || ui.meas_bg.want) && t.elapsed().as_secs() <= 20 {
             std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.step(0.02);
         }
         let avg = ui.meas(0, Meas::Vavg);
         assert!((avg - high as f64 / 4.0).abs() < 0.03, "Mean live at {} s/div, round {}: {}", tdiv, round, avg);
@@ -1206,10 +1204,12 @@ fn average_starts_over_after_another_mode_chosen_while_stopped() {
         ui.m.acq = acq;
         ui.step(0.05);
     }
-    // RUN drops what was queued before it: the first frame after it
+    // RUN drops what was queued before it: the first frame after it, of the settings now in force (Normal with
+    // live compression and Average are different hardware settings, so the stamp moved)
     ui.m.run = RunState::Run;
     ui.step(0.05);
-    shared.lock().unwrap().queue.push_back(flat_frame(3, 0.0));
+    let stamp = ui.m.hw_stamp;
+    shared.lock().unwrap().queue.push_back(crate::board::Frame { stamp, ..flat_frame(3, 0.0) });
     ui.step(0.05);
     assert_eq!(mid(&ui), 0.0, "the first record after the mode change blended into the old average");
 }
@@ -1856,15 +1856,16 @@ fn the_frame_loop_counts_a_frame_on_the_other_slope_and_does_not_draw_it() {
 #[test]
 fn the_fast_budget_follows_the_period_of_the_frame_clock() {
     let b = |period: f32, other: f32, show: f32| crate::ui::Ui::fast_budget_of(period, other, show);
-    assert_eq!(b(33.333, 0.0, 0.0), 28.0, "the timer, nothing else in the step: as before");
-    assert_eq!(b(33.333, 2.0, 6.0), 23.0, "the timer: 31 ms less the rest, as before");
+    let timer = crate::pacing::period_ms_of(None);
+    assert_eq!(b(timer, 0.0, 0.0), 28.0, "the timer, nothing else in the step: as before");
+    assert_eq!(b(timer, 2.0, 6.0), 23.0, "the timer: 31 ms less the rest, as before");
     assert!((b(30.8, 2.0, 6.0) - 20.467).abs() < 1e-3, "flip clock: 2.53 ms less than on the timer");
     assert!(b(30.8, 0.0, 0.0) <= 30.8 - 5.3 + 1e-3);
     assert_eq!(b(30.8, 20.0, 10.0), 5.0, "never below 5 ms");
     // the period: three vblanks of the panel on the flip clock, the timer's otherwise
-    assert_eq!(crate::pacing::period_us_of(Some(97.4)), 30_800);
-    assert_eq!(crate::pacing::period_us_of(None), 33_333);
-    assert_eq!(crate::pacing::period_us_of(Some(0.0)), 33_333, "no refresh: the timer");
+    assert_eq!(crate::pacing::period_ns_of(Some(97.4)), 30_800_821);
+    assert_eq!(crate::pacing::period_ns_of(None), 33_333_333, "the timer's period exactly");
+    assert_eq!(crate::pacing::period_ns_of(Some(0.0)), 33_333_333, "no refresh: the timer");
 }
 
 // From the review of #602: after a Clear (no running average yet) the oldest queued frame starts the average and the
@@ -1961,8 +1962,7 @@ fn spectrum_panes_request_native_and_deep_raw_samples() {
     ui.xy = false;
     ui.step(0.0);
     assert!(ui.m.spectrum_needs_every_raw());
-    // oos-plus: upstream checks here its densities Four and Scope, which hide the pane. The fork has the arrangements
-    // instead (windows.rs), and every one of them keeps the pane: XY above is the case of a hidden pane
+    // oos-plus: upstream's densities Four and Scope hid the pane here; the fork's arrangements all keep it (XY hides it)
     ui.m.pane = 0;
     ui.step(0.0);
     assert!(!shared.lock().unwrap().needs_raw);

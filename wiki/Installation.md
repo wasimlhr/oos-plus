@@ -269,8 +269,10 @@ system**. This is the safe mode for a new installation.
 
 An update through kexec first installs from its kexec start, then restarts by itself into its trial start. With
 `update.warm_restart = off` in `/oos/system.conf` (and in builds before 20261206) it waits for a power cycle instead,
-with the kernel's text on the screen. The install start does not run acquisition. A direct install (a package without
-`trial kexec`, `--no-kexec` or `--new-dt`) needs a power-cycle to start its trial. See [[Updates and Going Back]].
+with the kernel's text on the screen. The install start does not run acquisition. A start whose kernel command line has
+a malformed [install word](https://github.com/dekajoule/oos/blob/main/docs/update.md#install-word) is an ordinary
+start, not an install start. A direct install (a package without `trial kexec`, `--no-kexec` or `--new-dt`) needs a
+power-cycle to start its trial. See [[Updates and Going Back]].
 
 To start OOS once more, tap **System > Start OOS again** (right under Boot mode) twice within 5 seconds, then
 power-cycle the scope. A dialog says what it did: `next boot: OOS`, or why it did not select OOS (an update job

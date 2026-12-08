@@ -56,6 +56,15 @@ pub(super) fn studio_box_w(views: usize) -> i32 {
     if views < 2 { 0 } else { NUM_W_STUDIO * views as i32 + 2 }
 }
 
+/// What the statistics of the measurements are of: the measurements, and the stretch of the record they read.
+#[derive(PartialEq)]
+struct MeasuredAs {
+    meas: Vec<(Meas, WaveId)>,
+    meas2: Vec<(usize, WaveId, WaveId)>,
+    /// the shown window as `measurement_bounds` takes it (s/div and delay); none with the gate on the full record
+    window: Option<(u32, u32)>,
+}
+
 /// A view not set up yet: the plot alone.
 pub(super) fn plot_alone() -> String {
     snapshot_of(&Model::default(), false, false, &[])
@@ -367,8 +376,12 @@ impl Ui {
         snapshot_of(&self.m, self.xy, self.full.on, &ui)
     }
 
-    /// Shows a kept view. A slot from before the views kept their own state (no `studio_state`) leaves the Ui's part as it is.
+    /// Shows a kept view. A slot from before the views kept their own state (no `studio_state`) leaves the Ui's part as
+    /// it is. The picture starts over; the statistics stay unless the view measures other measurements, whose rows they
+    /// are, or measures them over another stretch of the record (the zoom, `measurement_bounds`, while the gate is the
+    /// screen).
     fn view_apply(&mut self, slot: &str) {
+        let measured = self.measured_as();
         let new = slot.contains("studio_state=");
         self.m.meas.clear();
         self.m.meas2.clear();
@@ -437,8 +450,22 @@ impl Ui {
         self.studio.md = Default::default();
         self.m.studio_view = self.studio.view.token().to_string();
         self.dock_sync_setup();
-        self.settings_changed();
+        self.settings_changed_by(if measured == self.measured_as() {
+            crate::settings::Resets::picture("a view shows the same measurements in another arrangement")
+        } else {
+            crate::settings::Resets::Statistics
+        });
         self.relayout();
+    }
+
+    /// What the statistics are of.
+    fn measured_as(&self) -> MeasuredAs {
+        let (scale, delay) = self.view();
+        MeasuredAs {
+            meas: self.m.meas.clone(),
+            meas2: self.m.meas2.clone(),
+            window: (!self.m.meas_full_record).then(|| (scale.to_bits(), delay.to_bits())),
+        }
     }
 
     /// Shows view `j` (0-based); the one shown so far keeps its state.
@@ -660,6 +687,67 @@ mod tests {
         u.view_step(1);
         u.view_step(1);
         assert_eq!(u.m.view_cur, 0);
+    }
+
+    /// A view of the same measurements keeps their statistics; one of other measurements starts them over, as the
+    /// rows are of the measurements shown.
+    #[test]
+    fn a_view_of_the_same_measurements_keeps_the_statistics() {
+        let mut u = ui();
+        u.views_set(2);
+        let meas = vec![(Meas::Vpp, WaveId::Ch(0))];
+        u.m.meas = meas.clone();
+        let count = |u: &mut Ui| {
+            for _ in 0..4 {
+                u.step(0.05);
+            }
+            u.results.rows.first().map_or(0, |r| r.n)
+        };
+        assert!(count(&mut u) >= 2);
+        // the new view has no measurements
+        u.view_go(1);
+        assert!(u.results.rows.is_empty());
+        u.m.meas = meas;
+        u.m.pane = 1;
+        let n = count(&mut u);
+        assert!(n >= 2);
+        u.view_go(0);
+        assert_eq!(u.results.rows.first().map_or(0, |r| r.n), n, "the same measurements in another view");
+    }
+
+    /// A view of the same measurements over another zoom window measures another stretch of the record while the
+    /// gate is the screen: the statistics start over. With the gate on the full record the stretch is the same, and
+    /// they stay.
+    #[test]
+    fn a_view_of_the_same_measurements_over_another_window_starts_the_statistics_over() {
+        let mut u = ui();
+        u.views_set(2);
+        let meas = vec![(Meas::Vpp, WaveId::Ch(0))];
+        u.m.meas = meas.clone();
+        u.m.meas_full_record = false;
+        let count = |u: &mut Ui| {
+            for _ in 0..4 {
+                u.step(0.05);
+            }
+            u.results.rows.first().map_or(0, |r| r.n)
+        };
+        u.view_go(1);
+        // the same measurements, measured in a zoom window of a tenth of the screen
+        u.m.meas = meas;
+        u.m.zoom = true;
+        u.m.zscale = u.m.tscale.saturating_sub(3);
+        assert!(count(&mut u) >= 2);
+        u.view_go(0);
+        assert!(u.results.rows.iter().all(|r| r.n == 0), "the statistics of the zoom window stayed");
+        u.set_measurement_full_record(true);
+        // oos-plus: the gate is part of a view (its slot keeps it), so view 1 is set to the full record too
+        u.view_go(1);
+        u.set_measurement_full_record(true);
+        u.view_go(0);
+        let n = count(&mut u);
+        assert!(n >= 2);
+        u.view_go(1);
+        assert_eq!(u.results.rows.first().map_or(0, |r| r.n), n, "the full record is the same in either view");
     }
 
     #[test]

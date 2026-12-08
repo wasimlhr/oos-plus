@@ -11,6 +11,7 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 pub mod base64;
+pub mod bootcard;
 pub mod clock;
 pub mod clockfloor;
 pub mod ethlink;

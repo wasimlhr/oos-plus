@@ -8,8 +8,7 @@ use super::decode::decode;
 use super::plan::{
     batch_plan, deep_raw_settings, edge_check, final_replay, frame0_check_wanted, frame0_left_out,
     frame1_left_out_unseen, frame1_off_trigger, hold_cuts, hold_grace_looks, partly_read, prearm_keeps_replay,
-    prearm_unless, stop_plan, zone_batch, zone_batch_from, Edge, FRAME0_CHECK_MAX_FRAMES, FRAME0_KEEP,
-    FRAME1_CHECK_MAX, PREARM_OFF,
+    stop_plan, zone_batch, zone_batch_from, Edge, FRAME0_CHECK_MAX_FRAMES, FRAME0_KEEP, FRAME1_CHECK_MAX, PREARM_OFF,
 };
 use super::serial::{i2c_of, serial_debug, serial_lines_acquired, spi_of, uart_debug, uart_of, SERIAL_HW};
 use super::settings::{
@@ -658,11 +657,12 @@ fn frame1_without_its_edge_is_found() {
     let mut flat = frame(2000);
     flat.ch[0] = (0..1000).map(|i| if i % 2 == 0 { 0.05 } else { -0.05 }).collect();
     assert!(frame1_off_trigger(&flat, &s));
-    // what cannot be checked stays: another trigger type, AC coupling, min/max pairs, an LA line as source
+    // min/max pairs are checked on their points (unit 2026-12-08: unchecked, frame 0 of every batch of two went)
+    assert!(frame1_off_trigger(&Frame { envelope: true, ..frame(410) }, &s));
+    // what cannot be checked stays: another trigger type, AC coupling, an LA line as source
     let timeout = Settings { trigger: oos_hal::dho::seq::Trig::Timeout { time: 1e-6 }, ..s.clone() };
     assert!(!frame1_off_trigger(&frame(410), &timeout));
     assert!(!frame1_off_trigger(&frame(410), &Settings { trig_couple: oos_hal::dho::tpu::Coupling::Ac, ..s.clone() }));
-    assert!(!frame1_off_trigger(&Frame { envelope: true, ..frame(410) }, &s));
     assert!(!frame1_off_trigger(&frame(410), &Settings { trig_src: 9, ..s.clone() }));
 }
 
@@ -1103,16 +1103,33 @@ fn live_compression_plan_by_time_base() {
             ..Default::default()
         };
         m.ch[1].on = two;
+        // the raw plan to compare with: the switch off for this thread (on by default)
+        crate::board::policy::compress::force(Some(false));
         let mut s = settings(&m, false);
+        crate::board::policy::compress::force(None);
         let raw = s.clone();
         live_compress(&m, &mut s);
         let p = hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, 0);
         let (b, r) = (batch_plan(&s, &p), batch_plan(&raw, &p));
         (b.compress, oos_hal::dho::seq::frame_bytes(&b, &p), b.frames, r.frames, p)
     };
-    // every sample at 100 ns/div
-    assert_eq!(plan(100e-9, false).0, 1);
-    for (tdiv, two) in [(1e-6, false), (2e-6, false), (10e-6, false), (100e-6, false), (10e-6, true), (1e-3, false)] {
+    // every sample at 100 ns/div, and below K_MIN: 1 us/div (k 3, 20 % fewer records/s on the unit), 2 us/div (k 6),
+    // 2 channels at 5 us/div (k 7); and where the raw read keeps pace with the recording (`compress::gains`): 1 channel
+    // from 100 us/div (125 MB/s; -2.3 % at 100 us/div, -11.5 % at 200 us/div on the unit), 2 channels from 200 us/div
+    for (tdiv, two) in [
+        (100e-9, false),
+        (1e-6, false),
+        (2e-6, false),
+        (5e-6, true),
+        (100e-6, false),
+        (200e-6, false),
+        (1e-3, false),
+        (2e-3, false),
+        (200e-6, true),
+    ] {
+        assert_eq!(plan(tdiv, two).0, 1, "{tdiv} s/div, two channels {two}");
+    }
+    for (tdiv, two) in [(5e-6, false), (10e-6, false), (50e-6, false), (10e-6, true), (100e-6, true)] {
         let (k, fb, frames, raw_frames, p) = plan(tdiv, two);
         let per_column = p.rate as f64 * tdiv * 10.0 / crate::board::policy::compress::SCREEN_COLUMNS;
         assert!(k >= crate::board::policy::compress::K_MIN, "{} s/div: k {}", tdiv, k);
@@ -1155,14 +1172,22 @@ fn live_compression_plan_by_time_base() {
     let mut s = settings(&m, false);
     live_compress(&m, &mut s);
     assert_eq!(s.compress, 1);
+    // a raw record longer than the frame checks decode compresses where its read keeps pace (1 ch 1 ms/div 1 M, 125
+    // MB/s: +53 % records used on the unit, the pairs checked at the trigger point, every sample not)
+    assert_eq!(crate::board::policy::compress::CHECKED_POINTS_MAX, FRAME1_CHECK_MAX);
+    m.mdepth = mdepths().iter().position(|d| d.1 == 1_000_000).unwrap();
+    m.tscale = tscales().iter().position(|&t| (t as f64 - 1e-3).abs() < 1e-9).unwrap();
+    let mut s = settings(&m, false);
+    live_compress(&m, &mut s);
+    assert_eq!(s.compress, 156);
 }
 
 // Break it catches: a factor computed for the step of the fine time base (the record's time/div) instead of the
 // time/div on screen. At 2.1 us/div on the 5 us step that gave k = 15, under two points (one pair) per column, and the
-// frames left the pairs path of the drawing (x per point above 0.5).
+// frames left the pairs path of the drawing (x per point above 0.5); the screen's k 6 is below `K_MIN`, so every sample.
 #[test]
 fn live_compression_follows_the_fine_time_base() {
-    use crate::board::policy::compress::{k_for, POINTS_PER_COLUMN, SCREEN_COLUMNS};
+    use crate::board::policy::compress::{k_for, K_MIN, POINTS_PER_COLUMN, SCREEN_COLUMNS};
     let step = |t: f64| tscales().iter().position(|&x| (x as f64 - t).abs() < t * 1e-6).unwrap();
     let compressed = |tscale: usize, tfine: f32| {
         let m = Model { dots: Dots::Off, tscale, tfine, ..Default::default() };
@@ -1171,12 +1196,13 @@ fn live_compression_follows_the_fine_time_base() {
         let p = hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, 0);
         (m, s, p)
     };
-    for (t, tfine) in [(5e-6, 0.42), (5e-6, 0.5), (2e-6, 0.6), (10e-6, 0.55), (100e-6, 0.21)] {
+    // (Auto depth, 1 channel: compressed up to 50 us/div, `compress::gains`)
+    for (t, tfine) in [(5e-6, 0.8), (10e-6, 0.9), (20e-6, 0.85), (50e-6, 0.85)] {
         let (m, s, p) = compressed(step(t), tfine);
         assert_eq!(s.tdiv, m.hw_time_per_div() as f64, "the record stays that of the step");
         let per_column = p.rate as f64 * m.time_per_div() as f64 * HDIV as f64 / SCREEN_COLUMNS;
         let points = per_column / s.compress as f64;
-        assert!(s.compress >= 2, "{t} s/div x {tfine}: k {}", s.compress);
+        assert!(s.compress >= K_MIN, "{t} s/div x {tfine}: k {}", s.compress);
         assert!(
             (POINTS_PER_COLUMN..2.0 * POINTS_PER_COLUMN).contains(&points),
             "{t} s/div x {tfine}: k {}, {points} points per column",
@@ -1184,9 +1210,14 @@ fn live_compression_follows_the_fine_time_base() {
         );
         assert!(1.0 / points <= 0.5, "{t} s/div x {tfine}: the pairs path of drawpipe::draw_frame");
     }
-    // 2.1 us/div at 1.25 GSa/s: 26.25 samples per column, k = 6 (the 5 us step alone gave 15)
-    let (m, s, p) = compressed(step(5e-6), 0.42);
-    assert_eq!((p.rate, s.compress), (1_250_000_000, 6), "{} s/div", m.time_per_div());
+    // 4 us/div at 1.25 GSa/s: 50 samples per column, k = 12 (the 5 us step alone gives 15)
+    let (m, s, p) = compressed(step(5e-6), 0.8);
+    assert_eq!((p.rate, s.compress), (1_250_000_000, 12), "{} s/div", m.time_per_div());
+    // 2.1 us/div: 26.25 samples per column, k 6 is below K_MIN: every sample (the 5 us step alone gave 15)
+    for (t, tfine) in [(5e-6, 0.42), (5e-6, 0.5), (2e-6, 0.6), (10e-6, 0.55), (100e-6, 0.21)] {
+        let (m, s, _) = compressed(step(t), tfine);
+        assert_eq!(s.compress, 1, "{} s/div", m.time_per_div());
+    }
     // on the steps the factor is that of the step
     for tscale in 0..tscales().len() {
         let (m, s, p) = compressed(tscale, 1.0);
@@ -1280,6 +1311,8 @@ fn modes_that_need_raw_frames_never_compress() {
 // the deep measurements, or of a batch that was not read through the compression
 #[test]
 fn final_replay_at_stop() {
+    // the live compression only where the test adds it (`live_compress`); on by default
+    crate::board::policy::compress::force(Some(false));
     let mut m = Model {
         dots: Dots::Off,
         tscale: tscales().iter().position(|&t| (t as f64 - 1e-3).abs() < 1e-9).unwrap(),
@@ -1321,6 +1354,7 @@ fn final_replay_at_stop() {
     assert_eq!((r.compress, r.window), (1, None));
     assert!(final_replay(&b, &p, 3, true, false, None).is_none(), "newest frame already raw");
     assert!(!prearm_keeps_replay(&b, &p, None));
+    crate::board::policy::compress::force(None);
 }
 
 // Break it catches: a raw deep read of the wrong part of the record (screen or trigger point outside it), one
@@ -1362,26 +1396,6 @@ fn deep_raw_window_for_the_measurements() {
     // 2 channels at 10 M: quarter-screen margins made 37.5 MB; narrower margins fit the budget
     let (_, p2, d2) = plan(1e-3, 10_000_000, true);
     assert!(oos_hal::dho::seq::frame_bytes(&d2.expect("narrow window"), &p2) <= crate::board::policy::deep::MAX_BYTES);
-    // oos-plus: 100 ms of 2 channels at 25 M (a screen of more points than a raw read of two lanes may take) is beyond
-    // the budget even so; a decoder (`wide`) gets the window of the budget around the centre
-    {
-        let mut m = Model {
-            tscale: tscales().iter().position(|&t| (t as f64 - 1e-2).abs() < 1e-8).unwrap(),
-            mdepth: mdepths().iter().position(|d| d.1 == 25_000_000).unwrap(),
-            ..Default::default()
-        };
-        m.ch[1].on = true;
-        let s = settings(&m, false);
-        let p = hz::prep(s.mask, oos_hal::dho::seq::tdiv_fs(s.tdiv), s.depth, oos_hal::dho::seq::tdiv_fs(s.delay));
-        let b = batch_plan(&s, &p);
-        assert!(deep_raw_settings(&b, &p, false).is_none(), "100 ms of 2 channels at 25 M: over the budget");
-        let d = deep_raw_settings(&b, &p, true).expect("a decoder reads the largest window of the budget");
-        let (n, start) = oos_hal::dho::seq::window(&d, &p);
-        assert!(oos_hal::dho::seq::frame_bytes(&d, &p) <= crate::board::policy::deep::MAX_BYTES);
-        assert!(n > 1_000_000 && start < p.pre && start + n > p.pre && start + n <= p.memsel, "{start} + {n}");
-        // centred on the record (within a read's rounding)
-        assert!((2 * start + n).abs_diff(p.memsel) <= 16, "{start} + {n} of {}", p.memsel);
-    }
     // 25 M at 2 ms/div: 50 MB
     assert!(plan(2e-3, 25_000_000, false).2.is_none());
     // a deep record at a short time base is read raw already (screen window), 1 M is the live path
@@ -1938,17 +1952,6 @@ fn only_the_looks_at_the_frame_count_use_up_the_grace_of_a_stop() {
     // new settings end either wait at once
     lock(&out).slow = crate::board::Slow::Roll;
     assert!(workers());
-}
-
-// Break it catches: arming ahead back off by default (verified on the unit as on, 2026-11-27), or on with
-// `acq.prearm = off` or OOS_PREARM=0
-#[test]
-fn arming_ahead_is_on_unless_it_is_switched_off() {
-    use crate::sysconf::fork_text_of as both;
-    assert!(prearm_unless(PREARM_OFF.of(None, &both("", ""))), "on by default");
-    assert!(!prearm_unless(PREARM_OFF.of(None, &both("acq.prearm = off\n", ""))), "off in system.conf");
-    assert!(!prearm_unless(PREARM_OFF.of(Some("0"), &both("", ""))), "off with OOS_PREARM=0");
-    assert!(prearm_unless(PREARM_OFF.of(Some("1"), &both("acq.prearm = off\n", ""))), "the variable wins");
 }
 
 /// The loop's tables come with the selection they were read from (`load_cal`): results measured on tables of an

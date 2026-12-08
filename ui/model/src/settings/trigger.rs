@@ -11,11 +11,15 @@
 //! `trig_when` (its menu offers Off only for Runt, and a row offers the same choices whatever the model holds), and
 //! the sources, levels and patterns, which are not one value each.
 
-use super::{Arg, Choice, Scpi, Setting, Ty, Unknown, Val};
+use super::{Arg, Choice, Resets, Scpi, Setting, Ty, Unknown, Val};
 use crate::model::{step_index, time_ladder, Pol, Slope, TrigMode, VSync, VideoStd, WinMode, TRIG_COUPS};
 
 /// Every slice, in the order of the docs table.
 pub const SLICES: [&[Setting]; 6] = [&EDGE, &REJECT, &SECOND, &TIMES, &WINDOW, &SETUP_HOLD];
+
+/// What a change of a row of this table makes start over, unless the row says otherwise: the trigger decides which
+/// records are measured.
+const RESETS: Resets = Resets::Statistics;
 
 /// Why the rows of a trigger type's own values have no command.
 const NO_SUBTREE: &str = "OOS has no `:TRIGger` subtree of this trigger type yet";
@@ -33,6 +37,7 @@ pub const EDGE: [Setting; 3] = [
         label: "Slope",
         #[cfg(test)]
         doc: "The edge that triggers; also of the slope, timeout and Nth edge triggers, and A of the delay trigger.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(SLOPES.iter().position(|&s| s == m.slope).unwrap_or(0)),
@@ -54,6 +59,7 @@ pub const EDGE: [Setting; 3] = [
         #[cfg(test)]
         doc: "Auto draws without a trigger after a while, Normal only on a trigger, Single once; the menu's Single \
               also starts the acquisition.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(TRIG_MODES.iter().position(|&t| t == m.trig_mode).unwrap_or(0)),
@@ -66,6 +72,7 @@ pub const EDGE: [Setting; 3] = [
         label: "Holdoff",
         #[cfg(test)]
         doc: "The time after a trigger in which no other one is taken; 0 is off. The menu steps 1-2-5 from 100 ns.",
+        resets: RESETS,
         accept: Some((0.0, 10.0)),
         step: None,
         get: |m, _| Val::F32(m.holdoff),
@@ -82,6 +89,7 @@ pub const REJECT: [Setting; 3] = [
         label: "Noise reject",
         #[cfg(test)]
         doc: "A wider hysteresis of the trigger comparator (the values by scale: docs/protocols/trigger.md 2.3).",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Bool(m.trig_nrej),
@@ -94,6 +102,7 @@ pub const REJECT: [Setting; 3] = [
         label: "Auto noise rej.",
         #[cfg(test)]
         doc: "The auto set-up sets noise reject from the noise on the flat levels of the trigger signal.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Bool(m.auto_nrej),
@@ -116,6 +125,7 @@ pub const REJECT: [Setting; 3] = [
         #[cfg(test)]
         doc: "A filter in the trigger path of the edge trigger; the trace keeps the channel's coupling \
               (docs/protocols/trigger.md 2.5).",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(TRIG_COUPS.iter().position(|&c| c == m.trig_coup).unwrap_or(0)),
@@ -132,6 +142,7 @@ pub const SECOND: [Setting; 2] = [
         label: "Slope B",
         #[cfg(test)]
         doc: "The edge of B (delay trigger) or of the clock (setup/hold trigger).",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(SLOPES.iter().position(|&s| s == m.trig_slope2).unwrap_or(0)),
@@ -151,6 +162,7 @@ pub const SECOND: [Setting; 2] = [
         label: "Polarity",
         #[cfg(test)]
         doc: "The polarity of the pulse (pulse and runt triggers).",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index((m.trig_pol == Pol::Neg) as usize),
@@ -168,6 +180,7 @@ pub const TIMES: [Setting; 5] = [
         #[cfg(test)]
         doc: "The time the condition compares with, the lower limit of Inside and Outside; the timeout of the timeout \
               trigger.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.trig_t1),
@@ -180,6 +193,7 @@ pub const TIMES: [Setting; 5] = [
         label: "Upper limit",
         #[cfg(test)]
         doc: "The upper time limit of Inside and Outside.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.trig_t2),
@@ -196,6 +210,7 @@ pub const TIMES: [Setting; 5] = [
         label: "Standard",
         #[cfg(test)]
         doc: "The video standard of the video trigger.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index((m.video_std == VideoStd::Ntsc) as usize),
@@ -218,6 +233,7 @@ pub const TIMES: [Setting; 5] = [
         label: "Sync",
         #[cfg(test)]
         doc: "What the video trigger fires on: every line, line n, odd or even fields, every field.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(VSYNCS.iter().position(|&s| s == m.video_sync).unwrap_or(0)),
@@ -230,6 +246,7 @@ pub const TIMES: [Setting; 5] = [
         label: "Line",
         #[cfg(test)]
         doc: "The line Line n fires on; the menu keeps it from 1 to 10 below half the lines of the standard.",
+        resets: RESETS,
         accept: None,
         step: Some(|m, _, d| Val::U32((m.video_line as i32 + d).clamp(1, m.video_std.lines() as i32 / 2 - 10) as u32)),
         get: |m, _| Val::U32(m.video_line),
@@ -254,6 +271,7 @@ pub const WINDOW: [Setting; 3] = [
         label: "Trigger on",
         #[cfg(test)]
         doc: "When the window trigger fires: the signal enters the window, leaves it, or stays inside.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::Index(WIN_MODES.iter().position(|&w| w == m.win_mode).unwrap_or(0)),
@@ -266,6 +284,7 @@ pub const WINDOW: [Setting; 3] = [
         label: "Idle time",
         #[cfg(test)]
         doc: "The quiet time before the edges the Nth edge trigger counts.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.nth_idle),
@@ -278,6 +297,7 @@ pub const WINDOW: [Setting; 3] = [
         label: "Edge no.",
         #[cfg(test)]
         doc: "The edge after the idle time that fires the Nth edge trigger; the menu keeps it from 1 to 65535.",
+        resets: RESETS,
         accept: None,
         step: Some(|m, _, d| Val::U32((m.nth_n as i32 + d).clamp(1, 65535) as u32)),
         get: |m, _| Val::U32(m.nth_n),
@@ -294,6 +314,7 @@ pub const SETUP_HOLD: [Setting; 2] = [
         label: "Setup",
         #[cfg(test)]
         doc: "The setup time the setup/hold trigger checks the data against the clock edge.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.setup),
@@ -306,6 +327,7 @@ pub const SETUP_HOLD: [Setting; 2] = [
         label: "Hold",
         #[cfg(test)]
         doc: "The hold time the setup/hold trigger checks the data against after the clock edge.",
+        resets: RESETS,
         accept: None,
         step: None,
         get: |m, _| Val::F32(m.hold),

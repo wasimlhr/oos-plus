@@ -44,6 +44,7 @@ mod pacing;
 mod perfguard;
 mod platform;
 mod protocols;
+mod scanout;
 mod scpi;
 mod shots;
 mod site;
@@ -67,8 +68,8 @@ use oos_remote::{announce, hislip, http, vxi11};
 // the model and the settings table (ADR 0064): their paths in this crate stay `crate::model` and the like
 use oos_model::{decode, logic, math, model, settings, words, zone};
 use oos_system::{
-    base64, clock, clockfloor, ethlink, gadget, json, mdns, net, net6, netacl, placement, remote, shutdown, sntp, ssh,
-    sysconf, system, usbtmc,
+    base64, bootcard, clock, clockfloor, ethlink, gadget, json, mdns, net, net6, netacl, placement, remote, shutdown,
+    sntp, ssh, sysconf, system, usbtmc,
 };
 
 use gfx::Canvas;
@@ -202,6 +203,9 @@ fn main() {
         Some(_) => args.iter().filter(|a| !matches!(a.as_str(), "--hw" | "--fpga-live" | "--afe")).cloned().collect(),
         None => args,
     };
+    // the boot card's lines of the kernel log, read once on a helper thread (System info, :SYSTem:CARD?); it moves
+    // itself to the A53 first, also when a failed read is tried again from the frame loop or the SCPI thread
+    bootcard::start();
     // on the unit the frame loop and the acquisition thread (started with the source) keep the two A72 for themselves
     #[cfg(target_os = "linux")]
     if args.iter().any(|a| a == "--hw") {
@@ -1194,16 +1198,15 @@ impl Device {
     /// asked for first.
     fn frame_due(&mut self) -> bool {
         let now = std::time::Instant::now();
+        // the panel's flip events: read by its charges on the timer, here and in the wait on the flip clock
+        self.disp.read_in_step(!self.flip_clock());
         if !self.flip_clock() {
-            pacing::set_period(None);
-            return pacing::timer_due(now, self.last);
+            return pacing::look(pacing::steps(), None, now, self.last, false);
         }
         self.disp.read_events(0);
         if let Some(seq) = self.disp.take_vblank() {
             self.pacer.vblank(seq, now);
         }
-        // the panel's period while its vblanks come, the timer's while the pacer has fallen back to it
-        pacing::set_period((!self.pacer.on_timer(now)).then(|| self.disp.refresh_hz()));
         self.disp.ask_vblank(self.pacer.next(), now);
         let fallbacks = self.pacer.fallbacks;
         // only the panel's flip holds a step: the GPU helper's last frame is waited for inside the step, after this
@@ -1211,7 +1214,9 @@ impl Device {
         // 10 us/div (19 ms) and its frame on the GPU (10 to 16 ms) no longer fitted into three vblanks (30.8 ms) and
         // the screen fell to 23 pictures a second (unit 2026-11-25)
         let busy = self.disp.flip_pending();
-        let due = self.pacer.due(now, self.last, busy);
+        // the step clock: the panel's period while its vblanks come, the timer's while the pacer has fallen back to it
+        let hz = self.disp.refresh_hz();
+        let due = pacing::look(pacing::steps(), Some((&mut self.pacer, hz)), now, self.last, busy);
         if self.pacer.fallbacks != fallbacks && self.pacer.fallbacks.is_power_of_two() {
             eprintln!("oos-ui: no vblank event for 50 ms: the frames on the timer ({} times)", self.pacer.fallbacks);
         }
@@ -1368,9 +1373,16 @@ impl Device {
         use std::time::Instant;
         let dt = self.last.elapsed().as_secs_f64().min(0.2);
         self.last = Instant::now();
+        pacing::begin(pacing::steps(), self.flip_clock().then(|| (&self.pacer, self.disp.refresh_hz())), self.last);
         let t0 = Instant::now();
         // the stage clocks with their tails (`:SYSTem:PIPeline:STAGes?`, ADR 0088)
         let mut mark = stages::Mark::now();
+        // the flips that completed retire their buffers before the step's merge reads the outputs' capacity (on the
+        // timer clock nothing else has read their events since the last frame; on the flip clock `frame_due` did)
+        self.disp.retire();
+        if let Some(h) = self.hdmi.as_mut() {
+            h.retire();
+        }
         self.ui.step(dt);
         mark.lap(stages::Stage::Step);
         let t1 = Instant::now();
@@ -1480,18 +1492,21 @@ impl Device {
                 if let (Some(h), None) = (self.hdmi.as_ref(), self.hdmi_gpu) {
                     self.hdmi_gpu = Some(hdmi_targets(g, h, self.hdmi_base)?);
                 }
-                // 3. this frame to the GPU (into the buffer neither shown nor waiting to be); a screenshot waits for
-                // it, so it is of this frame
-                let b = self.disp.free();
+                // 3. this frame to the GPU, into a buffer charged for it; a shot waits for it. With every buffer in use
+                // the panel's picture holds, the monitor's too when the GPU makes it (not the CPU's copy of an older
+                // `cv`), and a shot waits for a step whose frame was sent (`chores`)
+                let Some(b) = self.disp.free() else {
+                    hdmi_done = self.hdmi_gpu == Some(true) && hdmi_frame;
+                    return Ok(());
+                };
                 let full = gfx::Rect::new(0, 0, self.cv.w, self.cv.h);
                 let tp = g.submit(b, None, &[self.gl.quad(&self.ui, full, full, false, false)], read)?;
                 let copy = g.times.copy;
                 // the monitor's picture comes back too while `GET /monitor.png` waits for one
                 let monitor_read = self.live.monitor_wanted();
-                let th = match (self.hdmi.as_ref(), self.hdmi_gpu, hdmi_frame) {
-                    (Some(h), Some(true), true) => {
-                        let b2 = h.free();
-                        Some((
+                let th = match (self.hdmi.as_mut(), self.hdmi_gpu, hdmi_frame) {
+                    (Some(h), Some(true), true) => match h.free() {
+                        Some(b2) => Some((
                             hdmi_gpu_frame(
                                 &mut self.ui,
                                 g,
@@ -1501,8 +1516,9 @@ impl Device {
                                 (self.hdmi_base + b2, monitor_read),
                             )?,
                             b2,
-                        ))
-                    }
+                        )),
+                        None => None,
+                    },
                     _ => None,
                 };
                 hdmi_done = th.is_some() || (self.hdmi_gpu == Some(true) && hdmi_frame);
@@ -1581,12 +1597,15 @@ impl Device {
         if self.hdmi_on && self.hdmi_t.is_none_or(|t| t.elapsed().as_secs() >= 3) {
             self.hdmi_t = Some(Instant::now());
             match self.hdmi.take() {
+                // a frame the helper still makes in it: closed once that is collected or the helper reaped, looked at
+                // again next frame
+                Some(h) if !h.connected() && h.in_gpu_work() => (self.hdmi, self.hdmi_t) = (Some(h), None),
                 Some(h) if !h.connected() => {
                     eprintln!("oos-ui: HDMI disconnected");
                     h.close();
                     self.hdmi_cv = None;
                     self.hdmi_cap = None;
-                    // a frame of it still in work is collected, not shown
+                    // its buffers are no GPU targets any more
                     self.hdmi_gpu = None;
                 }
                 Some(h) => self.hdmi = Some(h),
@@ -1618,7 +1637,8 @@ impl Device {
             self.led_mask = lm;
             self.led_t = Instant::now();
         }
-        if let Some(p) = self.ui.asks.shot.take() {
+        // of a step whose picture went to the panel: a held one waits (its `cv` may be older, from the GPU)
+        if let Some(p) = self.ui.asks.shot.take_if(|_| !self.disp.holding()) {
             save_shot(&mut self.ui, &self.cv, p, &mut self.shot_n);
         }
         for c in self.ui.asks.panel.drain(..) {
