@@ -94,6 +94,11 @@ pub struct Counts {
     pub used: u64,
     /// what the picture of the last step showed (`:SYSTem:PIPeline:PICTures?`); None before the first step
     pub picture: Option<crate::stages::Picture>,
+    /// the records the last step's picture added to `:SYSTem:PIPeline:PICTures?`: a new picture under minimum
+    /// persistence, the records it grades with (`Grade::frames`); None for every other step
+    pub picture_records: Option<u32>,
+    /// that picture was on time (`stages::on_time`): its step's merge took no batch after the step it was meant for
+    pub picture_on_time: bool,
     /// the waveform rate under the run state in the top bar (capture_rate.rs)
     pub capture: super::capture_rate::CaptureRate,
 }
@@ -325,6 +330,8 @@ struct StepTake {
     stood_in: usize,
     /// nanoseconds from feeding the oldest batch the step merged to the merge (`Merged::oldest`)
     latency: Option<u64>,
+    /// the earliest step a batch the step merged was meant for (`Merged::target`)
+    target: Option<u64>,
 }
 
 impl StepTake {
@@ -414,7 +421,7 @@ impl Ui {
         self.step_refresh(dt_wall);
         let live = self.m.n_on() > 0 || self.m.la_on();
         // a source started in STOP (replay) still shows its first record, unless the screen was cleared
-        let (session, mut drew) = (self.record_mode(), (false, false, None));
+        let (session, mut drew) = (self.record_mode(), (false, false, None, None));
         if live && self.m.run == RunState::Run {
             self.counts.run_s += dt_wall;
         }
@@ -450,11 +457,8 @@ impl Ui {
             // stored record with the current scale/offset
             self.step_stopped_redraw();
         }
-        // what this step's picture shows (`:SYSTem:PIPeline:PICTures?`, ADR 0088 decision 7)
-        let shows = live && self.last[0].is_some();
-        let picture = crate::stages::Picture::of(session, drew.0, shows, drew.1);
-        crate::stages::pictures().add(picture, drew.2);
-        self.counts.picture = Some(picture);
+        // what this step's picture shows and the records it holds (`:SYSTem:PIPeline:PICTures?`, ADR 0088 decision 7)
+        self.count_picture(session, live && self.last[0].is_some(), persist, drew);
         if self.seen.view != self.m.view {
             self.seen.view = self.m.view;
             // Studio opens the eye beside the plot: the waveform stays; Full is an explicit choice
@@ -653,8 +657,8 @@ impl Ui {
     }
 
     /// The records of this step: the fast path, the record loop, the rates and the measurement of the newest. Returns
-    /// whether a newly acquired frame was drawn, whether the workers were late, and the latency of the merged batches.
-    fn step_live(&mut self, dt_wall: f64, persist: f32, hw_seg: bool) -> (bool, bool, Option<u64>) {
+    /// a newly acquired frame drawn, the workers late, the merged batches' latency and earliest target (`Drew`).
+    fn step_live(&mut self, dt_wall: f64, persist: f32, hw_seg: bool) -> super::picture::Drew {
         if self.m.run == RunState::Run {
             if let Some(capture) = self.stop.raw.take() {
                 self.last[0] = Some(capture);
@@ -714,6 +718,7 @@ impl Ui {
             raw_rec: None,
             late: false,
             latency: None,
+            target: None,
             tapped: 0,
             stood_in: 0,
         };
@@ -743,7 +748,7 @@ impl Ui {
         self.step_rates(&take, dt_wall, persist);
         self.step_measure(&mut take);
         let (fresh, late) = take.picture();
-        (fresh, late, take.latency)
+        (fresh, late, take.latency, take.target)
     }
 
     /// A new time base, delay, zoom, vertical scale, offset or channel while running and no record came: the held
@@ -842,6 +847,7 @@ impl Ui {
             }
             take.got += d.frames as usize;
             take.latency = d.oldest.map(|t| t.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+            take.target = d.target;
             self.fold_merged(&d);
             take.td += t1.elapsed().as_secs_f32() * 1000.0;
         }
@@ -2034,6 +2040,7 @@ mod rate_tests {
                 raw_rec: None,
                 late: false,
                 latency: None,
+                target: None,
                 tapped: 0,
                 stood_in: 0,
             };
@@ -2056,6 +2063,7 @@ mod rate_tests {
             raw_rec: None,
             late,
             latency: None,
+            target: None,
             tapped: 0,
             stood_in: 0,
         };
@@ -2092,6 +2100,7 @@ mod rate_tests {
             raw_rec: None,
             late,
             latency: None,
+            target: None,
             tapped: 0,
             stood_in: 0,
         };
@@ -2128,6 +2137,7 @@ mod rate_tests {
             raw_rec: None,
             late: false,
             latency: None,
+            target: None,
             tapped: 0,
             stood_in: 0,
         };
@@ -2164,6 +2174,7 @@ mod rate_tests {
         (ui.m.run, ui.m.trig_level, ui.m.ch[0].offset) = (RunState::Run, 0.0, 0.0);
         ui.step(0.02);
         assert!(ui.fast_ok() && PERSIST[ui.m.persist].1 == 0.0);
+        assert_eq!(ui.counts.picture_records, None, "a step without a record adds no records");
         let frame = |ui: &Ui, seq, drawn| crate::board::Frame {
             seq,
             drawn,
@@ -2177,6 +2188,7 @@ mod rate_tests {
         ui.step(0.02);
         let held = ui.ph.map[0].clone();
         assert!(held.iter().any(|&x| x > 0), "a record of its own drawn");
+        assert_eq!(ui.counts.picture_records, Some(1), "a new picture under minimum persistence: its one record");
         let records = ui.counts.records;
         let more = [frame(&ui, 2, true), frame(&ui, 3, true)];
         crate::board::lock(&shared).queue.extend(more);
@@ -2185,10 +2197,11 @@ mod rate_tests {
         assert_eq!((rec, ui.counts.records - records), (Some((3, true)), 1), "the record for its readers");
         assert_eq!((ui.counts.used, ui.counts.wfm_total), (1, 1), "neither drawn nor counted");
         assert!(ui.ph.map[0] == held, "the picture held stays until the workers' merge");
-        assert_eq!(ui.counts.picture, Some(crate::stages::Picture::NoBatch));
+        assert_eq!((ui.counts.picture, ui.counts.picture_records), (Some(crate::stages::Picture::NoBatch), None));
         assert_eq!(ui.m.status, TrigStatus::Triggered);
         crate::board::lock(&shared).queue.push_back(frame(&ui, 4, false));
         ui.step(0.02);
         assert_eq!((ui.counts.used, ui.counts.wfm_total, ui.counts.picture), (2, 2, Some(crate::stages::Picture::New)));
+        assert_eq!(ui.counts.picture_records, Some(1));
     }
 }

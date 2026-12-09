@@ -53,6 +53,7 @@ pub(super) fn of_samples(data: Vec<f32>, dt: f64, acq: (f64, usize)) -> Ui {
         acq,
         stamp: 0,
         basic: Default::default(), range: Default::default(), reread: false, origin: None, drawn: false,
+        full_rate: false,
         la: None,
         fixed_ti: None,
         hw_avg: false,

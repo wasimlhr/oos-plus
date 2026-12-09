@@ -240,6 +240,7 @@ mod handles;
 mod measchip;
 use mathwave::FILT_PRESETS;
 mod monitor;
+mod picture;
 mod reference_decode;
 mod reference_search;
 mod remote;

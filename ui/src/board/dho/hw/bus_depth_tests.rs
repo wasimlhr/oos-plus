@@ -4,9 +4,10 @@
 //! oos-plus: the record of the protocol trigger the software decides (`settings::bus_depth`), out of tests.rs, which
 //! the ratchet holds under 2000 lines.
 
-use super::settings::settings;
+use super::settings::{settings, BUS_HOLDOFF_SPREAD};
 use crate::model::*;
 use oos_hal::dho::hz;
+use oos_hal::dho::seq::Trig;
 
 // Break it catches: a protocol trigger in software whose record holds no frame beside the screen, so the field it
 // finds cannot be moved to the trigger point; a set depth overridden; Auto memory Screen cutting that record back to
@@ -39,4 +40,31 @@ fn the_software_protocol_trigger_reads_a_frame_beside_the_screen() {
     // a set depth is the owner's
     b.mdepth = mdepths().iter().position(|d| d.1 == 10_000).unwrap();
     assert_eq!(settings(&b, false).depth, 10_000);
+}
+
+// Break it catches: the SPI trigger without the decoder's thresholds (one for every line, and the one of its own a
+// line has), another trigger type taking them, and the trigger the software decides without a holdoff of its own for
+// each batch (out of tests.rs `spi_and_i2c_from_the_decoder_settings`, which the ratchet holds under 2000 lines)
+#[test]
+fn the_spi_trigger_takes_the_decoder_thresholds_and_the_software_one_a_holdoff_of_its_own() {
+    let mut m = Model::default();
+    (m.trig_type, m.dec_proto, m.dec_src, m.dec_src2, m.dec_cs, m.dec_bits, m.dec_mode) =
+        (TrigType::Bus, Proto::SPI, 0, 1, Some(2), 8, 1);
+    (m.trig_bus, m.trig_bus_val) = (BusWhat::Data, 0x5a);
+    // the levels: the threshold of the decoder on every line, and the one of its own a line has. The edge that
+    // stands in where the receiver is not used is on the chip select, at that line's threshold
+    m.dec_thr = 2.5;
+    let s = settings(&m, false);
+    assert_eq!((s.level, s.line_level), (2.5, [Some(2.5), Some(2.5), Some(2.5), None]));
+    m.dec_thr_line = [Some(0.25), Some(0.5), None];
+    let s = settings(&m, false);
+    assert_eq!((s.trig_src, s.level, s.line_level), (3, 0.5, [Some(2.5), Some(0.25), Some(0.5), None]));
+    m.trig_type = TrigType::Edge;
+    assert_eq!(settings(&m, false).line_level, [None; 4], "another trigger type has none");
+    assert_eq!(settings(&m, false).holdoff_spread, 0.0, "nor a holdoff of its own for each batch");
+    m.trig_type = TrigType::Bus;
+    m.dec_cs = None;
+    // the software decides on an edge of the line: each batch with a holdoff of its own
+    let s = settings(&m, false);
+    assert_eq!((s.trigger == Trig::Edge, s.holdoff_spread), (true, BUS_HOLDOFF_SPREAD));
 }

@@ -64,7 +64,7 @@ fn batch(frames: usize, memsel: u32, two: bool) -> (Vec<u8>, usize, Settings, hz
     (bytes, fb, s, p)
 }
 
-fn model(tdiv: f64, two: bool, dots: bool) -> Model {
+pub(super) fn model(tdiv: f64, two: bool, dots: bool) -> Model {
     let mut m = Model {
         tscale: tscales().iter().position(|&t| (t as f64 - tdiv).abs() < tdiv * 1e-3).unwrap(),
         ..Default::default()
@@ -78,7 +78,7 @@ fn model(tdiv: f64, two: bool, dots: bool) -> Model {
 
 /// Frames of channels `mask` (ratio from the mask), `n` points each: per channel a signal from `sig(frame, channel,
 /// point)` in volts at 1 V/div (7500 codes per volt).
-fn frames_of(
+pub(super) fn frames_of(
     mask: u32,
     n: u32,
     frames: usize,
@@ -123,8 +123,11 @@ fn batch_picture_from_the_codes_equals_each_frame_drawn() {
             .sin()
             + if k.is_multiple_of(5) { 0.05 } else { 0.0 }
     };
-    for (mask, n) in [(1u32, 100_000u32), (3, 70_312)] {
-        let mut m = model(1e-5, mask == 3, false);
+    for (mask, n) in [(1u32, 100_000u32), (3, 70_312), (15, 30_000)] {
+        let mut m = model(1e-5, false, false);
+        for c in 0..NCH {
+            m.ch[c].on = mask & (1 << c) != 0;
+        }
         m.meas = Vec::new();
         let (bytes, fb, s, p) = frames_of(mask, n, 9, &sig);
         assert!(fb >= CODES_MIN_BYTES);
@@ -248,7 +251,8 @@ fn drawing_from_the_codes_equals_drawing_the_decoded_frame() {
 }
 
 // Timing guard (tools/perf-guard.sh): a worker frame drawn from the read-out words against decode + draw, lines,
-// no per-frame measurements. The A53 gains more than the host (the f32 copy is 2x the read-out per channel).
+// no per-frame measurements, up to four channels (one walk over the groups for all of them, step 4). The A53 gains
+// more than the host (the f32 copy is 2x the read-out per channel).
 #[test]
 #[ignore]
 fn perf_guard_codes_per_frame() {
@@ -257,7 +261,14 @@ fn perf_guard_codes_per_frame() {
         0.9 * (((i as f64 + (k % 7) as f64 * 0.13) / 400.0) * (1.0 + c as f64 * 0.5) * std::f64::consts::TAU).sin()
     };
     let mut worst: f64 = 0.0;
-    for (mask, n, tdiv) in [(1u32, 100_000u32, 1e-5), (3, 70_312, 1e-5), (5, 50_000, 1e-5), (1, 40_000, 2e-6)] {
+    for (mask, n, tdiv) in [
+        (1u32, 100_000u32, 1e-5),
+        (3, 70_312, 1e-5),
+        (5, 50_000, 1e-5),
+        (1, 40_000, 2e-6),
+        (15, 30_000, 1e-5),
+        (7, 30_000, 1e-5),
+    ] {
         let mut m = model(tdiv, false, false);
         for c in 0..NCH {
             m.ch[c].on = mask & (1 << c) != 0;
@@ -286,7 +297,7 @@ fn perf_guard_codes_per_frame() {
         let (old, new) = (old / frames as u32, new / frames as u32);
         let r = new.as_secs_f64() / old.as_secs_f64();
         worst = worst.max(r);
-        assert!(fb >= CODES_MIN_BYTES && hz::ratio(mask) as usize <= CODES_MAX_STRIDE);
+        assert!(fb >= CODES_MIN_BYTES);
         println!(
             "codes mask {:#x} {} pt: decode + draw {:?}/frame, from the codes {:?}/frame (ratio {:.2})",
             mask, n, old, new, r
@@ -1207,7 +1218,7 @@ fn acquired_frames_are_used_left_out_or_in_flight_at_every_cut() {
         let (tx, rx) = sync_channel(1);
         tx.send(b.clone()).unwrap();
         drop(tx);
-        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost, 0);
     };
     let mut hp = Helper::default();
     // the acquisition thread's batch of `n` frames: all but the newest fed, the newest queued
@@ -1381,7 +1392,7 @@ fn the_screens_mode_switches_leave_no_deposit_in_flight() {
         tx.send(b.clone()).unwrap();
         drop(tx);
         while pipe.help(hp) {}
-        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost, 0);
     };
     let mut hp = Helper::default();
     step(&mut ui);
@@ -1734,7 +1745,7 @@ fn contributions_are_charged_until_merged_taken_or_left_out() {
         let (tx, rx) = sync_channel(1);
         tx.send(feed()).unwrap();
         drop(tx);
-        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost, 0);
     };
     work_on();
     work_on();
@@ -1775,7 +1786,7 @@ fn the_average_runs_stay_bounded_over_batches_the_screen_does_not_take() {
         let (tx, rx) = sync_channel(1);
         tx.send(pipe.feed_codes(Box::new(Bytes(bytes.clone())), fb, 0, AVG_CLAIM, 0, dec(&s, &p), None)).unwrap();
         drop(tx);
-        work(rx, &pipe.view, &pipe.mail, &pipe.cost);
+        work(rx, &pipe.view, &pipe.mail, &pipe.cost, 0);
     };
     let no_buffer = || c.by_cause().0[Cause::NoBuffer as usize];
     let over = 3;
@@ -1899,16 +1910,27 @@ fn the_newest_record_is_drawn_only_under_the_view_that_admitted_it() {
     }
 }
 
-// The frame-loop tests of the newest record inside its batch (step 2a).
-mod newest;
-
-// The frame-loop tests of the whole-batch barrier (step 3c).
+// The frame-loop tests of the newest record inside its batch (step 2a) and of the whole-batch barrier (step 3c).
 mod barrier;
+mod newest;
 
 // The workers' trigger and the record path's on one frame (step 4: one refinement provenance). Test-only for
 // `board::boundary`: it reads frames through the board's decode, as the tests of this file do.
 #[cfg(test)]
 mod near;
+
+// On the workers' codes route: a batch's picture in bands (step 6), Dots (step 7) and the zoom (step 9) from the codes;
+// marked for the board boundary check, which reads the codes view they take (and the board's decode).
+#[cfg(test)]
+mod bands;
+#[cfg(test)]
+mod dots;
+#[cfg(test)]
+mod zoom;
+
+// The dirty fold (step 5): the rows the drawing reports, and sets reused without counts of the batches before.
+#[cfg(test)]
+mod dirty;
 
 // The software Average folded from the read-out words (step 10); test-only for the board boundary check.
 #[cfg(test)]

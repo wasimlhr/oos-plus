@@ -25,9 +25,12 @@ transports keep it and poll it again), and the reply budget (ADR 0107) accounts 
 - Each pass of the transport only asks whether that result is still to come. When it is there the query runs again
   and answers the value of exactly that key: the record it asked about first, also when newer captures came meanwhile
   (in RUN a fold of a deep record takes longer than a frame, so a query that followed the newest record would never
-  answer). It moves to the newest record, in the time left, only when the settings changed (the result of the old
-  ones would be of other settings) or when the samples it asked about are gone before their fold went out. A value of
-  other settings is never answered.
+  answer). It moves to the newest record, in the time left, when the relevant settings change or the samples it asked
+  about disappear before their fold goes out. In STOP, a whole retained raw channel capture keeps its sample identity
+  and interval across acquisition setting changes. An existing fold keeps its original key, including its hardware
+  stamp. Changing the test's bins or hint requires a new fold. Retention ends on RUN, clearing the capture, an
+  ineligible replay (roll or scan time base, logic analyser on or segmented recording), or showing a history record.
+  Bandwidth then measures the record shown.
 - It is bounded: at most 3 s of the screen's clock (`QUERY_WAIT`, `Ui::now`, which the tests set), then the query
   answers what there is, 9.9E37 for the missing value. At most 8 results wait to be computed and 8 finished ones are
   kept, keys and values only; the oldest gives way.
@@ -46,8 +49,18 @@ transports keep it and poll it again), and the reply budget (ADR 0107) accounts 
   Over VXI-11 and HiSLIP the parked program waits on the link or session as `*OPC?` does there, and goes with it when
   the link or session is closed or cleared. The MCP tool does not wait: it answers at once, and the result is still
   asked for, so a repeat can read it.
-- A new kind of such result is a new arm of `Awaited` (scpi_operations.rs); the fence of `:MEASure` queries will be
-  the next one.
+- A new kind of such result is a new arm of `Awaited` (scpi_operations.rs). The second is `:MEASure:ITEM?`
+  (`Awaited::Measure`): a channel's value is only of a capture of the settings asked of the hardware now. In RUN on
+  the hardware, a record whose frame was captured under another settings stamp, settings the next step has yet to
+  publish, or a `:SINGle` not yet armed make the query wait for a newer capture. A pair record held between raw ones
+  (the live compression, a deep record) shows the value of the last raw record: that record's stamp is the one
+  checked, and the query waits for the next raw record (the raw window of a deep record comes once per
+  `deep::period`, longer than the 3 s for a large window: then 9.9E37). In STOP the record shown is measured, also
+  when a setting changed since the STOP: the guarantee is one of RUN, and a view read again in STOP is no capture of
+  the settings it is read under. A capture's stamp is part of the measurement key, so a value of a capture of
+  settings left never stands in for the new ones. A value still on the measurement worker is then waited for, unless
+  the last value of the same settings stands in (RUN), or the record is replaced faster than the worker answers and
+  keeps no earlier value (a running roll or scan, a row with its own levels in RUN): those answer at once, as before.
 
 ## Alternatives
 
@@ -73,5 +86,7 @@ transports keep it and poll it again), and the reply budget (ADR 0107) accounts 
 ## References
 
 - `ui/src/ui/scpi_operations.rs` (`QueryFence`, `Awaited`, `Ui::query_scope`), `ui/src/scpi.rs`
-  (`Program::parked`, `Scpi::exec_or_wait`), `ui/src/ui/bwtest_fold.rs` (the Bandwidth fold and its key).
-- ADR 0107 (the reply budget), `docs/scpi.md` (Bandwidth), `ui/src/scpi/tests/bandwidth.rs`.
+  (`Program::parked`, `Scpi::exec_or_wait`), `ui/src/ui/bwtest_fold.rs` (the Bandwidth fold and its key),
+  `ui/src/ui/facts.rs` (`Ui::fact_meas`), `ui/src/ui/analysis/measure.rs` (`Ui::measured_capture_current`).
+- ADR 0107 (the reply budget), `docs/scpi.md` (Bandwidth, `:MEASure:ITEM?`), `ui/src/scpi/tests/bandwidth.rs`,
+  `ui/src/scpi/tests/measure.rs` (`fence`).

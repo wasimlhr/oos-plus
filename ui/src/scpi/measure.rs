@@ -242,7 +242,7 @@ fn pair_token(k: usize) -> &'static str {
 pub(super) fn meas_strip(ui: &Ui) -> String {
     let mut p = Vec::new();
     for &(k, id) in &ui.m.meas {
-        p.push(format!("{},{},{}", meas_token(k), source_tok(ui, id), e(ui.fact_meas(k, id))));
+        p.push(format!("{},{},{}", meas_token(k), source_tok(ui, id), e(ui.fact_meas_now(k, id))));
     }
     for &(k, a, b) in &ui.m.meas2 {
         p.push(format!("{},{},{},{}", pair_token(k), source_tok(ui, a), source_tok(ui, b), e(ui.pair_at(k, a, b))));
@@ -900,7 +900,7 @@ impl Scpi {
                 return t("9.9E37");
             };
             let Some(b) = self.named_source(word) else { return t("9.9E37") };
-            return t(&e(ui.pair_at(k, src, b)));
+            return t(&e(ui.fact_pair(k, src, b)));
         }
         self.push_err(unknown_item(item));
         t("9.9E37")

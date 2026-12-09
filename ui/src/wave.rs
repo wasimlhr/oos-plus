@@ -15,16 +15,17 @@ pub(crate) use crate::board::lock as hw;
 #[cfg(test)]
 mod identity_tests;
 mod levels;
+mod lines;
 mod record;
 mod samples;
 
 pub use levels::*;
 pub use record::resample as resample_record;
 pub use record::{
-    avg_points, drawn_as_record, edge_near, extremes, near_col, places, sw_trig_level, to_record, trig_filtered,
-    trig_mean, trigger_point, trigger_point_in, Taken,
+    avg_points, drawn_as_record, edge_near, extremes, near_col, other_slope, places, sw_trig_level, to_record,
+    trig_filtered, trig_mean, trig_near_only, trig_point_stands, trigger_point, trigger_point_in, Taken,
 };
-pub use samples::Samples;
+pub use samples::{Near, Samples};
 
 pub use oos_hal::Rng;
 
@@ -436,13 +437,7 @@ impl Source {
                 (g.hold, g.final_req, g.needs_raw) = (true, req, needs_raw);
                 return g.final_ack >= req && g.queue.is_empty();
             }
-            let want = board().want(m);
-            let changed = g.want.is_some()
-                && (g.want.as_ref() != Some(&want)
-                    || g.slow != board().slow_mode(m)
-                    || g.cores != m.cores
-                    || g.needs_raw != needs_raw
-                    || (0..gen_count()).any(|i| g.afg[i] != Some(board().gen(&m.gen_ch(i)))));
+            let changed = request_moved(&g, m) || (g.want.is_some() && g.needs_raw != needs_raw);
             if changed && g.stamp == m.hw_stamp {
                 m.hw_stamp = m.hw_stamp.wrapping_add(1);
             }
@@ -459,6 +454,15 @@ impl Source {
             return g.final_ack >= req && g.queue.is_empty();
         }
         true
+    }
+
+    /// The settings of `m` are not those the hardware was last asked for: the next step's `hw_hold` moves the stamp
+    /// for them (a request of the raw read aside). False off the hardware and before the first request.
+    pub fn hw_request_moved(&self, m: &Model) -> bool {
+        match self {
+            Source::Hw { shared, .. } => request_moved(&hw(shared), m),
+            _ => false,
+        }
     }
 
     pub fn name(&self) -> &'static str {
@@ -820,6 +824,16 @@ struct ScreenGrid {
     level: f64,
 }
 
+/// The request of `m` differs from the one published last (`publish_hw`), the raw read aside: `Source::hw_hold` moves
+/// the stamp for it, and `Source::hw_request_moved` tells a reader before that step.
+fn request_moved(g: &crate::board::Shared, m: &Model) -> bool {
+    g.want.is_some()
+        && (g.want.as_ref() != Some(&board().want(m))
+            || g.slow != board().slow_mode(m)
+            || g.cores != m.cores
+            || (0..gen_count()).any(|i| g.afg[i] != Some(board().gen(&m.gen_ch(i)))))
+}
+
 /// What `publish_hw` hands to the acquisition thread.
 #[derive(Clone, Copy)]
 enum Publish {
@@ -1060,6 +1074,7 @@ fn acquire_replay(
         reread: false,
         origin: None,
         drawn: false,
+        full_rate: false,
         range: Default::default(),
         seq: 1,
         dt: xinc,
@@ -1208,7 +1223,8 @@ impl Phosphor {
     /// how often the trace passes like on an analog/digital-phosphor screen. Display
     /// options: dots (`Model::dots`, one pixel per sample) and per-sample brightness weights 0..1 (Z input).
     /// `pairs` (`Record::pairs`): with dots, each min/max pair is one vertical span, since it stands for every sample
-    /// between its extremes; two dots would drop the edges of a slow time base.
+    /// between its extremes; two dots would drop the edges of a slow time base. Returns the rows it added to
+    /// (`draw_trace`).
     #[allow(clippy::too_many_arguments)] // a record's parts as each caller holds them, not always a `Record`
     pub fn draw_ex(
         &mut self,
@@ -1221,14 +1237,17 @@ impl Phosphor {
         w: u16,
         z: Option<&[f32]>,
         pairs: bool,
-    ) {
+    ) -> std::ops::Range<usize> {
         let (pw, ph) = (self.w, self.h);
-        draw_trace(&mut self.map[c], pw, ph, 0, &Trace { c, m, view, rec_t0, dt, v, w, z, pairs });
+        let rows = draw_trace(&mut self.map[c], pw, ph, 0, &Trace { c, m, view, rec_t0, dt, v, w, z, pairs });
         // fat: where the zoom has too few samples, each real sample is marked with a 3 x 3 dot (the line goes on
         // through them)
         if self.fat && !pairs {
             fat_dots(&mut self.map[c], pw, ph, &Trace { c, m, view, rec_t0, dt, v, w, z, pairs });
+            // oos-plus: a dot reaches a row past the line's (and a column past the screen's edge): every row is folded
+            return 0..ph;
         }
+        rows
     }
 }
 
@@ -1284,24 +1303,34 @@ impl<'a> Trace<'a> {
 }
 
 /// `Phosphor::draw_ex` on one band of one channel's map (`pw` x `ph`, row-major): `band` holds the rows `r_lo` ..
-/// `r_lo + band.len() / pw` (the whole map: `r_lo` 0).
-pub fn draw_trace(band: &mut [u16], pw: usize, ph: usize, r_lo: usize, t: &Trace) {
+/// `r_lo + band.len() / pw` (the whole map: `r_lo` 0). Returns the rows of the map it added to, from the first to the
+/// last (empty when none): the map is unchanged outside them (the drawers' dirty fold, `drawpipe::fold`).
+pub fn draw_trace(band: &mut [u16], pw: usize, ph: usize, r_lo: usize, t: &Trace) -> std::ops::Range<usize> {
     let (b0, b1) = (r_lo as i32, (r_lo + band.len() / pw.max(1)).min(ph) as i32);
     let wi = pw as i32;
+    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
     trace_columns(pw, ph, t, (0, wi), |cx, r0, r1, w| {
-        if r0 == r1 {
-            // a dot, or a flat piece of a line: one pixel
-            if (b0..b1).contains(&r0) {
-                let idx = ((r0 - b0) * wi + cx) as usize;
-                band[idx] = band[idx].saturating_add(w);
-            }
+        let (a, b) = (r0.max(b0), r1.min(b1 - 1));
+        if a > b {
             return;
         }
-        for r in r0.max(b0)..=r1.min(b1 - 1) {
+        (lo, hi) = (lo.min(a), hi.max(b));
+        if a == b {
+            // a dot, or a flat piece of a line: one pixel
+            let idx = ((a - b0) * wi + cx) as usize;
+            band[idx] = band[idx].saturating_add(w);
+            return;
+        }
+        for r in a..=b {
             let idx = ((r - b0) * wi + cx) as usize;
             band[idx] = band[idx].saturating_add(w);
         }
     });
+    if lo > hi {
+        0..0
+    } else {
+        lo as usize..hi as usize + 1
+    }
 }
 
 /// What the point columns of `trace_columns` depend on: the record's time grid, the view and the width.
@@ -1314,8 +1343,11 @@ struct XKey {
     n: usize,
 }
 
+/// The point columns of `trace_columns` for one key: the columns, their floors, and whether they never decrease.
+type Columns = (Option<XKey>, Vec<f32>, Vec<i32>, bool);
+
 thread_local! {
-    static XS: std::cell::RefCell<(Option<XKey>, Vec<f32>)> = const { std::cell::RefCell::new((None, Vec::new())) };
+    static XS: std::cell::RefCell<Columns> = const { std::cell::RefCell::new((None, Vec::new(), Vec::new(), false)) };
 }
 
 /// The pixels of a trace on a `pw` x `ph` map, column by column: `put(column, first row, last row, weight)` for every
@@ -1373,12 +1405,21 @@ pub fn trace_columns(pw: usize, ph: usize, t: &Trace, cols: (i32, i32), mut put:
         XKey { t0: rec_t0.to_bits(), dt: dt.to_bits(), view: (view.0.to_bits(), view.1.to_bits()), pw, n: v.len() };
     XS.with(|xs| {
         let mut xs = xs.borrow_mut();
-        if xs.0 != Some(key) {
-            xs.1.clear();
-            xs.1.extend((0..v.len()).map(x_of));
-            xs.0 = Some(key);
+        let (k, xs, floors, rising) = &mut *xs;
+        if *k != Some(key) {
+            xs.clear();
+            xs.extend((0..v.len()).map(x_of));
+            floors.clear();
+            floors.extend(xs.iter().map(|x| x.floor() as i32));
+            *rising = xs.windows(2).all(|p| p[0] <= p[1]);
+            *k = Some(key);
         }
-        trace_points(&xs.1, t, (c_lo, c_hi), hi, y_of, wt, &mut put);
+        // lines without the Z input: one rounding a column (`lines`), the same spans
+        if !m.dots.yt() && z.is_none() && *rising && lines::plain_rows(cy, ch.offset, k_y) {
+            lines::trace_lines((xs, floors), v, (c_lo, c_hi), hi, y_of, w0, &mut put);
+        } else {
+            trace_points(xs, t, (c_lo, c_hi), hi, y_of, wt, &mut put);
+        }
     });
 }
 

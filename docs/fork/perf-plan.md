@@ -195,6 +195,10 @@ fallback, and through the pipe workers. Host (M3) per frame: 1 ch 100 k 47 -> 30
 is no longer written and read back, so the A53 (512 kB L2) should gain more; not measured. Smaller frames and 4
 channels (each channel's deposit reads every group: 0.95 on the host) keep the decode.
 
+Since step 4 of the draw pipeline ([plan](../draw-pipeline-plan.md#step-4-shared-column-pass-over-codes)) the workers
+draw every channel of a frame in one walk over its groups (`fastdraw::deposit_lanes`, NEON ld1/ld2/ld4 for all words of
+a group at once), and three or four channels take this path too (`CODES_MAX_STRIDE` is gone).
+
 Not changed, for the next step:
 - Dots (`deposit_dots`, the display with Dots on), branch perf/dots: one add per sample is a chain of read-modify-writes on
   one pixel wherever samples repeat the row before (flat tops, slow edges), each waiting for the last (230 us at 100 k
@@ -203,7 +207,9 @@ Not changed, for the next step:
   sample. Bit-identical (`dots_are_bit_identical_to_one_add_per_sample`: 9 signals, 3 lengths, 4 mappings, 4 scales,
   saturation). Host per channel at 100 k (`perf_guard_dots`, limit 1.25): flat, square 0.27, ramp 0.32, sine 0.77,
   noisy square 0.89, noise and clipped 1.00. Drawing dots from the read-out words was slower (1.3x: the per-column
-  volt conversion through the board's loop), so dots keep the decode.
+  volt conversion through the board's loop), so dots kept the decode. Since step 7 of the draw pipeline
+  ([plan](../draw-pipeline-plan.md#step-7-dots-from-the-codes)) a table of the row of every code replaces the
+  conversion, and the workers draw Dots from the words.
 - Four channels from the words in one pass per column (one ld4 for all channels) instead of one pass per channel.
 - Per-frame statistics (`framestats`, measurements on), branch perf/stats: `Values::of` took a finite-check pass, a
   pass with compare-select extremes and f64 sums, and a second pass for the standard deviation. Now the extremes come
@@ -256,10 +262,13 @@ compress.md "Where it gains"); that rule's own unit run is pending.
   OOS_FIFO=0 turns it off; a refusal is logged once and the thread stays at normal priority). While the hardware
   acquisition runs, `clockfloor` raises the first big core's cpufreq `scaling_min_freq` to the step at or above
   1416000 kHz and the `*.gpu` devfreq `min_freq` to the step at or above 600 MHz, never lowering a higher minimum; STOP
-  and the end of oos-ui write back the values from before (`perf.clocks = off` or OOS_CLOCKS=0 turns it off); a
-  minimum found at one of the floors that this run did not set (oos-ui ended while running) goes to the lowest step.
+  and the end of oos-ui write back the values from before (`perf.clocks = off` or OOS_CLOCKS=0 turns it off).
+  Before raising a minimum, oos-ui saves its prior value in a tmpfs receipt. A restart uses the receipt to recover
+  the exact value. Failed restores keep their entries for retry. The earlier unit test covered ordinary RUN/STOP,
+  not crash recovery. Receipt publication, restart recovery and failed restores have been tested with fake sysfs
+  only, not on hardware.
   The GPU helper's 400 MHz floor goes through the same module. Thermal limits still win (the kernel caps a minimum at
-  the cooling's maximum). Guard: plan and apply against a fake sysfs tree. Unit check: `chrt -p` of the hw thread (or
+  the cooling's maximum). Guard: apply against a fake sysfs tree. Unit check: `chrt -p` of the hw thread (or
   `policy` in `/proc/<pid>/task/<tid>/sched`), `scaling_min_freq` of `cpu4` and `min_freq` of the GPU in RUN and after
   STOP, wfm/s and UI frame time with and without the switches.
 - 4 done, default on, bit-identical: `sparse::draw` replaces `Frame::clone` + `to_record` + `draw_ex` for sparse

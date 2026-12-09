@@ -17,8 +17,12 @@ mod bus_depth_tests;
 // oos-plus
 #[cfg(test)]
 mod plan_fork_tests;
+#[cfg(test)]
+mod compress_tests;
 #[cfg(any(target_os = "linux", test))]
 mod config;
+#[cfg(test)]
+mod crop_tests;
 mod decode;
 #[cfg(any(target_os = "linux", test))]
 mod dmafault;

@@ -315,9 +315,10 @@ mod draw_path_tests {
             assert!(q(&mut ui, ":SYST:ERR?").starts_with("-224"), "{}", refused);
         }
         assert_eq!(q(&mut ui, ":SYSTem:PIPeline?"), "BATC");
-        // the pictures of the steps: five counts and the latency's count and two percentiles (the values are the
-        // frame loop's, which other tests step too)
-        assert_eq!(q(&mut ui, ":SYST:PIP:PICT?").split(',').count(), 8);
+        // the pictures of the steps: five counts and the latency's count and two percentiles, the records of the
+        // pictures (their number, two sums, min, median, max), the steps held short, and the number and two sums of
+        // those on time (the values are the frame loop's, which other tests step too)
+        assert_eq!(q(&mut ui, ":SYST:PIP:PICT?").split(',').count(), 18);
         assert_eq!(crate::store::setup_text(&ui.m), setup);
         assert!(!setup.contains("draw_path"));
     }
