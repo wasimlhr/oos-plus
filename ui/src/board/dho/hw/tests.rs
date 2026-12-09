@@ -13,7 +13,7 @@ use super::plan::{
 use super::serial::{i2c_of, serial_debug, serial_lines_acquired, spi_of, uart_debug, uart_of, SERIAL_HW};
 use super::settings::{
     live_compress, raw_for_ui, raw_newest, screen_margin, seg_max, seg_read_plan, settings, single_wants_more,
-    slow_mode, BUS_HOLDOFF_SPREAD, LIVE_DEPTH, ROLL_TDIV, SCAN_TDIV,
+    slow_mode, LIVE_DEPTH, ROLL_TDIV, SCAN_TDIV,
 };
 use super::slow::{scan_gap, scan_la_pos, scan_write};
 use super::trim::{overlay_in_use, TrimPending, CORE_OFFSET, TRIM_HOLD};
@@ -280,23 +280,8 @@ fn spi_and_i2c_from_the_decoder_settings() {
     assert_eq!((s.clk, s.data, s.cs, s.clk_falling, s.width), (2, 1, 3, false, 8));
     m.dec_mode = 1;
     assert!(spi_of(&m).unwrap().clk_falling);
-    // the levels: the threshold of the decoder on every line, and the one of its own a line has. The edge that
-    // stands in where the receiver is not used is on the chip select, at that line's threshold
-    m.dec_thr = 2.5;
-    let s = settings(&m, false);
-    assert_eq!((s.level, s.line_level), (2.5, [Some(2.5), Some(2.5), Some(2.5), None]));
-    m.dec_thr_line = [Some(0.25), Some(0.5), None];
-    let s = settings(&m, false);
-    assert_eq!((s.trig_src, s.level, s.line_level), (3, 0.5, [Some(2.5), Some(0.25), Some(0.5), None]));
-    m.trig_type = TrigType::Edge;
-    assert_eq!(settings(&m, false).line_level, [None; 4], "another trigger type has none");
-    assert_eq!(settings(&m, false).holdoff_spread, 0.0, "nor a holdoff of its own for each batch");
-    m.trig_type = TrigType::Bus;
     m.dec_cs = None;
     assert_eq!(spi_of(&m), None, "no chip select: software");
-    // the software decides on an edge of the line: each batch with a holdoff of its own
-    let s = settings(&m, false);
-    assert_eq!((s.trigger == Trig::Edge, s.holdoff_spread), (true, BUS_HOLDOFF_SPREAD));
     // I2C: SDA on dec_src, SCL on dec_src2
     let mut m = Model::default();
     (m.trig_type, m.dec_proto, m.dec_src, m.dec_src2) = (TrigType::Bus, Proto::I2C, 0, 1);
@@ -910,6 +895,7 @@ fn scan_picture_wraps_and_fills_the_screen() {
         reread: false,
         origin: None,
         drawn: false,
+        full_rate: false,
         range: Default::default(),
         seq: 1,
         dt: 1e-3,
@@ -1004,7 +990,7 @@ fn live_compression_dots_match_raw_in_every_batch_record() {
         let k = seq::compress_k(&batch, &p);
         assert_eq!((p.rate, p.memsel, batch.mask, batch.header), (625_000_000, 100_000, 1, false));
         assert!(batch.frames >= 3);
-        let eligible_k = compress::k_for(p.rate, request.want.tdiv, p.memsel) as usize;
+        let eligible_k = compress::k_for(p.rate, request.want.tdiv, p.memsel, compress::K_MIN) as usize;
         assert_eq!(eligible_k, 15);
 
         let pattern = |middle| {
@@ -1113,14 +1099,13 @@ fn live_compression_plan_by_time_base() {
         let (b, r) = (batch_plan(&s, &p), batch_plan(&raw, &p));
         (b.compress, oos_hal::dho::seq::frame_bytes(&b, &p), b.frames, r.frames, p)
     };
-    // every sample at 100 ns/div, and below K_MIN: 1 us/div (k 3, 20 % fewer records/s on the unit), 2 us/div (k 6),
-    // 2 channels at 5 us/div (k 7); and where the raw read keeps pace with the recording (`compress::gains`): 1 channel
-    // from 100 us/div (125 MB/s; -2.3 % at 100 us/div, -11.5 % at 200 us/div on the unit), 2 channels from 200 us/div
+    // every sample at 100 ns/div, and below K_MIN: 1 us/div (k 3, 20 % fewer records/s on the unit), 2 us/div (k 6);
+    // and where the raw read keeps pace with the recording (`compress::gains`): 1 channel from 100 us/div (125 MB/s;
+    // -2.3 % at 100 us/div, -11.5 % at 200 us/div on the unit), 2 channels from 200 us/div
     for (tdiv, two) in [
         (100e-9, false),
         (1e-6, false),
         (2e-6, false),
-        (5e-6, true),
         (100e-6, false),
         (200e-6, false),
         (1e-3, false),
@@ -1129,10 +1114,11 @@ fn live_compression_plan_by_time_base() {
     ] {
         assert_eq!(plan(tdiv, two).0, 1, "{tdiv} s/div, two channels {two}");
     }
-    for (tdiv, two) in [(5e-6, false), (10e-6, false), (50e-6, false), (10e-6, true), (100e-6, true)] {
+    // 2 channels at 5 us/div: k 7, below K_MIN, for a large raw frame (`compress::k_min`)
+    for (tdiv, two) in [(5e-6, false), (10e-6, false), (50e-6, false), (5e-6, true), (10e-6, true), (100e-6, true)] {
         let (k, fb, frames, raw_frames, p) = plan(tdiv, two);
         let per_column = p.rate as f64 * tdiv * 10.0 / crate::board::policy::compress::SCREEN_COLUMNS;
-        assert!(k >= crate::board::policy::compress::K_MIN, "{} s/div: k {}", tdiv, k);
+        assert!(k >= crate::board::policy::compress::K_MIN_LARGE, "{} s/div: k {}", tdiv, k);
         // at least POINTS_PER_COLUMN points per column, less than twice that
         let points = per_column / k as f64;
         assert!(
@@ -1146,7 +1132,8 @@ fn live_compression_plan_by_time_base() {
         assert_eq!(
             fb,
             2 * p.ratio as usize
-                * oos_hal::dho::seq::compressed_len(&Settings { compress: k, ..Settings::default() }, &p) as usize
+                * oos_hal::dho::seq::compressed_len(&Settings { compress: k, window: None, ..Settings::default() }, &p)
+                    as usize
         );
         assert!(frames >= raw_frames, "{} s/div: {} vs {} frames", tdiv, frames, raw_frames);
         assert!(raw_newest(&Settings { compress: k, ..Settings::default() }, &p));
@@ -1187,7 +1174,7 @@ fn live_compression_plan_by_time_base() {
 // frames left the pairs path of the drawing (x per point above 0.5); the screen's k 6 is below `K_MIN`, so every sample.
 #[test]
 fn live_compression_follows_the_fine_time_base() {
-    use crate::board::policy::compress::{k_for, K_MIN, POINTS_PER_COLUMN, SCREEN_COLUMNS};
+    use crate::board::policy::compress::{k_for, k_min, K_MIN, POINTS_PER_COLUMN, SCREEN_COLUMNS};
     let step = |t: f64| tscales().iter().position(|&x| (x as f64 - t).abs() < t * 1e-6).unwrap();
     let compressed = |tscale: usize, tfine: f32| {
         let m = Model { dots: Dots::Off, tscale, tfine, ..Default::default() };
@@ -1213,16 +1200,28 @@ fn live_compression_follows_the_fine_time_base() {
     // 4 us/div at 1.25 GSa/s: 50 samples per column, k = 12 (the 5 us step alone gives 15)
     let (m, s, p) = compressed(step(5e-6), 0.8);
     assert_eq!((p.rate, s.compress), (1_250_000_000, 12), "{} s/div", m.time_per_div());
-    // 2.1 us/div: 26.25 samples per column, k 6 is below K_MIN: every sample (the 5 us step alone gave 15)
-    for (t, tfine) in [(5e-6, 0.42), (5e-6, 0.5), (2e-6, 0.6), (10e-6, 0.55), (100e-6, 0.21)] {
+    // 2.1 us/div: 26.25 samples per column, k 6 is below K_MIN_LARGE (the record of the 5 us step is large, 141 kB):
+    // every sample (the 5 us step alone gave 15); a short record (2 us step) below K_MIN, a slow one not `gains`
+    for (t, tfine) in [(5e-6, 0.42), (2e-6, 0.6), (100e-6, 0.21)] {
         let (m, s, _) = compressed(step(t), tfine);
         assert_eq!(s.compress, 1, "{} s/div", m.time_per_div());
+    }
+    // 2.5 us/div on the 5 us step (k 7), 5.5 us/div on the 10 us step (k 8): large records, from K_MIN_LARGE
+    for (t, tfine, k) in [(5e-6, 0.5, 7), (10e-6, 0.55, 8)] {
+        let (m, s, _) = compressed(step(t), tfine);
+        assert_eq!(s.compress, k, "{} s/div", m.time_per_div());
     }
     // on the steps the factor is that of the step
     for tscale in 0..tscales().len() {
         let (m, s, p) = compressed(tscale, 1.0);
         if s.compress > 1 {
-            assert_eq!(s.compress, k_for(p.rate, tscales()[tscale] as f64, p.memsel), "{} s/div", m.time_per_div());
+            let floor = k_min(oos_hal::dho::seq::frame_bytes(&oos_hal::dho::seq::raw_settings(&s), &p));
+            assert_eq!(
+                s.compress,
+                k_for(p.rate, tscales()[tscale] as f64, p.memsel, floor),
+                "{} s/div",
+                m.time_per_div()
+            );
         }
     }
 }
@@ -1779,12 +1778,6 @@ fn the_acquisition_loop_runs_on_the_simulated_unit() {
     // batches, and that test counted and drew frames it had not queued
     let _out = crate::drawpipe::keep_out();
     let mut passes = 0;
-    // the drawing workers are another test's when its screen switched them on (one set for the whole process): this
-    // loop keeps out of them, as the live run does. Its batches went to them while such a screen had its view set,
-    // were drawn with that view and merged into that test's picture and statistics: a record too many there, in
-    // about one run of five of the whole suite (`timed_persistence_fades_a_record_from_the_next_one_on` and others
-    // of `ui::acquisition_tests`), and this test's own frames went another way than when it runs alone
-    let _out = crate::drawpipe::keep_out();
     super::run(hw, want.mask, false, "/nonexistent".into(), out.clone(), || {
         passes += 1;
         passes <= 40

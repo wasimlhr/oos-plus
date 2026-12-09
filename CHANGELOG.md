@@ -1476,6 +1476,43 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 25b4705b..145ff130 (upstream #877 to #1052, merged 2026-12-09)
+
+Upstream's changes after the sync of 2026-12-08, not yet released by upstream: its 17 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Added:
+
+- The device bench tool notes the waveform type and compression factor each view drew with, compares two builds'
+  views with `--compare` and takes `--display DOTS|VECT|AUTO`.
+- `acq.play_window = on` in `/oos/system.conf` reads a compressed batch's screen and margins instead of its whole
+  record; off by default until the cropped compressed play is verified on a unit.
+
+Changed:
+
+- `:MEASure:ITEM?` answers a channel's value only from a capture of the current settings: after a setting change in
+  RUN, or with a Single armed, it waits up to 3 s for a capture of the new settings, and a deep record's value still on
+  the worker is waited for the same way; `9.9E37` if none comes by then. `:MEASure:STRip?` and `:MEASure:READout?`
+  answer at once, as before. Set the client's timeout above 3 s. In oos-plus `:MEASure:STRip?` keeps naming a math
+  row's source `MATHn`.
+- Live compression also covers views whose raw records are large but whose factor is small (4 channels at 10 us/div,
+  2 channels at 5 us/div: factor 7).
+- Trigger: at the full sample rate an edge trigger looks for its edge near the hardware trigger point only.
+- With many triggers a batch stops collecting records early when the screen refresh it is meant for needs them.
+- Display: the drawing workers draw Dots, three or four channels and the zoom from the raw codes instead of volts,
+  fold and clear only the rows a batch drew, and compute the interpolated points of short time bases in runs that
+  share their samples, a trace's lines rounded once a column; the picture stays the same. In oos-plus a hidden channel
+  stays undrawn on these paths, and a sparse zoom with the fork's sample dots folds every row of its picture.
+- `:SYSTem:PIPeline:PICTures?` (experimental) also answers the records the new pictures held and how many were on
+  time.
+
+Fixed:
+
+- Bandwidth test: the retained raw record stays measurable when the time base or delay changes in STOP.
+- After oos-ui restarts, STOP restores the CPU and GPU clock minima set before RUN.
+- `oos-fpgad --compress k` with a read-out window no longer stalls the read.
+- Cores: ADC correction is applied to one interleaved lane.
+
 ### From upstream OOS cc75fc69..25b4705b (upstream #837 to #1010, merged 2026-12-08)
 
 Upstream's changes after the sync of 2026-12-07, not yet released by upstream: its 30 new files are in `changelog.d/`.

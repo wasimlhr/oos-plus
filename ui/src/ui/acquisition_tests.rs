@@ -721,9 +721,6 @@ fn fast_path_draws_every_queued_frame() {
             .map(|k| (2.0 * std::f64::consts::PI * 200e3 * (k as f64 - pre as f64 + 0.3) * dt).sin() as f32)
             .collect();
         crate::board::Frame {
-            reread: false,
-            origin: None,
-            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -739,6 +736,7 @@ fn fast_path_draws_every_queued_frame() {
             fixed_ti: None,
             hw_avg: false,
             basic: Default::default(),
+            ..Default::default()
         }
     };
     shared.lock().unwrap().queue.extend((1..=10).map(frame));
@@ -783,9 +781,6 @@ fn fast_path_on_several_cores_draws_as_one_by_one() {
                     .collect()
             });
             crate::board::Frame {
-                reread: false,
-                origin: None,
-                drawn: false,
                 range: Default::default(),
                 seq,
                 dt,
@@ -801,6 +796,7 @@ fn fast_path_on_several_cores_draws_as_one_by_one() {
                 fixed_ti: None,
                 hw_avg: false,
                 basic: Default::default(),
+                ..Default::default()
             }
         };
         let shared: crate::board::HwShared = Default::default();
@@ -867,9 +863,6 @@ fn peak_and_high_res_draw_their_records_on_the_fast_path() {
                     .collect()
             });
             crate::board::Frame {
-                reread: false,
-                origin: None,
-                drawn: false,
                 range: Default::default(),
                 seq,
                 dt,
@@ -885,6 +878,7 @@ fn peak_and_high_res_draw_their_records_on_the_fast_path() {
                 fixed_ti: None,
                 hw_avg: false,
                 basic: Default::default(),
+                ..Default::default()
             }
         };
         let shared: crate::board::HwShared = Default::default();
@@ -939,9 +933,6 @@ fn the_zoom_picture_is_drawn_on_the_fast_path() {
             .map(|k| (2.0 * std::f64::consts::PI * 2e6 * (k as f64 - pre as f64 + 0.1 * seq as f64) * dt).sin() as f32)
             .collect();
         crate::board::Frame {
-            reread: false,
-            origin: None,
-            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -957,6 +948,7 @@ fn the_zoom_picture_is_drawn_on_the_fast_path() {
             fixed_ti: None,
             hw_avg: false,
             basic: Default::default(),
+            ..Default::default()
         }
     };
     let shared: crate::board::HwShared = Default::default();
@@ -1000,9 +992,6 @@ fn average_folds_the_queued_frames_and_draws_one_trace() {
             })
             .collect();
         crate::board::Frame {
-            reread: false,
-            origin: None,
-            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -1018,6 +1007,7 @@ fn average_folds_the_queued_frames_and_draws_one_trace() {
             fixed_ti: None,
             hw_avg: false,
             basic: Default::default(),
+            ..Default::default()
         }
     };
     let shared: crate::board::HwShared = Default::default();
@@ -1049,6 +1039,8 @@ fn average_folds_the_queued_frames_and_draws_one_trace() {
     assert!(ui.ph.map[0] == one.map[0], "the picture holds more than the averaged trace");
     // and it is graded as one trace: the folded frames count as acquired, not in the grading (`picture_ref`)
     assert_eq!(ui.grade.frames, 1);
+    // and the picture adds that one record, not the folded frames (`:SYSTem:PIPeline:PICTures?`)
+    assert_eq!(ui.counts.picture_records, Some(1));
 }
 
 /// The software Average starts over at a new view (time base, delay, vertical scale, offset), as a plain mean of its
@@ -1236,9 +1228,6 @@ fn fast_path_bands_draw_as_the_whole_map() {
                         .collect();
                     v[pre + 7] = if seq % 3 == 0 { 9.0 } else { -1.5 };
                     crate::board::Frame {
-                        reread: false,
-                        origin: None,
-                        drawn: false,
                         range: Default::default(),
                         seq,
                         dt,
@@ -1254,6 +1243,7 @@ fn fast_path_bands_draw_as_the_whole_map() {
                         fixed_ti: None,
                         hw_avg: false,
                         basic: Default::default(),
+                        ..Default::default()
                     }
                 })
                 .collect();
@@ -1295,9 +1285,6 @@ fn statistics_take_every_frame_of_the_fast_path() {
             .map(|k| (0.25 + a * (2.0 * std::f64::consts::PI * 2e6 * (k as f64 - pre as f64) * dt).sin()) as f32)
             .collect();
         crate::board::Frame {
-            reread: false,
-            origin: None,
-            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -1313,6 +1300,7 @@ fn statistics_take_every_frame_of_the_fast_path() {
             fixed_ti: None,
             hw_avg: false,
             basic: Default::default(),
+            ..Default::default()
         }
     };
     let shared: crate::board::HwShared = Default::default();
@@ -1882,9 +1870,6 @@ fn average_starts_from_the_oldest_queued_frame_and_skips_fpga_averages() {
             })
             .collect();
         crate::board::Frame {
-            reread: false,
-            origin: None,
-            drawn: false,
             range: Default::default(),
             seq,
             dt,
@@ -1900,6 +1885,7 @@ fn average_starts_from_the_oldest_queued_frame_and_skips_fpga_averages() {
             fixed_ti: None,
             hw_avg: seq == 3,
             basic: Default::default(),
+            ..Default::default()
         }
     };
     let shared: crate::board::HwShared = Default::default();

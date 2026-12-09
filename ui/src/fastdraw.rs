@@ -120,15 +120,9 @@ pub fn par_each<T: Send>(helpers: usize, items: Vec<T>, f: impl Fn(T) + Sync) {
     });
 }
 
-/// Screen mapping of one channel: x = (k - ti) * x_per_sample + x0 (columns), y = val * y_per_volt + y0 (rows).
-#[derive(Clone, Copy, Debug)]
-pub struct Map {
-    pub ti: f64,
-    pub x_per_sample: f64,
-    pub x0: f64,
-    pub y_per_volt: f32,
-    pub y0: f32,
-}
+/// Screen mapping of one channel: x = (k - ti) * x_per_sample + x0 (columns), y = val * y_per_volt + y0 (rows). The
+/// portable column pass's projection, so both take their sample boundaries from `Projection::column_edge`.
+pub type Map = oos_dsp::columns::Projection;
 
 /// One channel of a frame as `deposit` puts it on the screen: for each column from `c0` on, the first and last row its
 /// samples cover (first > last: nothing in that column). Worked out once per frame; the rows are then added band by
@@ -395,6 +389,7 @@ impl Fold {
 /// compression, the frame statistics and the tests, and are the reference for both.
 pub mod whole {
     use super::Map;
+    use std::ops::Range;
 
     /// Adds `w` to every pixel of `map` (w x h, row-major) the trace covers: per column the span of its samples, joined
     /// to the last sample of the column before (so steep edges stay connected). Needs at least one sample per column
@@ -404,14 +399,21 @@ pub mod whole {
     /// (one scattered read-modify-write per pixel, a row apart in memory) when the spans are short, or row by row over the
     /// rows the frame touches (a vectorised pass that adds `wgt` where the row lies in a column's span) when they are long:
     /// a noisy or fast signal at 100 samples per column covers tens of rows in every column, and the scattered writes
-    /// were three quarters of the time.
-    pub fn deposit(map: &mut [u16], w: usize, h: usize, v: &[f32], m: &Map, wgt: u16) {
-        deposit_from(map, w, h, v, m, wgt);
+    /// were three quarters of the time. Returns the rows it added to (empty: none), for the drawers' dirty fold.
+    pub fn deposit(map: &mut [u16], w: usize, h: usize, v: &[f32], m: &Map, wgt: u16) -> Range<usize> {
+        deposit_from(map, 0..w, h, v, m, wgt)
     }
 
     /// `deposit` straight from a frame's read-out words (`Codes`): the same picture, without the f32 copy of the channel.
+    /// The reference of `deposit_lanes`' one walk (the drawing goes through `deposit_lanes_band`).
+    #[cfg(test)]
     pub fn deposit_codes(map: &mut [u16], w: usize, h: usize, v: &Codes, m: &Map, wgt: u16) {
-        deposit_from(map, w, h, v, m, wgt);
+        deposit_from(map, 0..w, h, v, m, wgt);
+    }
+
+    /// The rows `rmin..=rmax` of what `spans` drew (`Used`), as a range; empty without it.
+    fn rows_of(used: Option<Used>) -> Range<usize> {
+        used.map_or(0..0, |(_, _, rmin, rmax, _)| rmin..rmax + 1)
     }
 
     /// The samples of one channel as `deposit` needs them: their number, the extremes of a range and one sample.
@@ -507,35 +509,217 @@ pub mod whole {
         (lo, hi)
     }
 
-    fn deposit_from<S: Samples + ?Sized>(map: &mut [u16], w: usize, h: usize, v: &S, m: &Map, wgt: u16) {
+    /// `deposit` of the global columns `cols` into `map`, a band of them (`cols.len()` wide, `h` high); the rows it
+    /// added to.
+    fn deposit_from<S: Samples + ?Sized>(
+        map: &mut [u16],
+        cols: Range<usize>,
+        h: usize,
+        v: &S,
+        m: &Map,
+        wgt: u16,
+    ) -> Range<usize> {
         SPANS.with(|sp| {
             let sp = &mut *sp.borrow_mut();
-            let Some((c0, c1, rmin, rmax, pixels)) = spans(v, m, w, h, sp) else { return };
-            let (lo, hi) = (&sp.lo[..], &sp.hi[..]);
-            if pixels > sweep_cost(rmax - rmin + 1, c1 - c0) {
-                for r in rmin..=rmax {
-                    let row = &mut map[r * w + c0..r * w + c1];
-                    let r = r as i16;
-                    for ((px, &a), &b) in row.iter_mut().zip(&lo[c0..c1]).zip(&hi[c0..c1]) {
-                        // wgt where a <= r <= b, else 0: no branch per pixel
-                        let inside = ((a <= r) & (r <= b)) as u16;
-                        *px = px.saturating_add(wgt & 0u16.wrapping_sub(inside));
-                    }
+            let used = spans(v, m, cols.clone(), h, sp);
+            if let Some(used) = used {
+                add_spans(map, cols.start, cols.len(), sp, used, wgt);
+            }
+            rows_of(used)
+        })
+    }
+
+    /// One channel of a read-out for `deposit_lanes`: its words (`codes`) and where it lands (`map`).
+    pub struct Lane<'a> {
+        pub codes: Codes<'a>,
+        pub map: Map,
+    }
+
+    /// Most words per group `deposit_lanes` reads in one pass.
+    const LANES_MAX: usize = 8;
+
+    /// What `spans` drew: columns `c0..c1`, rows `rmin..=rmax`, and the pixels.
+    type Used = (usize, usize, usize, usize, usize);
+
+    /// `deposit_codes` of every channel `lanes` holds (by index, into `maps` of the same index) in one walk over the
+    /// read-out: per column the extremes of every word of its groups at once (the kernel `lane_extremes`), so the groups
+    /// are read once for all channels instead of once per channel. The same pictures as `deposit_codes` of each channel
+    /// (and so as `deposit` of the decoded channel). The channels of one walk share the words, the stride, their count
+    /// of samples and the horizontal mapping (`ti`, `x_per_sample`, `x0`: one frame on one screen); where they do not,
+    /// the words are not aligned (`Codes::words`), a lane's word lies outside its group or one channel is drawn alone,
+    /// each channel takes its own `deposit_codes`.
+    pub fn deposit_lanes(maps: &mut [Vec<u16>], w: usize, h: usize, lanes: &[Option<Lane>], wgt: u16) -> LaneRows {
+        deposit_lanes_band(maps, 0..w, h, lanes, wgt)
+    }
+
+    /// The rows `deposit_lanes` added to in each map, by index (empty: none): at most `NCH` maps.
+    pub type LaneRows = [Range<usize>; crate::model::NCH];
+
+    /// `deposit_lanes` of the global columns `cols` only, into `maps` that hold that band (`cols.len()` wide, `h`
+    /// high; draw-pipeline plan, step 6): the sample boundaries, joins and rows of the whole picture in those columns,
+    /// so bands that partition the width put together are `deposit_lanes` over it, pixel for pixel. A lane's mapping
+    /// stays the whole picture's (`x0` not shifted by the band: a shifted projection rounds its boundaries on its own).
+    pub fn deposit_lanes_band(
+        maps: &mut [Vec<u16>],
+        cols: Range<usize>,
+        h: usize,
+        lanes: &[Option<Lane>],
+        wgt: u16,
+    ) -> LaneRows {
+        debug_assert!(lanes.len() <= crate::model::NCH, "the rows of at most NCH maps are returned");
+        let mut rows: LaneRows = Default::default();
+        let mut on = lanes.iter().flatten();
+        let first = on.next();
+        let shared = first.and_then(|f| {
+            let (c, m) = (&f.codes, &f.map);
+            let words = c.words?;
+            let same = |l: &Lane| {
+                let (d, n) = (&l.codes, &l.map);
+                d.words.is_some_and(|x| std::ptr::eq(x, words))
+                    && d.word < c.stride
+                    && (d.stride, d.n, n.ti, n.x_per_sample, n.x0) == (c.stride, c.n, m.ti, m.x_per_sample, m.x0)
+            };
+            // every lane's word inside its group: the walk reads `lo[word]` of the group's extremes
+            let whole =
+                lanes.len() <= LANES_MAX && c.stride <= LANES_MAX && c.word < c.stride && words.len() == c.n * c.stride;
+            // one channel alone reads its own words as fast without the other lanes
+            let two = on.clone().next().is_some();
+            (whole && two && on.all(same)).then_some(words)
+        });
+        let Some(words) = shared else {
+            for ((map, l), r) in maps.iter_mut().zip(lanes).zip(rows.iter_mut()) {
+                if let Some(l) = l {
+                    *r = deposit_from(map, cols.clone(), h, &l.codes, &l.map, wgt);
                 }
-            } else {
-                for c in c0..c1 {
-                    let (a, b) = (lo[c], hi[c]);
-                    let mut i = a.max(0) as usize * w + c;
-                    for _ in a..=b {
-                        map[i] = map[i].saturating_add(wgt);
-                        i += w;
-                    }
+            }
+            return rows;
+        };
+        LANES.with(|sp| {
+            let sp = &mut *sp.borrow_mut();
+            sp.resize_with(lanes.len(), Spans::default);
+            let mut used = [None; LANES_MAX];
+            lane_spans(words, lanes, cols.clone(), h, sp, &mut used);
+            for ((((map, l), sp), used), r) in maps.iter_mut().zip(lanes).zip(sp.iter()).zip(used).zip(rows.iter_mut())
+            {
+                if let (Some(_), Some(used)) = (l, used) {
+                    add_spans(map, cols.start, cols.len(), sp, used, wgt);
+                    *r = rows_of(Some(used));
                 }
             }
         });
+        rows
     }
 
-    /// Per column the rows of `deposit` (`lo`..=`hi`, empty when lo > hi), kept per thread so a frame allocates nothing.
+    /// The spans of `deposit_lanes_band` (each lane's as `spans` works them out of its `Codes`) into `sp`, by lane
+    /// index and global column, and for each lane drawn its columns, rows and pixels in `used`.
+    fn lane_spans(
+        words: &[u16],
+        lanes: &[Option<Lane>],
+        cols: Range<usize>,
+        h: usize,
+        sp: &mut [Spans],
+        used: &mut [Option<Used>; LANES_MAX],
+    ) {
+        let Some(f) = lanes.iter().flatten().next() else { return };
+        let (n, stride, m) = (f.codes.n, f.codes.stride, &f.map);
+        if n == 0 || m.x_per_sample <= 0.0 || cols.is_empty() || h == 0 {
+            return;
+        }
+        // the column walk of `spans`, once for all lanes
+        let first = |c: usize| m.column_edge(c, n);
+        let Some(Range { start: c0, end: c1 }) = m.reached(n, cols.clone()).filter(|r| !r.is_empty()) else {
+            return;
+        };
+        for (s, l) in sp.iter_mut().zip(lanes) {
+            if l.is_some() && s.lo.len() < cols.end {
+                s.lo.resize(cols.end, i16::MAX);
+                s.hi.resize(cols.end, i16::MIN);
+            }
+        }
+        let hh = h as i32;
+        let mut acc = [(usize::MAX, 0usize, 0usize); LANES_MAX];
+        let (mut lo, mut hi) = ([0u16; LANES_MAX], [0u16; LANES_MAX]);
+        let extremes = kernels().lane_extremes;
+        let mut ka = first(c0);
+        for cu in c0..c1 {
+            for (s, l) in sp.iter_mut().zip(lanes) {
+                if l.is_some() {
+                    (s.lo[cu], s.hi[cu]) = (i16::MAX, i16::MIN);
+                }
+            }
+            let kb = first(cu + 1);
+            if kb <= ka {
+                continue;
+            }
+            extremes(words, stride, ka, kb, &mut lo, &mut hi);
+            for ((s, l), a) in sp.iter_mut().zip(lanes).zip(acc.iter_mut()) {
+                let Some(l) = l else { continue };
+                let v = &l.codes;
+                let (x, y) = ((v.volt)(lo[v.word], v.affine), (v.volt)(hi[v.word], v.affine));
+                // a negative scale turns the order around (`Codes::extremes`)
+                let (mut mn, mut mx) = if x <= y { (x, y) } else { (y, x) };
+                if ka > 0 {
+                    let j = v.at(ka - 1);
+                    if j.is_finite() {
+                        mn = mn.min(j);
+                        mx = mx.max(j);
+                    }
+                }
+                if let Some((r0, r1)) = span_rows(mn, mx, &l.map, hh) {
+                    (s.lo[cu], s.hi[cu]) = (r0 as i16, r1 as i16);
+                    *a = (a.0.min(r0 as usize), a.1.max(r1 as usize), a.2 + (r1 - r0 + 1) as usize);
+                }
+            }
+            ka = kb;
+        }
+        for ((u, l), &(rmin, rmax, pixels)) in used.iter_mut().zip(lanes).zip(&acc) {
+            *u = (l.is_some() && pixels > 0).then_some((c0, c1, rmin, rmax, pixels));
+        }
+    }
+
+    /// The rows `deposit` covers in a column whose samples (with the join) lie in `mn..=mx` volts, under the vertical
+    /// mapping of `m` on a map `hh` rows high; None when none.
+    #[inline]
+    fn span_rows(mn: f32, mx: f32, m: &Map, hh: i32) -> Option<(i32, i32)> {
+        if !(mn <= mx) {
+            return None;
+        }
+        let (ya, yb) = (mn * m.y_per_volt + m.y0, mx * m.y_per_volt + m.y0);
+        let r0 = (ya.min(yb).round() as i32).max(0);
+        let r1 = (ya.max(yb).round() as i32).min(hh - 1);
+        (r0 <= r1).then_some((r0, r1))
+    }
+
+    /// The spans `sp` (`spans`: global columns `c0..c1`, rows `rmin..=rmax`, `pixels` of them) added at `wgt` to `map`,
+    /// the band of `w` columns from global column `lo_col` on.
+    fn add_spans(map: &mut [u16], lo_col: usize, w: usize, sp: &Spans, used: Used, wgt: u16) {
+        let (c0, c1, rmin, rmax, pixels) = used;
+        let (lo, hi) = (&sp.lo[..], &sp.hi[..]);
+        let (b0, b1) = (c0 - lo_col, c1 - lo_col);
+        if pixels > sweep_cost(rmax - rmin + 1, c1 - c0) {
+            for r in rmin..=rmax {
+                let row = &mut map[r * w + b0..r * w + b1];
+                let r = r as i16;
+                for ((px, &a), &b) in row.iter_mut().zip(&lo[c0..c1]).zip(&hi[c0..c1]) {
+                    // wgt where a <= r <= b, else 0: no branch per pixel
+                    let inside = ((a <= r) & (r <= b)) as u16;
+                    *px = px.saturating_add(wgt & 0u16.wrapping_sub(inside));
+                }
+            }
+        } else {
+            for c in c0..c1 {
+                let (a, b) = (lo[c], hi[c]);
+                let mut i = a.max(0) as usize * w + c - lo_col;
+                for _ in a..=b {
+                    map[i] = map[i].saturating_add(wgt);
+                    i += w;
+                }
+            }
+        }
+    }
+
+    /// Per global column the rows of `deposit` (`lo`..=`hi`, empty when lo > hi), kept per thread so a frame allocates
+    /// nothing.
     #[derive(Default)]
     pub struct Spans {
         lo: Vec<i16>,
@@ -544,6 +728,8 @@ pub mod whole {
 
     thread_local! {
         static SPANS: std::cell::RefCell<Spans> = std::cell::RefCell::new(Spans::default());
+        /// the spans of `deposit_lanes`, one set per lane
+        static LANES: std::cell::RefCell<Vec<Spans>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
     /// Scattered pixel writes the row sweep of `rows` x `cols` pixels is worth: about one scattered read-modify-write per
@@ -552,35 +738,25 @@ pub mod whole {
         rows * cols / 8
     }
 
-    /// The spans of `deposit` into `sp`: columns `c0..c1`, the rows used (`rmin..=rmax`) and the pixel count; None when
-    /// nothing is drawn.
-    fn spans<S: Samples + ?Sized>(
-        v: &S,
-        m: &Map,
-        w: usize,
-        h: usize,
-        sp: &mut Spans,
-    ) -> Option<(usize, usize, usize, usize, usize)> {
-        if v.len() == 0 || m.x_per_sample <= 0.0 || w == 0 || h == 0 {
+    /// The spans of `deposit` in the global columns `cols` into `sp`: columns `c0..c1`, the rows used (`rmin..=rmax`)
+    /// and the pixel count; None when nothing is drawn.
+    fn spans<S: Samples + ?Sized>(v: &S, m: &Map, cols: Range<usize>, h: usize, sp: &mut Spans) -> Option<Used> {
+        if v.len() == 0 || m.x_per_sample <= 0.0 || cols.is_empty() || h == 0 {
             return None;
         }
-        // first sample of column c: ceil(k_of(c)); per column one min/max over a slice (no per-sample screen math)
-        let k_of = |x: f64| m.ti + (x - m.x0) / m.x_per_sample;
-        let first = |c: i64| (k_of(c as f64).ceil().max(0.0) as usize).min(v.len());
-        let c0 = (((-m.ti) * m.x_per_sample + m.x0).floor() as i64).max(0);
-        let c1 = ((((v.len() as f64 - m.ti) * m.x_per_sample + m.x0).ceil()) as i64).min(w as i64);
-        if c1 <= c0 {
-            return None;
-        }
-        if sp.lo.len() < w {
-            sp.lo.resize(w, i16::MAX);
-            sp.hi.resize(w, i16::MIN);
+        // first sample of column c in global columns (`column_edge`); per column one min/max over a slice (no
+        // per-sample screen math)
+        let first = |c: usize| m.column_edge(c, v.len());
+        let Range { start: c0, end: c1 } = m.reached(v.len(), cols.clone()).filter(|r| !r.is_empty())?;
+        if sp.lo.len() < cols.end {
+            sp.lo.resize(cols.end, i16::MAX);
+            sp.hi.resize(cols.end, i16::MIN);
         }
         let hh = h as i32;
         let (mut rmin, mut rmax, mut pixels) = (usize::MAX, 0usize, 0usize);
         let mut ka = first(c0);
         for c in c0..c1 {
-            let (lo, hi) = (&mut sp.lo[c as usize], &mut sp.hi[c as usize]);
+            let (lo, hi) = (&mut sp.lo[c], &mut sp.hi[c]);
             (*lo, *hi) = (i16::MAX, i16::MIN);
             let kb = first(c + 1);
             if kb <= ka {
@@ -596,21 +772,13 @@ pub mod whole {
                 }
             }
             ka = kb;
-            if !(mn <= mx) {
-                continue;
-            }
-            let (ya, yb) = (mn * m.y_per_volt + m.y0, mx * m.y_per_volt + m.y0);
-            let r0 = (ya.min(yb).round() as i32).max(0);
-            let r1 = (ya.max(yb).round() as i32).min(hh - 1);
-            if r0 > r1 {
-                continue;
-            }
+            let Some((r0, r1)) = span_rows(mn, mx, m, hh) else { continue };
             (*lo, *hi) = (r0 as i16, r1 as i16);
             rmin = rmin.min(r0 as usize);
             rmax = rmax.max(r1 as usize);
             pixels += (r1 - r0 + 1) as usize;
         }
-        (pixels > 0).then_some((c0 as usize, c1 as usize, rmin, rmax, pixels))
+        (pixels > 0).then_some((c0, c1, rmin, rmax, pixels))
     }
 
     /// `deposit` as it was before the span pass (one scattered write per pixel, one compare chain per sample): the
@@ -676,6 +844,215 @@ pub mod whole {
     pub fn deposit_dots(map: &mut [u16], w: usize, h: usize, v: &[f32], m: &Map, wgt: u16) {
         let mut runs = false;
         dots_walk(w, v.len(), m, |c, a, b| dots_column(map, (w, h), c, &v[a..b], m, wgt, &mut runs));
+    }
+
+    /// The row of a sample of `deposit_dots` on a map `h` high, None off the map (NaN fails both comparisons).
+    #[inline]
+    fn sample_row(m: &Map, h: usize) -> impl Fn(f32) -> Option<usize> + '_ {
+        let hf = h as f32;
+        move |x: f32| {
+            let r = (x * m.y_per_volt + m.y0).round();
+            (r >= 0.0 && r < hf).then_some(r as usize)
+        }
+    }
+
+    /// `deposit_dots` straight from a frame's read-out words (`Codes`, step 7 of the draw pipeline plan): the row of each
+    /// code is looked up in a table of the rows of all 65,536 codes under the channel's scale and vertical mapping
+    /// (`row_table`), so a sample costs one load instead of its decode, a store and a load of the f32 copy and the
+    /// projection. The same picture as `deposit_dots` of the decoded channel, and as the portable reference
+    /// `oos_dsp::columns::deposit_dots` (ADR 0083). The columns, the runs and the single adds are those of
+    /// `deposit_dots`. A map higher than a row of the table holds takes the rows sample by sample.
+    pub fn deposit_dots_codes(map: &mut [u16], w: usize, h: usize, v: &Codes, m: &Map, wgt: u16) {
+        if h >= OFF as usize {
+            let row = sample_row(m, h);
+            dots_walk(w, v.n, m, |c, a, b| single_dots(map, w, c, (a..b).map(|i| row(v.at(i))), wgt));
+            return;
+        }
+        ROWS.with(|t| {
+            let mut t = t.borrow_mut();
+            let rows = row_table(&mut t, v, m, h);
+            let mut runs = false;
+            let lane = |a: usize, b: usize| v.words.map(|x| &x[a * v.stride + v.word..=(b - 1) * v.stride + v.word]);
+            match (v.words.is_some(), v.stride) {
+                (true, 1) => {
+                    dots_walk(w, v.n, m, |c, a, b| lane_dots::<1>(map, w, c, lane(a, b), rows, wgt, &mut runs))
+                }
+                (true, 2) => {
+                    dots_walk(w, v.n, m, |c, a, b| lane_dots::<2>(map, w, c, lane(a, b), rows, wgt, &mut runs))
+                }
+                (true, 3) => {
+                    dots_walk(w, v.n, m, |c, a, b| lane_dots::<3>(map, w, c, lane(a, b), rows, wgt, &mut runs))
+                }
+                (true, 4) => {
+                    dots_walk(w, v.n, m, |c, a, b| lane_dots::<4>(map, w, c, lane(a, b), rows, wgt, &mut runs))
+                }
+                _ => {
+                    let row = |k: u16| (rows[k as usize] != OFF).then_some(rows[k as usize] as usize);
+                    dots_walk(w, v.n, m, |c, a, b| single_dots(map, w, c, (a..b).map(|i| row(v.code(i))), wgt))
+                }
+            }
+        });
+    }
+
+    /// The dots of one column of `deposit_dots_codes`: the lane's words `s` of the column (from its first sample's word
+    /// to its last's, `S` words a group), their rows in `rows` (`row_table`), in runs or one add per sample as
+    /// `dots_column` adds them (`runs`: in this column, out the next).
+    #[inline]
+    fn lane_dots<const S: usize>(
+        map: &mut [u16],
+        w: usize,
+        c: usize,
+        s: Option<&[u16]>,
+        rows: &[u16; 1 << 16],
+        wgt: u16,
+        runs: &mut bool,
+    ) {
+        let Some(s) = s else { return };
+        // every group starts with the lane's word; the last sample stands alone
+        let (groups, last) = s.as_chunks::<S>();
+        let len = groups.len() + last.len().min(1);
+        let mut repeats = 0usize;
+        if *runs {
+            let (mut r0, mut n) = (OFF, 0u32);
+            let mut step = |r: u16| {
+                if r == r0 {
+                    n += 1;
+                    repeats += 1;
+                    return;
+                }
+                if r0 != OFF {
+                    let i = r0 as usize * w + c;
+                    map[i] = (map[i] as u32 + n * wgt as u32).min(u16::MAX as u32) as u16;
+                }
+                (r0, n) = (r, 1);
+            };
+            for g in groups {
+                step(rows[g[0] as usize]);
+            }
+            if let Some(&k) = last.first() {
+                step(rows[k as usize]);
+            }
+            if r0 != OFF {
+                let i = r0 as usize * w + c;
+                map[i] = (map[i] as u32 + n * wgt as u32).min(u16::MAX as u32) as u16;
+            }
+            *runs = 2 * repeats > len;
+        } else {
+            let mut add = |r: u16| {
+                if r != OFF {
+                    let i = r as usize * w + c;
+                    map[i] = map[i].saturating_add(wgt);
+                }
+            };
+            // the repeats of the first `PROBE` samples decide the next column (as in `dots_column`)
+            let (head, tail) = groups.split_at(groups.len().min(PROBE));
+            let mut prev = OFF;
+            for g in head {
+                let r = rows[g[0] as usize];
+                repeats += (r == prev) as usize;
+                prev = r;
+                add(r);
+            }
+            for g in tail {
+                add(rows[g[0] as usize]);
+            }
+            if let Some(&k) = last.first() {
+                add(rows[k as usize]);
+            }
+            *runs = 2 * repeats > head.len();
+        }
+    }
+
+    /// One add per sample of the rows `rows` of column `c` (None off the map): `deposit_dots_codes` where its words are
+    /// not aligned, the stride is not one of a read-out's or the map is higher than a row of the table holds.
+    fn single_dots(map: &mut [u16], w: usize, c: usize, rows: impl Iterator<Item = Option<usize>>, wgt: u16) {
+        for r in rows.flatten() {
+            let i = r * w + c;
+            map[i] = map[i].saturating_add(wgt);
+        }
+    }
+
+    /// A code off the map in a row table (`row_table`).
+    const OFF: u16 = u16::MAX;
+
+    /// Row tables a thread keeps (`row_table`): one per channel and picture of a view (the main picture and the zoom,
+    /// which has its own height), 128 KiB each: 1 MiB a thread for four channels with the zoom on.
+    const ROW_TABLES: usize = 2 * crate::model::NCH;
+
+    /// The rows of every code under one scale and vertical mapping (`key`: the board's `volt`, `Codes::affine`,
+    /// `Map::y_per_volt`, `Map::y0`, the map's height).
+    struct RowTable {
+        key: (usize, [u32; 4], usize),
+        rows: Box<[u16; 1 << 16]>,
+    }
+
+    thread_local! {
+        /// the row tables of `deposit_dots_codes`, the one used last first
+        static ROWS: std::cell::RefCell<Vec<RowTable>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The row of every code of channel `v` on a map `h` high under `m` (`OFF`: off the map), as `deposit_dots` puts
+    /// the decoded sample: `round(volt(code) * y_per_volt + y0)`. Kept per thread for the last `ROW_TABLES` channels
+    /// and views; a new one is built once. The board's mapping is monotone (`Codes`), and so is the row of a code:
+    /// where two codes take one row (or both fall off the map on one side), so do the codes between them, and the
+    /// table is filled by halving the code range (about 2 x 17 evaluations a row instead of 65,536). Without a finite
+    /// scale or mapping every code is evaluated.
+    fn row_table<'a>(tables: &'a mut Vec<RowTable>, v: &Codes, m: &Map, h: usize) -> &'a [u16; 1 << 16] {
+        let key = (v.volt as usize, [v.affine.0, v.affine.1, m.y_per_volt, m.y0].map(f32::to_bits), h);
+        if let Some(i) = tables.iter().position(|t| t.key == key) {
+            tables[..=i].rotate_right(1);
+        } else {
+            let mut rows = if tables.len() >= ROW_TABLES { tables.pop().map(|t| t.rows) } else { None }
+                .unwrap_or_else(|| vec![0; 1 << 16].into_boxed_slice().try_into().expect("65,536 rows"));
+            // the side of the map a row falls off: -1 above row 0, h below the last (and NaN)
+            let class = |k: u16| -> i32 {
+                let r = ((v.volt)(k, v.affine) * m.y_per_volt + m.y0).round();
+                if r >= 0.0 && r < h as f32 {
+                    r as i32
+                } else if r < 0.0 {
+                    -1
+                } else {
+                    h as i32
+                }
+            };
+            let finite = [v.affine.0, v.affine.1, m.y_per_volt, m.y0].iter().all(|x| x.is_finite());
+            if finite {
+                let (a, b) = (class(0), class(u16::MAX));
+                fill_rows(&mut rows[..], (0, u16::MAX), (a, b), &class, h);
+            } else {
+                for (k, r) in rows.iter_mut().enumerate() {
+                    *r = row_of(class(k as u16), h);
+                }
+            }
+            tables.insert(0, RowTable { key, rows });
+        }
+        &tables[0].rows
+    }
+
+    /// The table entry of a row class (`row_table`).
+    #[inline]
+    fn row_of(class: i32, h: usize) -> u16 {
+        if (0..h as i32).contains(&class) {
+            class as u16
+        } else {
+            OFF
+        }
+    }
+
+    /// The rows of codes `lo..=hi` (their classes `ca` and `cb`) into `rows`, halving the range until both ends take
+    /// one row.
+    fn fill_rows(rows: &mut [u16], (lo, hi): (u16, u16), (ca, cb): (i32, i32), class: &impl Fn(u16) -> i32, h: usize) {
+        if ca == cb {
+            rows[lo as usize..=hi as usize].fill(row_of(ca, h));
+        } else if hi - lo <= 1 {
+            rows[lo as usize] = row_of(ca, h);
+            rows[hi as usize] = row_of(cb, h);
+        } else {
+            let mid = lo + (hi - lo) / 2;
+            let cm = class(mid);
+            fill_rows(rows, (lo, mid), (ca, cm), class, h);
+            fill_rows(rows, (mid, hi), (cm, cb), class, h);
+        }
     }
 
     /// The column walk of `deposit_dots` over `n` samples: `col(c, a, b)` for each column c with samples a..b.
@@ -799,6 +1176,163 @@ pub mod whole {
             }
         }
 
+        // Break it catches (`deposit_lanes`, step 4): a channel of the one walk over the groups drawn otherwise than
+        // `deposit_codes` draws it alone: another word of the group, the join or a negative scale lost, a column of one
+        // channel's projection taken for another's, a channel not asked for drawn, or the walk taken where the channels
+        // do not share their words, count or horizontal mapping (unaligned words, a short last group, two frames).
+        #[test]
+        fn one_walk_draws_every_channel_as_it_draws_alone() {
+            fn volts(code: u16, (scale, offset): (f32, f32)) -> f32 {
+                (f32::from(code) - 32768.0) * scale - offset
+            }
+            let (w, h) = (97usize, 60usize);
+            let mut cases = 0;
+            for stride in 1..=4 {
+                for groups in [0, 1, 7, 8, 9, 17, 65, 1000, 12_345] {
+                    let words: Vec<u16> = (0..groups * stride)
+                        .map(|i| {
+                            let (g, k) = (i / stride, i % stride);
+                            let s = ((g as f32 / (40.0 + 30.0 * k as f32)).sin() * 9000.0) as i32;
+                            match (i * 7919) % 211 {
+                                0 => 0,
+                                1 => u16::MAX,
+                                r => (32768 + s + (r as i32 - 105) * 20) as u16,
+                            }
+                        })
+                        .collect();
+                    let bytes: Vec<u8> = words.iter().flat_map(|code| code.to_le_bytes()).collect();
+                    for (ti, xps, x0) in [
+                        (groups as f64 / 2.0, 0.8 * w as f64 / groups.max(1) as f64, 48.0),
+                        (3.3, 0.37, 2.0),
+                        (0.0, 0.05, -5.0),
+                    ] {
+                        for (aligned, short, skew) in
+                            [(true, false, false), (false, false, false), (true, true, false), (true, false, true)]
+                        {
+                            // the byte adapter has no 6-byte groups (`code_spans_match_the_portable_reference`)
+                            if !aligned && stride == 3 {
+                                continue;
+                            }
+                            let len = if short { words.len().saturating_sub(1) } else { words.len() };
+                            let lane = |k: usize| {
+                                let n = len.saturating_sub(k).div_ceil(stride);
+                                let codes = Codes {
+                                    bytes: &bytes[..2 * len],
+                                    words: aligned.then_some(&words[..len]),
+                                    stride,
+                                    word: k,
+                                    n,
+                                    affine: (
+                                        [1.0 / 8192.0, -1.0 / 6000.0, 1.0 / 30_000.0, -1.0 / 8192.0][k],
+                                        0.1 * k as f32,
+                                    ),
+                                    volt: volts,
+                                };
+                                let ti = if skew && k == 1 { ti + 0.5 } else { ti };
+                                let map = Map {
+                                    ti,
+                                    x_per_sample: xps,
+                                    x0,
+                                    y_per_volt: [-8.0, 6.0, -30.0, 9.0][k],
+                                    y0: 30.0 + k as f32,
+                                };
+                                Lane { codes, map }
+                            };
+                            // every channel, and every other one
+                            for ask in [[true; 4], [true, false, true, false], [false, true, false, true]] {
+                                let lanes: [Option<Lane>; 4] =
+                                    std::array::from_fn(|k| (k < stride && ask[k]).then(|| lane(k)));
+                                let pre = |k: usize| vec![(k as u16 + 1) * 1000; w * h];
+                                let mut got: [Vec<u16>; 4] = std::array::from_fn(pre);
+                                let mut want: [Vec<u16>; 4] = std::array::from_fn(pre);
+                                deposit_lanes(&mut got, w, h, &lanes, 24);
+                                for (map, l) in want.iter_mut().zip(&lanes) {
+                                    if let Some(l) = l {
+                                        deposit_codes(map, w, h, &l.codes, &l.map, 24);
+                                    }
+                                }
+                                for k in 0..4 {
+                                    assert!(got[k] == want[k], "stride {stride} groups {groups} ti {ti} lane {k} aligned {aligned} short {short} skew {skew}");
+                                }
+                                cases += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(cases > 400, "{cases} cases");
+        }
+
+        // Break it catches (step 6 of the draw pipeline plan): a band of the picture drawn otherwise than its columns
+        // of the whole picture: boundaries rounded in band-local columns (ichnograph's case: x0 -0.03, 2.03 columns a
+        // sample, a band from column 1), the join of a band's first column lost, or a span written off its band.
+        #[test]
+        fn bands_put_together_are_the_whole_picture() {
+            fn volts(code: u16, (scale, offset): (f32, f32)) -> f32 {
+                (f32::from(code) - 32768.0) * scale - offset
+            }
+            let h = 41usize;
+            let mut cases = 0;
+            for stride in [1, 2, 4] {
+                for groups in [0, 2, 9, 700, 5000] {
+                    let words: Vec<u16> = (0..groups * stride)
+                        .map(|i| {
+                            let g = i / stride;
+                            match (i * 7919) % 97 {
+                                0 => 0,
+                                1 => u16::MAX,
+                                r => (32768 + ((g as f32 / 30.0).sin() * 9000.0) as i32 + r as i32 * 40) as u16,
+                            }
+                        })
+                        .collect();
+                    let bytes: Vec<u8> = words.iter().flat_map(|code| code.to_le_bytes()).collect();
+                    for (ti, xps, x0, w) in [(0.0, 2.03, -0.03, 3), (350.3, 0.37, 48.5, 97), (0.0, 0.1, -0.03, 61)] {
+                        for aligned in [true, false] {
+                            let lane = |k: usize| Lane {
+                                codes: Codes {
+                                    bytes: &bytes,
+                                    words: aligned.then_some(&words[..]),
+                                    stride,
+                                    word: k,
+                                    n: groups,
+                                    affine: ([1.0 / 8192.0, -1.0 / 6000.0, 1.0 / 30_000.0, -1.0 / 8192.0][k], 0.0),
+                                    volt: volts,
+                                },
+                                map: Map { ti, x_per_sample: xps, x0, y_per_volt: [-2.0, 3.0, -5.0, 2.0][k], y0: 20.5 },
+                            };
+                            let lanes: [Option<Lane>; 4] = std::array::from_fn(|k| (k < stride).then(|| lane(k)));
+                            let pre = |k: usize, c: usize, r: usize| (k * 1000 + r * w + c) as u16;
+                            let mut whole: [Vec<u16>; 4] =
+                                std::array::from_fn(|k| (0..w * h).map(|i| pre(k, i % w, i / w)).collect());
+                            deposit_lanes(&mut whole, w, h, &lanes, 24);
+                            let quarter = w.div_ceil(4);
+                            let mut cuts: Vec<Vec<usize>> = (0..=w).map(|c| vec![0, c, w]).collect();
+                            cuts.push((0..4).map(|k| (k * quarter).min(w)).chain([w]).collect());
+                            for cut in cuts {
+                                let mut got: [Vec<u16>; 4] = std::array::from_fn(|_| vec![0; w * h]);
+                                for band in cut.windows(2).map(|b| b[0]..b[1]) {
+                                    let bw = band.len();
+                                    let mut maps: [Vec<u16>; 4] = std::array::from_fn(|k| {
+                                        (0..bw * h).map(|i| pre(k, band.start + i % bw.max(1), i / bw.max(1))).collect()
+                                    });
+                                    deposit_lanes_band(&mut maps, band.clone(), h, &lanes, 24);
+                                    for (g, m) in got.iter_mut().zip(&maps) {
+                                        for r in 0..h {
+                                            g[r * w + band.start..r * w + band.end]
+                                                .copy_from_slice(&m[r * bw..(r + 1) * bw]);
+                                        }
+                                    }
+                                }
+                                assert!(got == whole, "stride {stride} groups {groups} ti {ti} x0 {x0} cut {cut:?}");
+                                cases += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(cases > 1000, "{cases} cases");
+        }
+
         fn compare_code_spans(mut codes: Codes<'_>, words: &[u16]) {
             use oos_dsp::columns;
 
@@ -832,7 +1366,7 @@ pub mod whole {
                     // Pre-fill with a distinct marker to see which columns were written even when spans returns None.
                     let untouched = (0, -1);
                     let mut rendered = Spans { lo: vec![untouched.0; w], hi: vec![untouched.1; w] };
-                    let result = spans(&codes, &map, w, h, &mut rendered);
+                    let result = spans(&codes, &map, 0..w, h, &mut rendered);
                     let first = portable.first_column();
                     let end = first + portable.rows().len();
                     let mut expected = vec![untouched; w];
@@ -903,7 +1437,7 @@ pub mod whole {
                                 deposit(&mut b, w, h, &v, &m, wgt);
                                 assert!(a == b, "n {} xps {} ti {} y {} {} wgt {}", n, xps, ti, ypv, y0, wgt);
                                 let mut sp = Spans::default();
-                                if let Some((c0, c1, r0, r1, px)) = spans(&v[..], &m, w, h, &mut sp) {
+                                if let Some((c0, c1, r0, r1, px)) = spans(&v[..], &m, 0..w, h, &mut sp) {
                                     sweeps += (px > sweep_cost(r1 - r0 + 1, c1 - c0)) as usize;
                                 }
                                 cases += 1;
@@ -938,7 +1472,9 @@ pub mod whole {
                         crate::perfguard::ROUNDS,
                         33,
                         || deposit_reference(&mut ma, w, h, &v, &m, 1),
-                        || deposit(&mut mb, w, h, &v, &m, 1),
+                        || {
+                            deposit(&mut mb, w, h, &v, &m, 1);
+                        },
                     );
                     let r = new.as_secs_f64() / old.as_secs_f64();
                     worst = worst.max(r);
@@ -978,6 +1514,135 @@ pub mod whole {
             }
         }
 
+        // Break it catches (step 7, Dots from the codes): Dots drawn from the read-out words otherwise than the portable
+        // reference (`oos_dsp::columns::deposit_dots`) and the decoded channel (`deposit_dots`) draw them: another word
+        // of the group, a short last group, a sample of the column before or after, a negative scale, a half-row edge,
+        // samples off the map (clipped codes 0 and 65535), saturation over a filled map, the runs of flat parts or the
+        // single adds of noise, a column longer than the converted chunk.
+        #[test]
+        fn dots_from_the_codes_equal_the_portable_reference_and_the_decoded_channel() {
+            fn volt(code: u16, (scale, offset): (f32, f32)) -> f32 {
+                (f32::from(code) - 32768.0) * scale - offset
+            }
+            let (w, h) = (97usize, 60usize);
+            let mut cases = 0;
+            for stride in 1..=4 {
+                for groups in [0usize, 1, 7, 9, 65, 1000, 12_345] {
+                    let mut x = 77u32;
+                    let words: Vec<u16> = (0..groups * stride)
+                        .map(|i| {
+                            x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                            let (g, k) = (i / stride, i % stride);
+                            let noise = ((x >> 8) & 0x7ff) as i32 - 1024;
+                            match k {
+                                // a sine with noise, clipped to the rails now and then
+                                0 => (32768 + ((g as f32 / 60.0).sin() * 9000.0) as i32 + noise).clamp(0, 65535) as u16,
+                                // flat with a step: runs
+                                1 => 32768 + if (g / 500) % 2 == 0 { 3000 } else { 0 },
+                                // the rails
+                                2 => [0, u16::MAX, 32768][g % 3],
+                                // noise over the whole range
+                                _ => (x >> 12) as u16,
+                            }
+                        })
+                        .collect();
+                    let bytes: Vec<u8> = words.iter().flat_map(|code| code.to_le_bytes()).collect();
+                    for short in [false, true] {
+                        let len = if short { words.len().saturating_sub(1) } else { words.len() };
+                        for lane in 0..stride {
+                            let n = len.saturating_sub(lane).div_ceil(stride);
+                            for (affine, aligned) in [((1.0 / 8192.0, 0.125), true), ((-1.0 / 6000.0, -0.25), false)] {
+                                let codes = Codes {
+                                    bytes: &bytes[..2 * len],
+                                    words: aligned.then_some(&words[..len]),
+                                    stride,
+                                    word: lane,
+                                    n,
+                                    affine,
+                                    volt,
+                                };
+                                let decoded: Vec<f32> = (0..n).map(|i| codes.at(i)).collect();
+                                let reference = oos_dsp::columns::Codes { words: &words[..len], stride, lane };
+                                let scale = oos_dsp::codes::Scale { zero: 32768, per_code: affine.0, offset: affine.1 };
+                                for (ti, xps, x0) in [
+                                    (n as f64 / 2.0, 0.8 * w as f64 / n.max(1) as f64, 48.0),
+                                    (3.3, 0.37, 2.0),
+                                    (0.0, 0.05, -5.0),
+                                    (0.0, 0.5, 0.0),
+                                    // every sample in one column
+                                    (0.0, 1.0 / 50_000.0, 0.0),
+                                ] {
+                                    for (ypv, y0) in [(-8.0f32, 30.0f32), (6.0, 29.5), (-30.0, 0.0)] {
+                                        let map = Map { ti, x_per_sample: xps, x0, y_per_volt: ypv, y0 };
+                                        let p = oos_dsp::columns::Projection {
+                                            ti,
+                                            x_per_sample: xps,
+                                            x0,
+                                            y_per_volt: ypv,
+                                            y0,
+                                        };
+                                        for (wgt, pre) in [(24u16, 0u16), (60_000, 30_000), (1, 65_534)] {
+                                            let fill = |i: usize| if i.is_multiple_of(3) { pre } else { pre / 2 };
+                                            let mut want: Vec<u16> = (0..w * h).map(fill).collect();
+                                            let (mut got, mut dec) = (want.clone(), want.clone());
+                                            assert!(oos_dsp::columns::deposit_dots(
+                                                reference, p, scale, w, h, wgt, &mut want
+                                            ));
+                                            deposit_dots_codes(&mut got, w, h, &codes, &map, wgt);
+                                            deposit_dots(&mut dec, w, h, &decoded, &map, wgt);
+                                            let what = format!("stride {stride} groups {groups} short {short} lane {lane} {affine:?} {map:?} {wgt}");
+                                            assert!(got == want, "{what}: not the portable reference");
+                                            assert!(dec == want, "{what}: the decoded channel");
+                                            cases += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(cases > 4000, "{cases} cases");
+        }
+
+        // Break it catches (step 7): a row table (`row_table`) that puts any of the 65,536 codes on another row than
+        // `deposit_dots` puts its decoded volts, or on the map where they fall off it: rows halved past a change of row,
+        // a half-row edge, both scale signs, a flat mapping, rows beyond the rails, a mapping that overflows to infinity,
+        // a non-finite scale (every code evaluated), and a table of another channel or view taken for this one.
+        #[test]
+        fn a_row_table_puts_every_code_on_the_row_of_its_volts() {
+            fn volt(code: u16, (scale, offset): (f32, f32)) -> f32 {
+                (f32::from(code) - 32768.0) * scale - offset
+            }
+            let mut tables = Vec::new();
+            let mut cases = 0;
+            for _round in 0..2 {
+                for affine in [(1.0 / 8192.0, 0.125), (-1.0 / 6000.0, -0.25), (1e-5, 0.0), (f32::NAN, 0.0)] {
+                    for (ypv, y0, h) in [
+                        (-56.0f32, 224.0f32, 448usize),
+                        (6.0, 29.5, 60),
+                        (-0.5, 0.5, 2),
+                        (0.0, 10.5, 20),
+                        (0.0, -0.5, 20),
+                        (-3e38, 224.0, 448),
+                        (-1e6, 1.0, 1080),
+                    ] {
+                        let codes = Codes { bytes: &[], words: None, stride: 1, word: 0, n: 0, affine, volt };
+                        let m = Map { ti: 0.0, x_per_sample: 1.0, x0: 0.0, y_per_volt: ypv, y0 };
+                        let row = sample_row(&m, h);
+                        let rows = row_table(&mut tables, &codes, &m, h);
+                        for k in 0..=u16::MAX {
+                            let want = row(volt(k, affine)).map_or(OFF, |r| r as u16);
+                            assert_eq!(rows[k as usize], want, "code {k} {affine:?} {m:?} h {h}");
+                        }
+                        assert!(tables.len() <= ROW_TABLES);
+                        cases += 1;
+                    }
+                }
+            }
+            assert_eq!(cases, 56);
+        }
+
         // Timing guard (tools/perf-guard.sh): dots in runs against one add per sample, per signal at 100 k points.
         #[test]
         #[ignore]
@@ -1010,7 +1675,7 @@ pub mod whole {
     }
 }
 
-pub use whole::{deposit, deposit_codes, deposit_dots, min_max, Codes};
+pub use whole::{deposit, deposit_dots, deposit_dots_codes, deposit_lanes, deposit_lanes_band, min_max, Codes, Lane};
 
 #[cfg(test)]
 mod validation;
