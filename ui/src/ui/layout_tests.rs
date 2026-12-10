@@ -788,3 +788,29 @@ fn lname(l: Layout) -> &'static str {
         Layout::Studio => "Studio",
     }
 }
+
+/// Break it catches (WaR, 2026-12-10): the scope booted in the stock OOS layout because the set-up it restored at
+/// power-on said `layout = default`. Every start opens in Studio, its view state as a Studio start has it, and the
+/// layout can still be changed afterwards.
+#[test]
+fn a_start_opens_in_studio_whatever_the_restored_setup_says() {
+    let mut ui = crate::ui::testkit::demo_ui();
+    let (m, bad) = crate::store::parse_setup_lenient("layout = default\n");
+    assert!(bad.is_empty() && m.layout == Layout::Default, "a set-up of the stock layout");
+    ui.m = m;
+    ui.sync_full();
+    ui.restore_view_state();
+    assert!(!ui.studio.enter);
+    ui.boot_in_studio();
+    assert_eq!(ui.m.layout, Layout::Studio);
+    assert!(ui.studio.enter, "entered as the Display menu's Studio does");
+    let mut cv = Canvas::new(W, H);
+    for _ in 0..3 {
+        ui.step(0.05);
+        ui.render(&mut cv);
+    }
+    assert_eq!(ui.m.layout, Layout::Studio, "still Studio after frames");
+    // Default stays a choice afterwards
+    ui.adjust(Item::Layout, -1);
+    assert_eq!(ui.m.layout, Layout::Default);
+}

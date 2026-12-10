@@ -343,6 +343,16 @@ impl Ui {
         self.studio.enter = self.m.layout == Layout::Studio;
     }
 
+    /// oos-plus: every start of oos-ui opens in Studio, whatever layout the set-up it restored had (WaR, 2026-12-10:
+    /// "always boots in OOS mode not default skin", and then "always Studio at boot"). The stock OOS look (Default)
+    /// stays a choice in Display > Layout until the next start. As the Display menu's choice of Studio does it.
+    pub fn boot_in_studio(&mut self) {
+        self.m.layout = Layout::Studio;
+        self.studio.enter = true;
+        self.meas_own.dialog = None;
+        self.dirty_map = true;
+    }
+
     /// Start of a frame: the lanes draw their badges again, and a layout change made in the Display menu is applied.
     pub(super) fn studio_frame_start(&mut self) {
         self.studio.lane_badges.get_mut().clear();
