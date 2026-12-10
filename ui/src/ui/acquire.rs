@@ -1259,6 +1259,10 @@ impl Ui {
             let p0 = std::time::Instant::now();
             if hold {
                 // the measurement shown stays that of the last raw deep record, or of this step's
+                if let Some(r) = take.raw_rec.as_ref() {
+                    // oos-plus: the bandwidth query folds it, not the pairs shown (`bw_channel_record`)
+                    self.azr.bw_raw = Some(r.clone());
+                }
                 if let Some(r) = take.raw_rec.take() {
                     if self.meas_bg.worker.is_some() {
                         self.meas_bg.want = true;
