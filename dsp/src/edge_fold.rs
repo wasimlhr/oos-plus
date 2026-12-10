@@ -39,6 +39,27 @@ pub struct Aligned {
     pub pulse: Option<f64>,
 }
 
+/// More than this spread of the times between rising edges (standard deviation over mean) is a period that wanders:
+/// the period fold has no one period for it. A crystal source is millionths; the pulse source of 2026-12-09 was 8 %.
+pub const UNSTABLE: f64 = 0.01;
+
+/// The spread of the times between the rising edges of `v` (standard deviation over mean), when it has at least
+/// `MIN_EDGES` of them.
+pub fn period_spread(
+    v: &[f32],
+    dt: f64,
+    checkpoint: &mut impl FnMut() -> Result<(), Cancelled>,
+) -> Result<Option<f64>, Cancelled> {
+    let edges = rising_crossings(v, dt, checkpoint)?;
+    if edges.len() < MIN_EDGES {
+        return Ok(None);
+    }
+    let gaps: Vec<f64> = edges.windows(2).map(|w| w[1] - w[0]).collect();
+    let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+    let var = gaps.iter().map(|g| (g - mean) * (g - mean)).sum::<f64>() / gaps.len() as f64;
+    Ok(Some(var.sqrt() / mean))
+}
+
 /// The rising edges of `v`: crossings of the middle of its range (interpolated, s from the first sample), each after
 /// the signal was below 30 % of the range since the one before, so the noise on an edge counts it once.
 fn rising_crossings(

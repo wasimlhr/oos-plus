@@ -96,6 +96,16 @@ pub fn measure_gated(
     if !(4..=MAX_BINS).contains(&bins) {
         return Ok(Err(Fail::NoTone));
     }
+    // oos-plus: a period that wanders has no one period to fold on, though a fold on a wrong one may now and then
+    // show one broad edge (unit 2026-12-09: a rise of 0.8 us, or Sharp, on some records of a pulse source): its
+    // pulses are lined up on their edges at once (Auto only)
+    if hint_hz <= 0.0
+        && crate::edge_fold::period_spread(v, dt, &mut checkpoint)?.is_some_and(|s| s > crate::edge_fold::UNSTABLE)
+    {
+        if let Some(m) = on_edges(v, dt, &mut checkpoint)? {
+            return Ok(Ok(m));
+        }
+    }
     let alias = tone_checked(v, dt, &mut checkpoint)?;
     checkpoint()?;
     let Some(alias) = alias else {
