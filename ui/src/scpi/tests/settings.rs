@@ -604,3 +604,27 @@ fn a_depth_roll_mode_cannot_give_is_answered_with_a_settings_conflict() {
     line(&mut s, &mut ui, &cv, ":TIMebase:ROLL ON;:TIMebase:MAIN:SCALe 0.001;:ACQuire:MDEPth 1M");
     assert_eq!(line(&mut s, &mut ui, &cv, ":SYST:ERR?"), "0,\"No error\"");
 }
+
+// Break it catches (unit 2026-12-09): `:ACQuire:MDEPth 500k` was taken (no error) because the model's estimate of Auto
+// at 200 us/div is 500000, and Auto recorded 100000 points; the query then answered 500000 and 250 MSa/s, the
+// estimate, for a record of 100000 at 31.25 MSa/s. A record of the current settings answers what it is, 500k is
+// refused, and the depth Auto gives now is taken back as Auto.
+#[test]
+fn the_depth_and_rate_answered_are_the_records_and_a_depth_auto_does_not_give_is_refused() {
+    let shared: crate::board::HwShared = Default::default();
+    let mut ui = Ui::new(Source::Hw { shared: shared.clone(), seen: 0 });
+    let (mut s, cv) = (Scpi::open(0), Canvas::new(crate::ui::W, crate::ui::H));
+    ui.m.tscale = crate::model::tscales().iter().position(|&t| (t as f64 - 200e-6).abs() < 1e-9).unwrap();
+    assert_eq!(ui.m.srate_depth().1, 500_000, "the model's estimate of Auto");
+    shared.lock().unwrap().frame =
+        crate::board::Frame { seq: 1, stamp: ui.m.hw_stamp, acq: (31.25e6, 100_000), ..Default::default() };
+    assert_eq!(line(&mut s, &mut ui, &cv, ":ACQuire:MDEPth?;:ACQuire:SRATe?"), "1.000000E+05;3.125000E+07");
+    line(&mut s, &mut ui, &cv, "*CLS;:ACQuire:MDEPth 500k");
+    let err = line(&mut s, &mut ui, &cv, ":SYSTem:ERRor?");
+    assert!(err.starts_with("-224,"), "500k is no depth of the menu: {err}");
+    assert_eq!(ui.m.mdepth, 0, "still Auto");
+    // the depth Auto gives now, taken back: Auto stays
+    line(&mut s, &mut ui, &cv, ":ACQuire:MDEPth 100000");
+    assert_eq!(line(&mut s, &mut ui, &cv, ":SYSTem:ERRor?"), "0,\"No error\"");
+    assert_eq!(ui.m.mdepth, 0, "the depth Auto answered is Auto");
+}
