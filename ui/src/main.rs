@@ -846,6 +846,8 @@ fn restore_settings(ui: &mut Ui, safe: bool) {
     // settings of the scope itself: NTP, time zone, Ethernet (/oos/system.conf)
     ui.load_system(sysconf::default_path());
     ui.set_ssh_dir(ssh::dir());
+    // oos-plus: the scope opens in Studio, also from a set-up of the stock layout (`Ui::boot_in_studio`)
+    ui.boot_in_studio();
 }
 
 /// Applied after restoring settings and before the first acquisition step, also in host regressions.
