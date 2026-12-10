@@ -46,6 +46,16 @@ fn version_line(build: Option<&str>) -> String {
 }
 
 impl Ui {
+    /// oos-plus: every start of oos-ui opens in Studio, whatever layout the set-up it restored had (WaR, 2026-12-10:
+    /// "always boots in OOS mode not default skin", and then "always Studio at boot"). The stock OOS look (Default)
+    /// stays a choice in Display > Layout until the next start. As the Display menu's choice of Studio does it.
+    pub fn boot_in_studio(&mut self) {
+        self.m.layout = Layout::Studio;
+        self.studio.enter = true;
+        self.meas_own.dialog = None;
+        self.dirty_map = true;
+    }
+
     /// Shows the start-up screen until the file says the start-up is complete.
     pub fn start_up_begin(&mut self, splash: Option<Vec<u32>>) {
         let version = version_line(oos_system::system::running_build());
