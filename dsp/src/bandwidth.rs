@@ -27,6 +27,12 @@ pub struct Measurement {
     pub frequency_hz: f64,
     pub picture_step: f64,
     pub response: StepResponse,
+    /// oos-plus: the rising edges an edge-aligned picture was made of (`edge_fold`), 0 for the period fold; then
+    /// `frequency_hz` is their mean rate
+    pub edges: usize,
+    /// oos-plus: of an edge-aligned picture of pulses, the pulse width (s): the response is that of the rise to the
+    /// pulse's peak (`edge_fold::Aligned::pulse`)
+    pub pulse: Option<f64>,
 }
 
 /// Measure a periodic step with 4 to `MAX_BINS` bins. A positive hint selects the nearest unaliased frequency.
@@ -54,7 +60,7 @@ pub fn measure(
     let Some((picture, picture_step)) = folded else { return Ok(None) };
     let response = step_response_checked(&picture, picture_step, &mut checkpoint)?;
     checkpoint()?;
-    Ok(response.map(|response| Measurement { frequency_hz, picture_step, response }))
+    Ok(response.map(|response| Measurement { frequency_hz, picture_step, response, edges: 0, pulse: None }))
 }
 
 /// oos-plus: why `measure_gated` gives no step response, for the Bandwidth page to say what to change.
@@ -92,7 +98,10 @@ pub fn measure_gated(
     }
     let alias = tone_checked(v, dt, &mut checkpoint)?;
     checkpoint()?;
-    let Some(alias) = alias else { return Ok(Err(Fail::NoTone)) };
+    let Some(alias) = alias else {
+        // oos-plus: pulses too far apart for a tone may still line up on their edges
+        return Ok(if hint_hz > 0.0 { Err(Fail::NoTone) } else { on_edges(v, dt, &mut checkpoint)?.ok_or(Fail::NoTone) });
+    };
     let frequency_hz = if hint_hz > 0.0 { unalias(alias, 1.0 / dt, hint_hz) } else { alias };
     let folded = fold_checked(v, dt, 1.0 / frequency_hz, bins, &mut checkpoint)?;
     checkpoint()?;
@@ -102,15 +111,42 @@ pub fn measure_gated(
     };
     let edges = rising_edges(&picture);
     if edges != 1 {
-        return Ok(Err(Fail::Edges(frequency_hz, edges)));
+        // a period that wanders folds its edges all over the period: line the edges up instead (Auto only, a hint
+        // is for a periodic signal above Nyquist)
+        let fail = Fail::Edges(frequency_hz, edges);
+        return Ok(if hint_hz > 0.0 { Err(fail) } else { on_edges(v, dt, &mut checkpoint)?.ok_or(fail) });
     }
     let response = step_response_checked(&picture, picture_step, &mut checkpoint)?;
     checkpoint()?;
     Ok(match response {
-        Some(r) if r.rise >= 3.0 * picture_step => Ok(Measurement { frequency_hz, picture_step, response: r }),
+        Some(r) if r.rise >= 3.0 * picture_step => {
+            Ok(Measurement { frequency_hz, picture_step, response: r, edges: 0, pulse: None })
+        }
         Some(r) => Err(Fail::Sharp(r.rise, picture_step)),
         None => Err(Fail::NoEdge),
     })
+}
+
+/// oos-plus: the step response of the edge-aligned picture (`edge_fold`), with the page's gates: one rising edge in
+/// the picture, and that edge at least three picture steps long. None when it gives no numbers either.
+fn on_edges(
+    v: &[f32],
+    dt: f64,
+    checkpoint: &mut impl FnMut() -> Result<(), Cancelled>,
+) -> Result<Option<Measurement>, Cancelled> {
+    let Some(a) = crate::edge_fold::fold_on_edges(v, dt, MAX_BINS, checkpoint)? else { return Ok(None) };
+    if rising_edges(&a.picture) != 1 {
+        return Ok(None);
+    }
+    let response = step_response_checked(&a.picture, a.step, checkpoint)?;
+    checkpoint()?;
+    Ok(response.filter(|r| r.rise >= 3.0 * a.step).map(|response| Measurement {
+        frequency_hz: a.rate_hz,
+        picture_step: a.step,
+        response,
+        edges: a.edges,
+        pulse: a.pulse,
+    }))
 }
 
 /// Frequency (Hz, 0..fs/2) of the strongest tone of `v`: FFT peak over the first 2^17 samples (Hann window,
@@ -456,6 +492,29 @@ mod tests {
         assert!((fine.response.rise / rise - 1.0).abs() < 0.1, "rise {} against {rise}", fine.response.rise);
     }
 
+    /// Break it catches (unit 2026-12-09, a 350 ps pulse source whose period wanders by 8 %): the period fold put its
+    /// edges all over the period ("83 edges per period") and the page gave no numbers. With Auto the pulses line up
+    /// on their own edges (`edge_fold`): the rise of the front end comes out; with a hint the period fold's failure
+    /// stays, and a stable square is still folded on its period.
+    #[test]
+    fn a_wandering_pulse_train_is_measured_on_its_edges() {
+        use crate::edge_fold::tests::{pulses, rate_within, wandering};
+        let (dt, fc) = (0.8e-9, 350e6);
+        let rise = 2.197 / (2.0 * std::f64::consts::PI * fc);
+        let at = wandering(60, 13.9e-6, 0.08, 3.3e-6);
+        let v = pulses(1_000_000, dt, &at, 20e-9, fc);
+        let m = measure_gated(&v, dt, 0.0, 2000, || false).unwrap().expect("the edge-aligned picture");
+        assert!(m.edges >= 50, "{} edges", m.edges);
+        assert!(m.pulse.is_some_and(|w| (w - 20e-9).abs() < 1e-9), "width {:?}", m.pulse);
+        assert!((m.frequency_hz / rate_within(&at, 1e6 * dt) - 1.0).abs() < 1e-3, "{} Hz", m.frequency_hz);
+        assert!((m.response.rise / rise - 1.0).abs() < 0.1, "rise {} against {rise}", m.response.rise);
+        assert!(m.response.f3db.is_some_and(|f| (f / fc - 1.0).abs() < 0.15), "{:?}", m.response.f3db);
+        assert!(matches!(measure_gated(&v, dt, 71e3, 2000, || false).unwrap(), Err(Fail::Edges(..))));
+        let square = rc_square(1_000_000, dt, 1.0 / 71.3e3, fc, 0.0);
+        let m = measure_gated(&square, dt, 0.0, MAX_BINS, || false).unwrap().expect("the period fold");
+        assert_eq!(m.edges, 0, "a stable square is folded on its period");
+    }
+
     #[test]
     fn tone_and_unalias() {
         // 400 MHz sampled at 312.5 MSa/s: alias at 87.5 MHz
@@ -542,6 +601,8 @@ mod tests {
                             frequency_hz,
                             picture_step,
                             response: step_response(&picture, picture_step)?,
+                            edges: 0,
+                            pulse: None,
                         })
                     });
                     if bins == LARGE {

@@ -68,6 +68,7 @@ pub mod dcc_yard;
 pub mod decode;
 pub mod diagnosis;
 pub mod dpt;
+pub mod edge_fold;
 pub mod edges;
 pub mod expr;
 pub mod eye;

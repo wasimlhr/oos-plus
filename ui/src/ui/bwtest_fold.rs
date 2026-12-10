@@ -557,13 +557,7 @@ Use a longer record", c + 1, n);
         };
         match &f.out {
             Ok(r) => {
-                azr.bw_info = format!(
-                    "{} at {}, {} points, picture step {}",
-                    si(r.frequency_hz, "Hz"),
-                    si_short(1.0 / f.key.dt, "Sa/s"),
-                    fmt_count(f.n as f64),
-                    si(r.picture_step, "s")
-                );
+                azr.bw_info = super::fold_info(r, f.key.dt, f.n);
                 azr.bw = Some(r.response.clone());
             }
             Err(fail) => {

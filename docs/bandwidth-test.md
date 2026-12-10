@@ -48,6 +48,14 @@ BNC. Without it, reflections on the cable look like overshoot.
    Signal freq to the generator frequency) or when the edge is shorter than 3 picture steps (raise Bins / period).
 4. Repeat for 10 mV / 100 mV / 1 V/div and for CH2..CH4.
 
+A pulse source whose period wanders (a pulse generator that is not crystal-locked; seen 2026-12-09: 71.95 kHz on
+average, 12.75 to 19.20 us between pulses) cannot be folded on one period. With Signal freq **Auto** the page then
+lines the pulses up on their own rising edges instead (`oos_dsp::edge_fold`): the 50 % crossing of each edge,
+interpolated between two samples, and the samples around it placed by their time from it. The line under the results
+says so ("58 pulses (1.5 ns) on their edges, 72 kHz average, ..."). A pulse narrower than the picture is held at its
+peak after the peak, so its rise is the rise to the peak and |H(f)| is that of this step, close to but not the same
+as a step's. It needs at least 8 edges in the record and edges that are not locked to the sample clock.
+
 Correction for the generator: rise times add roughly in quadrature,
 t_scope = sqrt(t_measured^2 - t_generator^2). With 1.25 GSa/s the folding has to be exact: the period comes from
 the record's strongest tone, refined to about 0.05 Hz in 0.8 ms (host test). Because the generator is asynchronous
