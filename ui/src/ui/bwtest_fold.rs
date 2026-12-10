@@ -363,6 +363,18 @@ impl Ui {
                 }
             }
         }
+        // oos-plus: RUN with the live compression or raw deep reads: the record shown may be min/max pairs, which hold
+        // no samples to fold (`bw_update` leaves them out for the page). A query of a channel then answers the fold of
+        // the last raw record of these settings, as the page shows it; folded, the pairs failed and one query in
+        // about thirty answered 9.9E37 (unit 2026-12-09, a 71.3 kHz square at 1 Mpts)
+        if let WaveId::Ch(_) = id {
+            let shown = self.last[0].as_ref().and_then(|r| r.raw.as_ref()).map(|r| &*r.frame);
+            if crate::deepmeas::hold(&self.m, shown) || crate::compress::hold(&self.m, shown) {
+                let retained = Self::bw_held(&self.m, &self.history, &self.stop, &self.last[0]);
+                let last = self.azr.bw_bg.done.iter().rev().find(|f| f.key.src == id && f.key.current(&self.m, retained));
+                return Ok(last.and_then(|f| f.out.as_ref().ok()).map(|m| Cow::Borrowed(&m.response)));
+            }
+        }
         let Some(key) = self.bw_key_of(id) else { return Ok(None) };
         if let Some(f) = done(&key) {
             return Ok(f.out.as_ref().ok().map(|m| Cow::Borrowed(&m.response)));
@@ -852,6 +864,32 @@ mod tests {
         ui.now += 1.0;
         ui.bw_update(&record(square(2000, 50.7), 1e-9, Some((square(8192, 37.3), 1e-9))));
         assert!(jobs.try_recv().is_ok(), "the next raw record is folded");
+    }
+
+    /// Break it catches (unit 2026-12-09, a 71.3 kHz square at 1 Mpts in RUN): `:BANDwidth:ITEM?` folded the record
+    /// shown, and with the live compression that was now and then a pair record: the fold failed and the query answered
+    /// 9.9E37 (one in about thirty). A held pair record answers the fold of the last raw record of these settings.
+    #[test]
+    fn a_query_on_a_held_pair_record_answers_the_last_raw_fold() {
+        let mut ui = Ui::new(Source::Hw { shared: Default::default(), seen: 0 });
+        (ui.m.run, ui.m.bw_src, ui.m.bw_hint, ui.m.bw_bins) = (RunState::Run, 0, 0.0, 500);
+        let (jobs, results) = manual(&mut ui);
+        let raw = record(square(2000, 50.7), 1e-9, Some((square(8192, 37.3), 1e-9)));
+        ui.last[0] = Some(raw.clone());
+        ui.bw_update(&raw);
+        results.send(run(jobs.try_recv().expect("the raw record is folded"))).unwrap();
+        ui.bw_poll();
+        let rise = ui.azr.bw.as_ref().map(|r| r.rise).expect("the raw fold");
+        let p = pairs(37.3);
+        assert!(crate::compress::hold(&ui.m, p.raw.as_ref().map(|r| &*r.frame)), "a held pair record");
+        ui.last[0] = Some(p);
+        let fact = ui.bw_fact(WaveId::Ch(0)).expect("answered at once, no fold of the pairs to wait for");
+        assert_eq!(fact.map(|r| r.rise), Some(rise));
+        assert_eq!(ui.fact_bandwidth("RISE", &[WaveId::Ch(0)]), Ok(rise));
+        assert!(jobs.try_recv().is_err(), "no fold of the pairs");
+        // settings of the test changed since: no value of the settings before
+        ui.adjust(Item::BwBins, 1);
+        assert_eq!(ui.bw_fact(WaveId::Ch(0)).map(|r| r.is_none()), Ok(true));
     }
 
     /// Break it catches (unit 2026-12-09): a failure shown gave way to "Folding the record" whenever the next record's
