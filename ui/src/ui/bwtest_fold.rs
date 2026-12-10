@@ -334,10 +334,24 @@ impl Ui {
         key
     }
 
+    /// The record a fold of a channel is of: the newest, or while it is a held pair record (RUN with the live
+    /// compression or raw deep reads) the last raw record the step took, when it is of the settings asked of the
+    /// hardware now. Pairs hold no samples to fold (`bw_update` leaves them out for the page); folded for a query they
+    /// failed, and `:BANDwidth:ITEM?` answered 9.9E37 a few times in a hundred (unit 2026-12-09, a 71.3 kHz square at
+    /// 1 Mpts) (oos-plus).
+    pub(in crate::ui) fn bw_channel_record(&self) -> Option<&Record> {
+        let shown = self.last[0].as_ref()?;
+        let frame = shown.raw.as_ref().map(|r| &*r.frame);
+        if crate::deepmeas::hold(&self.m, frame) || crate::compress::hold(&self.m, frame) {
+            return self.azr.bw_raw.as_ref().filter(|r| r.raw.as_ref().is_some_and(|r| r.frame.stamp == self.m.hw_stamp));
+        }
+        Some(shown)
+    }
+
     /// The key of a fold of `id` as it is now: of the newest record's channel, or of a ref slot.
     fn bw_key_of(&self, id: WaveId) -> Option<Key> {
         match id {
-            WaveId::Ch(c) => Some(self.bw_key(self.last[0].as_ref()?, c)),
+            WaveId::Ch(c) => Some(self.bw_key(self.bw_channel_record()?, c)),
             WaveId::Ref(i) => {
                 let r = self.refs.get(i)?.as_ref()?;
                 let held = Some(Held::Ref(Arc::downgrade(&r.v)));
@@ -852,6 +866,73 @@ mod tests {
         ui.now += 1.0;
         ui.bw_update(&record(square(2000, 50.7), 1e-9, Some((square(8192, 37.3), 1e-9))));
         assert!(jobs.try_recv().is_ok(), "the next raw record is folded");
+    }
+
+    /// Break it catches (unit 2026-12-09, a 71.3 kHz square at 1 Mpts in RUN): `:BANDwidth:ITEM?` folded the record
+    /// shown, and with the live compression that was now and then a pair record: the fold failed and the query answered
+    /// 9.9E37 (one in about thirty). A held pair record answers the fold of the last raw record of these settings.
+    #[test]
+    fn a_query_on_a_held_pair_record_answers_the_last_raw_fold() {
+        let mut ui = Ui::new(Source::Hw { shared: Default::default(), seen: 0 });
+        (ui.m.run, ui.m.bw_src, ui.m.bw_hint, ui.m.bw_bins) = (RunState::Run, 0, 0.0, 500);
+        let (jobs, results) = manual(&mut ui);
+        // a held pair record before any raw one: no value, and no fold of the pairs
+        ui.last[0] = Some(pairs(37.3));
+        assert!(crate::compress::hold(&ui.m, ui.last[0].as_ref().and_then(|r| r.raw.as_ref()).map(|r| &*r.frame)));
+        assert_eq!(ui.bw_fact(WaveId::Ch(0)).map(|r| r.is_none()), Ok(true));
+        // the step took a raw record and shows pairs: the query's fold is of the raw record
+        let raw = record(square(2000, 50.7), 1e-9, Some((square(8192, 37.3), 1e-9)));
+        ui.azr.bw_raw = Some(raw.clone());
+        // (a record short enough for the frame loop: measured there, `FACTS_SAMPLES`)
+        let inline = bandwidth::measure_gated(&square(8192, 37.3), 1e-9, 0.0, 500, || false).unwrap().unwrap();
+        let fact = ui.bw_fact(WaveId::Ch(0)).expect("the raw record measured");
+        assert_eq!(fact.map(|r| r.rise), Some(inline.response.rise));
+        assert_eq!(ui.fact_bandwidth("RISE", &[WaveId::Ch(0)]), Ok(inline.response.rise));
+        assert!(jobs.try_recv().is_err(), "no fold of the pairs");
+        drop(results);
+        // a raw record of settings left since is not folded for the query
+        ui.m.hw_stamp += 1;
+        assert_eq!(ui.bw_fact(WaveId::Ch(0)).map(|r| r.is_none()), Ok(true));
+    }
+
+    /// Break it catches (unit 2026-12-09, build 20261210-062503, the page closed): the raw records of the live
+    /// compression are shown between its pair records, not taken as a deep record's raw window, so nothing kept one for
+    /// the query and every `:BANDwidth:ITEM?` on a pair record answered 9.9E37. The step keeps the raw record a pair
+    /// record follows.
+    #[test]
+    fn the_step_keeps_the_raw_record_the_live_compression_shows_between_pairs() {
+        let shared: crate::board::HwShared = Default::default();
+        let mut ui = Ui::new(Source::Hw { shared: shared.clone(), seen: 0 });
+        ui.m.run = RunState::Run;
+        ui.m.ch.iter_mut().enumerate().for_each(|(c, ch)| ch.on = c == 0);
+        (ui.m.bw_src, ui.m.bw_hint, ui.m.bw_bins) = (0, 0.0, 500);
+        ui.m.tscale = crate::model::tscales().iter().position(|&t| (t as f64 - 1e-6).abs() < 1e-12).unwrap();
+        let frame = |seq: u64, envelope: bool, stamp: u64| {
+            let v = square(8192, if envelope { 7.0 } else { 37.3 });
+            crate::board::Frame {
+                seq,
+                dt: 1.2e-9,
+                pre: 4096,
+                ch: [v, Vec::new(), Vec::new(), Vec::new()],
+                envelope,
+                acq: (1.0 / 1.2e-9, 100_000),
+                stamp,
+                ..Default::default()
+            }
+        };
+        let steps = |ui: &mut Ui, n: usize| (0..n).for_each(|_| ui.step(0.02));
+        let rise = bandwidth::measure_gated(&square(8192, 37.3), 1.2e-9, 0.0, 500, || false).unwrap().unwrap().response.rise;
+        for (seq, envelope) in [(1, true), (2, false), (3, true), (4, true)] {
+            shared.lock().unwrap().queue.push_back(frame(seq, envelope, ui.m.hw_stamp));
+            steps(&mut ui, 2);
+            assert_eq!(ui.meas_shown_frame(), Some((seq, envelope)), "record {seq} is shown");
+            let rise_now = ui.fact_bandwidth("RISE", &[WaveId::Ch(0)]).unwrap();
+            if seq == 1 {
+                assert!(rise_now.is_nan(), "no raw record yet: {rise_now}");
+            } else {
+                assert!((rise_now - rise).abs() < 1e-15, "record {seq}: {rise_now} against the raw record's {rise}");
+            }
+        }
     }
 
     /// Break it catches (unit 2026-12-09): a failure shown gave way to "Folding the record" whenever the next record's
