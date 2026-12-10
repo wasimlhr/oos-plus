@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Glance</title>
+    <style>
+      body {
+        margin: 0;
+        background: #111;
+        color: #ddd;
+        font: 14px/1.4 sans-serif;
+      }
+      main {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 16px;
+      }
+      canvas {
+        width: min(100%, 864px);
+        height: auto;
+        background: #000;
+        image-rendering: pixelated;
+        border-radius: 12px;
+      }
+      form, p { margin: 12px 0; }
+      label { margin-right: 12px; }
+      input[type="text"] { width: min(100%, 280px); }
+      #args { width: min(100%, 420px); }
+      button { margin-right: 8px; }
+      .quiet { color: #888; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <canvas id="lens" width="576" height="288"></canvas>
+      <p id="status" class="quiet">no scope</p>
+      <form id="controls">
+        <label>Phrase <input id="phrase" type="text" autocomplete="off" /></label>
+        <button id="talk" type="button">Talk</button>
+        <label><input id="agent" type="checkbox" /> Agent</label>
+        <br />
+        <label>Tool <input id="tool" type="text" value="measure" /></label>
+        <label>Arguments <input id="args" type="text" value='{"items":["FREQUENCY"],"source":"CHAN1"}' /></label>
+        <button id="send-agent" type="button">Send</button>
+      </form>
+      <p class="quiet">
+        The lens is 576 by 288. Arrows or the wheel scroll. Enter or a click taps. Backspace or a right-click goes
+        back. Hold Talk, or Space, and the phrase box is what was heard. ] changes page. [ goes back. The preview
+        server forwards the scope at port 8080. The agent stays off until the box is ticked, and a write still waits
+        for a tap.
+      </p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

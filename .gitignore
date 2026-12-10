@@ -1,5 +1,8 @@
 # local Python environment for the analysis tools
 tools/.venv/
+# the glance client's installed packages and build
+glasses/node_modules/
+glasses/dist/
 __pycache__/
 # build output
 kernel/out/
