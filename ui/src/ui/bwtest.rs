@@ -23,8 +23,27 @@ pub(in crate::ui) use fold::{Background, Key};
 /// Frequency hints: 0 = Auto (the signal is below Nyquist, its tone is taken as it is).
 pub(super) const HINTS: [f64; 16] =
     [0.0, 1e6, 2e6, 5e6, 10e6, 20e6, 50e6, 100e6, 150e6, 200e6, 250e6, 300e6, 400e6, 500e6, 750e6, 1e9];
-/// Bins per period of the folded picture.
-pub(super) const BINS: [usize; 5] = [250, 500, 1000, 2000, 5000];
+/// Bins per period of the folded picture. Up to 50000: a slow pulse rate with a fast edge needs them (71 kHz: 5000 bins
+/// are 2.8 ns, coarser than a 1 ns edge; unit 2026-12-09).
+pub(super) const BINS: [usize; 8] = [250, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000];
+
+/// The line under the results: how the picture was made. A period fold names the signal's frequency; an
+/// edge-aligned one (oos-plus, `oos_dsp::edge_fold`: a source whose period wanders) says so with its edges, their
+/// mean rate and, of pulses, their width, since its rise is then the rise to the pulse's peak.
+pub(super) fn fold_info(r: &bandwidth::Measurement, dt: f64, n: usize) -> String {
+    let rate = si(r.frequency_hz, "Hz");
+    let at = format!(
+        "{}, {} points, picture step {}",
+        si_short(1.0 / dt, "Sa/s"),
+        fmt_count(n as f64),
+        si(r.picture_step, "s")
+    );
+    match (r.edges, r.pulse) {
+        (0, _) => format!("{rate} at {at}"),
+        (e, Some(w)) => format!("{e} pulses ({}) on their edges, {rate} average, {at}", si(w, "s")),
+        (e, None) => format!("{e} edges lined up, {rate} average, {at}"),
+    }
+}
 
 /// oos-plus: the two lines the page shows for a fold without numbers (`bandwidth::measure_gated`): what is wrong, what
 /// to change.
@@ -186,18 +205,26 @@ impl Ui {
         }
     }
 
+    /// What the page says while it has no step response to show.
+    pub(super) fn bw_message(&self) -> &str {
+        // a failure shown stays while the next record's fold is out: it is the last answer of these settings, and the
+        // two texts in turn flashed at every record (unit 2026-12-09)
+        let failure = self.azr.bw_bg.shown && !self.azr.bw_info.is_empty();
+        if self.azr.bw_bg.busy() && !failure {
+            "Folding the record"
+        } else if self.azr.bw_info.is_empty() {
+            "Waiting for a record"
+        } else {
+            self.azr.bw_info.as_str()
+        }
+    }
+
     pub(super) fn draw_bw(&self, cv: &mut Canvas) {
         let a = self.plot.area;
         let f = self.fonts();
         let col = CH_COLORS[self.m.bw_src.min(NCH - 1)];
         let Some(r) = &self.azr.bw else {
-            let msg = if self.azr.bw_bg.busy() {
-                "Folding the record"
-            } else if self.azr.bw_info.is_empty() {
-                "Waiting for a record"
-            } else {
-                self.azr.bw_info.as_str()
-            };
+            let msg = self.bw_message();
             let lines: Vec<&str> = msg.lines().collect();
             let lh = 26;
             let top = a.y + (a.h - lines.len() as i32 * lh) / 2;
@@ -375,8 +402,38 @@ mod tests {
         ui.adjust(Item::BwHint, 3);
         assert_eq!(ui.m.bw_hint, 5e6);
         ui.adjust(Item::BwBins, 10);
-        assert_eq!(ui.m.bw_bins, 5000);
+        assert_eq!(ui.m.bw_bins, 50_000);
         assert_eq!(ui.options(Item::BwSrc).len(), n_ch());
+    }
+
+    /// Break it catches (unit 2026-12-09): a 350 ps pulse source whose period wandered by 8 % gave no numbers ("83
+    /// edges per period"). Lined up on its edges it gives a result, and the line under it says how it was made: so a
+    /// rise to a pulse's peak is not read as a step's.
+    #[test]
+    fn a_wandering_pulse_train_is_measured_on_its_edges_and_says_so() {
+        let dt = 0.8e-9;
+        let tau = 1.0 / (2.0 * std::f64::consts::PI * 350e6);
+        let rise = |t: f64| if t <= 0.0 { 0.0 } else { 1.0 - (-t / tau).exp() };
+        // pulses of 20 ns, 12.9 to 15.0 us apart
+        let at: Vec<f64> = (0..60).map(|i| 1e-6 + i as f64 * 13.9e-6 + (i as f64 * 1.7).sin() * 1.1e-6).collect();
+        let v: Vec<f32> = (0..1_000_000)
+            .map(|k| {
+                let t = k as f64 * dt;
+                let i = at.partition_point(|&a| a <= t);
+                let y = if i == 0 { 0.0 } else { rise(t - at[i - 1]) - rise(t - at[i - 1] - 20e-9) };
+                (y + (((k as f64 * 12.9898).sin() * 43758.5453).fract() - 0.5) * 0.004) as f32
+            })
+            .collect();
+        let m = bandwidth::measure_gated(&v, dt, 0.0, 2000, || false).unwrap().expect("lined up on its edges");
+        let info = fold_info(&m, dt, v.len());
+        assert!((m.pulse.unwrap() - 20e-9).abs() < 1e-9, "{:?}", m.pulse);
+        let pulses = format!("{} pulses ({}) on their edges, ", m.edges, si(m.pulse.unwrap(), "s"));
+        assert!(info.starts_with(&pulses), "{info}");
+        assert!(info.contains(&format!("average, {}, {} points", si_short(1.25e9, "Sa/s"), fmt_count(1e6))), "{info}");
+        // a period fold names the frequency as before
+        let square = soft_square(200_000, 37.3, 1.5);
+        let m = bandwidth::measure_gated(&square, 1e-9, 0.0, 500, || false).unwrap().expect("a period fold");
+        assert!(fold_info(&m, 1e-9, square.len()).starts_with(&si(m.frequency_hz, "Hz")));
     }
 
     /// A square wave of `period` samples with soft edges (a logistic of width `w` samples), 20 periods of it a record.

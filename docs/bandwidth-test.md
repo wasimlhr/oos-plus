@@ -39,12 +39,22 @@ BNC. Without it, reflections on the cable look like overshoot.
 1. Square wave on CH1, filter Full, time base so a few periods show, depth 1 M or more.
 2. Analysers > Bandwidth: Source CH1, View On. Signal freq **Auto**: the fundamental is below 625 MHz.
    Bins/period: choose so that "picture step" is at most a tenth of the expected rise time (10 MHz square wave,
-   2000 bins: 50 ps).
+   2000 bins: 50 ps). A slow pulse rate needs many bins: 71 kHz with 50000 bins (the most) is 0.28 ns a bin, with
+   5000 bins 2.8 ns, too coarse for a 1 ns edge. The record needs more points than bins
+   (1 M points or more for 50000).
 3. Read: -3 dB, rise 10-90 %, overshoot (the strip under the plots). The edge picture must be clean. If it is
    smeared, the period was not found exactly or the generator jitters against the ADC clock. The page shows no
    numbers when the fold has more than one rising edge per period (the period is a multiple of the signal's: set
    Signal freq to the generator frequency) or when the edge is shorter than 3 picture steps (raise Bins / period).
 4. Repeat for 10 mV / 100 mV / 1 V/div and for CH2..CH4.
+
+A pulse source whose period wanders (a pulse generator that is not crystal-locked; seen 2026-12-09: 71.95 kHz on
+average, 12.75 to 19.20 us between pulses) cannot be folded on one period. With Signal freq **Auto** the page then
+lines the pulses up on their own rising edges instead (`oos_dsp::edge_fold`): the 50 % crossing of each edge,
+interpolated between two samples, and the samples around it placed by their time from it. The line under the results
+says so ("58 pulses (1.5 ns) on their edges, 72 kHz average, ..."). A pulse narrower than the picture is held at its
+peak after the peak, so its rise is the rise to the peak and |H(f)| is that of this step, close to but not the same
+as a step's. It needs at least 8 edges in the record and edges that are not locked to the sample clock.
 
 Correction for the generator: rise times add roughly in quadrature,
 t_scope = sqrt(t_measured^2 - t_generator^2). With 1.25 GSa/s the folding has to be exact: the period comes from

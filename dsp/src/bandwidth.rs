@@ -14,7 +14,8 @@ use crate::bode::{sine_fit_checked, SAMPLE_BATCH};
 use crate::math::fft;
 
 const SEED_SAMPLES: usize = 1 << 17;
-const MAX_BINS: usize = 5000;
+/// oos-plus: 50000 (upstream 5000), for a slow pulse rate with a fast edge (71 kHz, a 1 ns edge: 0.28 ns a bin).
+const MAX_BINS: usize = 50_000;
 
 /// The caller requested cancellation at a checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,9 +27,15 @@ pub struct Measurement {
     pub frequency_hz: f64,
     pub picture_step: f64,
     pub response: StepResponse,
+    /// oos-plus: the rising edges an edge-aligned picture was made of (`edge_fold`), 0 for the period fold; then
+    /// `frequency_hz` is their mean rate
+    pub edges: usize,
+    /// oos-plus: of an edge-aligned picture of pulses, the pulse width (s): the response is that of the rise to the
+    /// pulse's peak (`edge_fold::Aligned::pulse`)
+    pub pulse: Option<f64>,
 }
 
-/// Measure a periodic step with 4 to 5000 bins. A positive hint selects the nearest unaliased frequency.
+/// Measure a periodic step with 4 to `MAX_BINS` bins. A positive hint selects the nearest unaliased frequency.
 /// Returns `Ok(None)` when there is no valid response, or `Err(Cancelled)` when `is_cancelled` returns true.
 /// The callback runs before input, between stages and at least once per 4096 acquisition sample visits.
 /// Each FFT is indivisible, with at most 524288 complex entries for the seed and 32768 for the step.
@@ -53,13 +60,13 @@ pub fn measure(
     let Some((picture, picture_step)) = folded else { return Ok(None) };
     let response = step_response_checked(&picture, picture_step, &mut checkpoint)?;
     checkpoint()?;
-    Ok(response.map(|response| Measurement { frequency_hz, picture_step, response }))
+    Ok(response.map(|response| Measurement { frequency_hz, picture_step, response, edges: 0, pulse: None }))
 }
 
 /// oos-plus: why `measure_gated` gives no step response, for the Bandwidth page to say what to change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fail {
-    /// no tone in the record (also: a count of bins outside 4..=5000)
+    /// no tone in the record (also: a count of bins outside 4..=`MAX_BINS`)
     NoTone,
     /// the fold reached too few of its bins though the record holds enough points: the samples fall on a few phases
     /// of the period (the signal's frequency), as when the generator runs from the sample clock
@@ -89,9 +96,22 @@ pub fn measure_gated(
     if !(4..=MAX_BINS).contains(&bins) {
         return Ok(Err(Fail::NoTone));
     }
+    // oos-plus: a period that wanders has no one period to fold on, though a fold on a wrong one may now and then
+    // show one broad edge (unit 2026-12-09: a rise of 0.8 us, or Sharp, on some records of a pulse source): its
+    // pulses are lined up on their edges at once (Auto only)
+    if hint_hz <= 0.0
+        && crate::edge_fold::period_spread(v, dt, &mut checkpoint)?.is_some_and(|s| s > crate::edge_fold::UNSTABLE)
+    {
+        if let Some(m) = on_edges(v, dt, &mut checkpoint)? {
+            return Ok(Ok(m));
+        }
+    }
     let alias = tone_checked(v, dt, &mut checkpoint)?;
     checkpoint()?;
-    let Some(alias) = alias else { return Ok(Err(Fail::NoTone)) };
+    let Some(alias) = alias else {
+        // oos-plus: pulses too far apart for a tone may still line up on their edges
+        return Ok(if hint_hz > 0.0 { Err(Fail::NoTone) } else { on_edges(v, dt, &mut checkpoint)?.ok_or(Fail::NoTone) });
+    };
     let frequency_hz = if hint_hz > 0.0 { unalias(alias, 1.0 / dt, hint_hz) } else { alias };
     let folded = fold_checked(v, dt, 1.0 / frequency_hz, bins, &mut checkpoint)?;
     checkpoint()?;
@@ -101,15 +121,42 @@ pub fn measure_gated(
     };
     let edges = rising_edges(&picture);
     if edges != 1 {
-        return Ok(Err(Fail::Edges(frequency_hz, edges)));
+        // a period that wanders folds its edges all over the period: line the edges up instead (Auto only, a hint
+        // is for a periodic signal above Nyquist)
+        let fail = Fail::Edges(frequency_hz, edges);
+        return Ok(if hint_hz > 0.0 { Err(fail) } else { on_edges(v, dt, &mut checkpoint)?.ok_or(fail) });
     }
     let response = step_response_checked(&picture, picture_step, &mut checkpoint)?;
     checkpoint()?;
     Ok(match response {
-        Some(r) if r.rise >= 3.0 * picture_step => Ok(Measurement { frequency_hz, picture_step, response: r }),
+        Some(r) if r.rise >= 3.0 * picture_step => {
+            Ok(Measurement { frequency_hz, picture_step, response: r, edges: 0, pulse: None })
+        }
         Some(r) => Err(Fail::Sharp(r.rise, picture_step)),
         None => Err(Fail::NoEdge),
     })
+}
+
+/// oos-plus: the step response of the edge-aligned picture (`edge_fold`), with the page's gates: one rising edge in
+/// the picture, and that edge at least three picture steps long. None when it gives no numbers either.
+fn on_edges(
+    v: &[f32],
+    dt: f64,
+    checkpoint: &mut impl FnMut() -> Result<(), Cancelled>,
+) -> Result<Option<Measurement>, Cancelled> {
+    let Some(a) = crate::edge_fold::fold_on_edges(v, dt, MAX_BINS, checkpoint)? else { return Ok(None) };
+    if rising_edges(&a.picture) != 1 {
+        return Ok(None);
+    }
+    let response = step_response_checked(&a.picture, a.step, checkpoint)?;
+    checkpoint()?;
+    Ok(response.filter(|r| r.rise >= 3.0 * a.step).map(|response| Measurement {
+        frequency_hz: a.rate_hz,
+        picture_step: a.step,
+        response,
+        edges: a.edges,
+        pulse: a.pulse,
+    }))
 }
 
 /// Frequency (Hz, 0..fs/2) of the strongest tone of `v`: FFT peak over the first 2^17 samples (Hann window,
@@ -436,6 +483,48 @@ mod tests {
         step_response_checked(v, dt, &mut || Ok(())).unwrap()
     }
 
+    /// The most bins of upstream's fold (5000): the largest picture these short records still fill.
+    const LARGE: usize = 5000;
+
+    /// Break it catches (unit 2026-12-09, a pulse generator at 71 kHz): a slow pulse rate with a fast edge. 5000 bins
+    /// of a 14 us period are 2.8 ns, coarser than the edge (`Fail::Sharp`); the bins up to `MAX_BINS` resolve it, the
+    /// frequency of the tone holding over the whole record.
+    #[test]
+    fn a_slow_pulse_rate_resolves_a_fast_edge_with_more_bins() {
+        let (dt, t, fc) = (0.8e-9, 1.0 / 71.3e3, 350e6);
+        let v = rc_square(2_500_000, dt, t, fc, 0.0);
+        let rise = 2.197 / (2.0 * std::f64::consts::PI * fc);
+        let coarse = measure_gated(&v, dt, 0.0, 5000, || false).unwrap();
+        assert!(matches!(coarse, Err(Fail::Sharp(..))), "{coarse:?}");
+        let fine = measure_gated(&v, dt, 0.0, MAX_BINS, || false).unwrap().expect("a step response");
+        assert!((fine.frequency_hz / 71.3e3 - 1.0).abs() < 1e-6, "{}", fine.frequency_hz);
+        assert!(fine.picture_step < rise / 3.0, "step {}", fine.picture_step);
+        assert!((fine.response.rise / rise - 1.0).abs() < 0.1, "rise {} against {rise}", fine.response.rise);
+    }
+
+    /// Break it catches (unit 2026-12-09, a 350 ps pulse source whose period wanders by 8 %): the period fold put its
+    /// edges all over the period ("83 edges per period") and the page gave no numbers. With Auto the pulses line up
+    /// on their own edges (`edge_fold`): the rise of the front end comes out; with a hint the period fold's failure
+    /// stays, and a stable square is still folded on its period.
+    #[test]
+    fn a_wandering_pulse_train_is_measured_on_its_edges() {
+        use crate::edge_fold::tests::{pulses, rate_within, wandering};
+        let (dt, fc) = (0.8e-9, 350e6);
+        let rise = 2.197 / (2.0 * std::f64::consts::PI * fc);
+        let at = wandering(60, 13.9e-6, 0.08, 3.3e-6);
+        let v = pulses(1_000_000, dt, &at, 20e-9, fc);
+        let m = measure_gated(&v, dt, 0.0, 2000, || false).unwrap().expect("the edge-aligned picture");
+        assert!(m.edges >= 50, "{} edges", m.edges);
+        assert!(m.pulse.is_some_and(|w| (w - 20e-9).abs() < 1e-9), "width {:?}", m.pulse);
+        assert!((m.frequency_hz / rate_within(&at, 1e6 * dt) - 1.0).abs() < 1e-3, "{} Hz", m.frequency_hz);
+        assert!((m.response.rise / rise - 1.0).abs() < 0.1, "rise {} against {rise}", m.response.rise);
+        assert!(m.response.f3db.is_some_and(|f| (f / fc - 1.0).abs() < 0.15), "{:?}", m.response.f3db);
+        assert!(matches!(measure_gated(&v, dt, 71e3, 2000, || false).unwrap(), Err(Fail::Edges(..))));
+        let square = rc_square(1_000_000, dt, 1.0 / 71.3e3, fc, 0.0);
+        let m = measure_gated(&square, dt, 0.0, MAX_BINS, || false).unwrap().expect("the period fold");
+        assert_eq!(m.edges, 0, "a stable square is folded on its period");
+    }
+
     #[test]
     fn tone_and_unalias() {
         // 400 MHz sampled at 312.5 MSa/s: alias at 87.5 MHz
@@ -516,15 +605,17 @@ mod tests {
             for hint in [0.0, 1.0 / dt - 10e6] {
                 let frequency_hz = if hint > 0.0 { unalias(alias, 1.0 / dt, hint) } else { alias };
                 assert_eq!(frequency_hz > 0.5 / dt, hint > 0.0);
-                for bins in [4, 250, 2000, MAX_BINS] {
+                for bins in [4, 250, 2000, LARGE] {
                     let expected = fold(&v, dt, 1.0 / frequency_hz, bins).and_then(|(picture, picture_step)| {
                         Some(Measurement {
                             frequency_hz,
                             picture_step,
                             response: step_response(&picture, picture_step)?,
+                            edges: 0,
+                            pulse: None,
                         })
                     });
-                    if bins == MAX_BINS {
+                    if bins == LARGE {
                         let response = &expected.as_ref().unwrap().response;
                         assert_eq!((response.edge.len(), response.mag.len()), (2500, 16385));
                     }
@@ -534,8 +625,8 @@ mod tests {
         }
         let short = [0.0; 10];
         assert_eq!(tone(&short, dt), None);
-        assert_eq!(measure(&short, dt, 0.0, MAX_BINS, || false), Ok(None));
-        assert_eq!(measure(&short, dt, 0.0, MAX_BINS, || true), Err(Cancelled));
+        assert_eq!(measure(&short, dt, 0.0, LARGE, || false), Ok(None));
+        assert_eq!(measure(&short, dt, 0.0, LARGE, || true), Err(Cancelled));
         let mut checks = 0;
         assert_eq!(
             measure(&short, dt, 0.0, MAX_BINS + 1, || {
@@ -579,7 +670,7 @@ mod tests {
             ("before returning the step response", 1),
         ];
         let mut count = 0;
-        assert!(measure(&v, dt, 0.0, MAX_BINS, || {
+        assert!(measure(&v, dt, 0.0, LARGE, || {
             count += 1;
             false
         })
@@ -594,7 +685,7 @@ mod tests {
                 cancel_at += 1;
                 let mut count = 0;
                 assert_eq!(
-                    measure(&v, dt, 0.0, MAX_BINS, || {
+                    measure(&v, dt, 0.0, LARGE, || {
                         count += 1;
                         count == cancel_at
                     }),
