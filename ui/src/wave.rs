@@ -654,7 +654,22 @@ impl Source {
     /// A setting just made is in force at once for the answer: the live record is the one of the acquisition before
     /// it until the next one is read back (seconds at a deep record), so `settled_rate_depth` says which to give.
     pub fn rate_depth(&self, m: &Model) -> (f64, u64) {
+        // oos-plus: a record of the settings asked of the hardware now answers what it is, the rate and points the
+        // acquisition took (unit 2026-12-09: Auto at 200 us/div recorded 100000 points at 31.25 MSa/s while the
+        // query, from the model's estimate, said 500000 at 250 MSa/s; 1 M said 250 MSa/s for 312.5)
+        if let Some(live) = self.current_rate_depth(m) {
+            return live;
+        }
         settled_rate_depth(self.hw_rate_depth(), m, board().slow_mode(m) != crate::board::Slow::Off)
+    }
+
+    /// The rate and points of the hardware's last record when it is of the settings asked of it now (its frame's stamp
+    /// is `hw_stamp`), None without one (oos-plus).
+    pub fn current_rate_depth(&self, m: &Model) -> Option<(f64, u64)> {
+        let Source::Hw { shared, .. } = self else { return None };
+        let g = hw(shared);
+        (g.frame.seq > 0 && g.frame.stamp == m.hw_stamp && g.frame.acq.1 > 0 && g.frame.acq.0 > 0.0)
+            .then_some((g.frame.acq.0, g.frame.acq.1 as u64))
     }
 
     /// Hardware segments: tells the thread the recording number and whether the acquisition runs; returns phase,
@@ -1525,6 +1540,35 @@ mod tests {
         let older = (auto.0 * 10.0, current.1);
         assert_eq!(super::settled_rate_depth(Some(older), &m, false), auto, "Auto, other time base: the new one's");
         assert_eq!(super::settled_rate_depth(None, &m, false), auto);
+    }
+
+    /// Break it catches (unit 2026-12-09, Auto at 200 us/div): the live record had 100000 points at 31.25 MSa/s, the
+    /// query answered the model's estimate, 500000 at 250 MSa/s (and 250 MSa/s for a 1 M record of 312.5), because the
+    /// record's span differed from the screen's by more than a quarter. A record of the current settings answers what
+    /// it is; one of settings left since still gives way to the settings' estimate.
+    #[test]
+    fn a_record_of_the_current_settings_answers_its_own_rate_and_depth() {
+        use crate::model::{mdepths, Model};
+        let shared: crate::board::HwShared = Default::default();
+        let src = super::Source::Hw { shared: shared.clone(), seen: 0 };
+        let mut m = Model::default();
+        m.tscale = crate::model::tscales().iter().position(|&t| (t as f64 - 200e-6).abs() < 1e-9).unwrap();
+        let estimate = m.srate_depth();
+        assert_ne!(estimate, (31.25e6, 100_000), "the model's estimate differs from what the hardware takes");
+        {
+            let mut g = shared.lock().unwrap();
+            g.frame = crate::board::Frame { seq: 1, stamp: m.hw_stamp, acq: (31.25e6, 100_000), ..Default::default() };
+        }
+        assert_eq!(src.rate_depth(&m), (31.25e6, 100_000), "Auto: the record taken");
+        m.mdepth = mdepths().iter().position(|d| d.1 == 1_000_000).unwrap();
+        m.hw_stamp += 1;
+        shared.lock().unwrap().frame.stamp = m.hw_stamp;
+        shared.lock().unwrap().frame.acq = (312.5e6, 1_000_000);
+        assert_eq!(src.rate_depth(&m), (312.5e6, 1_000_000), "1 M: the record taken, its rate");
+        // a setting just made: the record is of the settings before, the settings' estimate answers
+        m.mdepth = mdepths().iter().position(|d| d.1 == 100_000).unwrap();
+        m.hw_stamp += 1;
+        assert_eq!(src.rate_depth(&m), m.srate_depth());
     }
 
     /// One span a column (`trace_points`): a square of 3600 points is as bright on its vertical edge as on its flat

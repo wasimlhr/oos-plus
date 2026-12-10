@@ -1383,12 +1383,21 @@ impl Scpi {
                 })
                 .collect();
             m.mdepth = keep;
-            let pick = if effective[keep] == want {
+            // oos-plus: Auto takes a number only when it is the depth Auto gives: in Auto, the one answered now (the
+            // round trip of the query, `Source::rate_depth`); else the model's estimate, only while no record of the
+            // hardware's current settings says otherwise. By the estimate alone `:ACQuire:MDEPth 500k` became Auto and
+            // recorded 100000 points (unit 2026-12-09); 500k is no depth of the menu, so it is refused there
+            let auto_now = if keep == 0 {
+                src.rate_depth(m).1 == want
+            } else {
+                src.current_rate_depth(m).is_none() && effective[0] == want
+            };
+            let pick = if auto_now {
+                Some(0)
+            } else if keep != 0 && effective[keep] == want {
                 Some(keep)
             } else if let Some(i) = (1..mdepths().len()).find(|&i| mdepths()[i].1 == want) {
                 Some(i)
-            } else if effective[0] == want {
-                Some(0)
             } else {
                 (1..mdepths().len()).find(|&i| effective[i] == want)
             };
