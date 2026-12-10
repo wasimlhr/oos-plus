@@ -171,7 +171,7 @@ pub(in crate::ui) struct Background {
     queried: bool,
     yielded: bool,
     newest: Option<Job>,
-    shown: bool,
+    pub(super) shown: bool,
     asked: Vec<Key>,
     done: Vec<Folded>,
     /// the folds sent to the worker
@@ -429,6 +429,14 @@ impl Ui {
     /// Per record (analyzer_update): the page's fold of the whole record of the source becomes the newest it wants, and
     /// goes out when it can (`bw_send_page`). A record too short is said at once.
     pub(super) fn bw_update(&mut self, rec: &Record) {
+        // RUN with the live compression or raw deep reads: between the raw records come min/max pairs, which hold no
+        // samples to fold. The page keeps the fold of the last raw record, as the measurements and the spectrum do
+        // (`compress::hold`). Folded, the pairs failed, and the page flashed between "Folding the record" and the
+        // failure (unit 2026-12-09, a 1 MHz square at 1 Mpts)
+        let shown = rec.raw.as_ref().map(|r| &*r.frame);
+        if crate::deepmeas::hold(&self.m, shown) || crate::compress::hold(&self.m, shown) {
+            return;
+        }
         let c = self.m.bw_src.min(NCH - 1);
         let rec = self.bw_record(rec);
         let range = self.bw_range(rec, c);
@@ -821,6 +829,62 @@ mod tests {
         let key = ui.bw_key(&rec, 0);
         ui.m.hw_stamp += 1;
         assert!(!key.current(&ui.m, ui.last[0].as_ref()));
+    }
+
+    /// Break it catches (unit 2026-12-09, a 1 MHz square at 1 Mpts, 1 ms/div): in RUN the live compression shows min/max
+    /// pairs between its raw records; the page folded them, the fold failed, and the page flashed between "Folding the
+    /// record" and the failure. A pair record is not folded: the fold of the last raw record stays shown.
+    #[test]
+    fn running_bandwidth_keeps_the_raw_fold_over_compressed_pairs() {
+        let mut ui = Ui::new(Source::Hw { shared: Default::default(), seen: 0 });
+        (ui.m.run, ui.m.bw_src, ui.m.bw_hint, ui.m.bw_bins) = (RunState::Run, 0, 0.0, 500);
+        let (jobs, results) = manual(&mut ui);
+        let raw = record(square(2000, 50.7), 1e-9, Some((square(8192, 37.3), 1e-9)));
+        ui.bw_update(&raw);
+        results.send(run(jobs.try_recv().expect("the raw record is folded"))).unwrap();
+        ui.bw_poll();
+        let shown = ui.azr.bw.as_ref().map(|r| r.rise.to_bits()).expect("the raw record's fold is shown");
+        for _ in 0..4 {
+            ui.now += 1.0;
+            let p = pairs(37.3);
+            assert!(crate::compress::hold(&ui.m, p.raw.as_ref().map(|r| &*r.frame)), "a held pair record");
+            ui.bw_update(&p);
+            ui.bw_poll();
+            assert!(jobs.try_recv().is_err(), "a pair record went to the fold");
+            assert!(!ui.azr.bw_bg.busy());
+            assert_eq!(ui.azr.bw.as_ref().map(|r| r.rise.to_bits()), Some(shown), "the raw fold stays");
+        }
+        // the next raw record is folded again
+        ui.now += 1.0;
+        ui.bw_update(&record(square(2000, 50.7), 1e-9, Some((square(8192, 37.3), 1e-9))));
+        assert!(jobs.try_recv().is_ok(), "the next raw record is folded");
+    }
+
+    /// Break it catches (unit 2026-12-09): a failure shown gave way to "Folding the record" whenever the next record's
+    /// fold went out, so a page that fails flashed between the two texts. The failure stays until the next answer.
+    #[test]
+    fn a_failure_shown_stays_while_the_next_fold_is_out() {
+        let mut ui = crate::ui::testkit::demo_ui();
+        (ui.m.bw_src, ui.m.bw_hint, ui.m.bw_bins) = (0, 0.0, 500);
+        let (jobs, results) = manual(&mut ui);
+        let flat = record(square(2000, 50.7), 1e-9, Some((vec![0.0; 8192], 1e-9)));
+        ui.bw_update(&flat);
+        results.send(run(jobs.try_recv().unwrap())).unwrap();
+        ui.bw_poll();
+        assert!(ui.azr.bw.is_none() && !ui.azr.bw_info.is_empty(), "a failure is shown");
+        let failure = ui.azr.bw_info.clone();
+        ui.now += 1.0;
+        ui.bw_update(&record(square(2000, 50.7), 1e-9, Some((vec![0.0; 8192], 1e-9))));
+        let _job = jobs.try_recv().expect("the next record's fold is out");
+        assert!(ui.azr.bw_bg.busy());
+        assert_eq!(ui.bw_message(), failure, "the failure gave way while the next fold is out");
+        // a setting of the test starts the page again: "Folding the record" while the new fold is out
+        ui.adjust(Item::BwBins, 1);
+        ui.now += 1.0;
+        ui.bw_update(&record(square(2000, 50.7), 1e-9, Some((vec![0.0; 8192], 1e-9))));
+        assert!(ui.azr.bw_bg.busy());
+        assert_eq!(ui.bw_message(), "Folding the record");
+        drop(results);
     }
 
     /// From the moment of RUN the stopped capture is neither folded nor kept current, before a step has dropped it.

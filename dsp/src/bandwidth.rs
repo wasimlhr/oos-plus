@@ -14,7 +14,8 @@ use crate::bode::{sine_fit_checked, SAMPLE_BATCH};
 use crate::math::fft;
 
 const SEED_SAMPLES: usize = 1 << 17;
-const MAX_BINS: usize = 5000;
+/// oos-plus: 50000 (upstream 5000), for a slow pulse rate with a fast edge (71 kHz, a 1 ns edge: 0.28 ns a bin).
+const MAX_BINS: usize = 50_000;
 
 /// The caller requested cancellation at a checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub struct Measurement {
     pub response: StepResponse,
 }
 
-/// Measure a periodic step with 4 to 5000 bins. A positive hint selects the nearest unaliased frequency.
+/// Measure a periodic step with 4 to `MAX_BINS` bins. A positive hint selects the nearest unaliased frequency.
 /// Returns `Ok(None)` when there is no valid response, or `Err(Cancelled)` when `is_cancelled` returns true.
 /// The callback runs before input, between stages and at least once per 4096 acquisition sample visits.
 /// Each FFT is indivisible, with at most 524288 complex entries for the seed and 32768 for the step.
@@ -59,7 +60,7 @@ pub fn measure(
 /// oos-plus: why `measure_gated` gives no step response, for the Bandwidth page to say what to change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fail {
-    /// no tone in the record (also: a count of bins outside 4..=5000)
+    /// no tone in the record (also: a count of bins outside 4..=`MAX_BINS`)
     NoTone,
     /// the fold reached too few of its bins though the record holds enough points: the samples fall on a few phases
     /// of the period (the signal's frequency), as when the generator runs from the sample clock
@@ -436,6 +437,25 @@ mod tests {
         step_response_checked(v, dt, &mut || Ok(())).unwrap()
     }
 
+    /// The most bins of upstream's fold (5000): the largest picture these short records still fill.
+    const LARGE: usize = 5000;
+
+    /// Break it catches (unit 2026-12-09, a pulse generator at 71 kHz): a slow pulse rate with a fast edge. 5000 bins
+    /// of a 14 us period are 2.8 ns, coarser than the edge (`Fail::Sharp`); the bins up to `MAX_BINS` resolve it, the
+    /// frequency of the tone holding over the whole record.
+    #[test]
+    fn a_slow_pulse_rate_resolves_a_fast_edge_with_more_bins() {
+        let (dt, t, fc) = (0.8e-9, 1.0 / 71.3e3, 350e6);
+        let v = rc_square(2_500_000, dt, t, fc, 0.0);
+        let rise = 2.197 / (2.0 * std::f64::consts::PI * fc);
+        let coarse = measure_gated(&v, dt, 0.0, 5000, || false).unwrap();
+        assert!(matches!(coarse, Err(Fail::Sharp(..))), "{coarse:?}");
+        let fine = measure_gated(&v, dt, 0.0, MAX_BINS, || false).unwrap().expect("a step response");
+        assert!((fine.frequency_hz / 71.3e3 - 1.0).abs() < 1e-6, "{}", fine.frequency_hz);
+        assert!(fine.picture_step < rise / 3.0, "step {}", fine.picture_step);
+        assert!((fine.response.rise / rise - 1.0).abs() < 0.1, "rise {} against {rise}", fine.response.rise);
+    }
+
     #[test]
     fn tone_and_unalias() {
         // 400 MHz sampled at 312.5 MSa/s: alias at 87.5 MHz
@@ -516,7 +536,7 @@ mod tests {
             for hint in [0.0, 1.0 / dt - 10e6] {
                 let frequency_hz = if hint > 0.0 { unalias(alias, 1.0 / dt, hint) } else { alias };
                 assert_eq!(frequency_hz > 0.5 / dt, hint > 0.0);
-                for bins in [4, 250, 2000, MAX_BINS] {
+                for bins in [4, 250, 2000, LARGE] {
                     let expected = fold(&v, dt, 1.0 / frequency_hz, bins).and_then(|(picture, picture_step)| {
                         Some(Measurement {
                             frequency_hz,
@@ -524,7 +544,7 @@ mod tests {
                             response: step_response(&picture, picture_step)?,
                         })
                     });
-                    if bins == MAX_BINS {
+                    if bins == LARGE {
                         let response = &expected.as_ref().unwrap().response;
                         assert_eq!((response.edge.len(), response.mag.len()), (2500, 16385));
                     }
@@ -534,8 +554,8 @@ mod tests {
         }
         let short = [0.0; 10];
         assert_eq!(tone(&short, dt), None);
-        assert_eq!(measure(&short, dt, 0.0, MAX_BINS, || false), Ok(None));
-        assert_eq!(measure(&short, dt, 0.0, MAX_BINS, || true), Err(Cancelled));
+        assert_eq!(measure(&short, dt, 0.0, LARGE, || false), Ok(None));
+        assert_eq!(measure(&short, dt, 0.0, LARGE, || true), Err(Cancelled));
         let mut checks = 0;
         assert_eq!(
             measure(&short, dt, 0.0, MAX_BINS + 1, || {
@@ -579,7 +599,7 @@ mod tests {
             ("before returning the step response", 1),
         ];
         let mut count = 0;
-        assert!(measure(&v, dt, 0.0, MAX_BINS, || {
+        assert!(measure(&v, dt, 0.0, LARGE, || {
             count += 1;
             false
         })
@@ -594,7 +614,7 @@ mod tests {
                 cancel_at += 1;
                 let mut count = 0;
                 assert_eq!(
-                    measure(&v, dt, 0.0, MAX_BINS, || {
+                    measure(&v, dt, 0.0, LARGE, || {
                         count += 1;
                         count == cancel_at
                     }),

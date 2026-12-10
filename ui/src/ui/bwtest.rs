@@ -23,8 +23,9 @@ pub(in crate::ui) use fold::{Background, Key};
 /// Frequency hints: 0 = Auto (the signal is below Nyquist, its tone is taken as it is).
 pub(super) const HINTS: [f64; 16] =
     [0.0, 1e6, 2e6, 5e6, 10e6, 20e6, 50e6, 100e6, 150e6, 200e6, 250e6, 300e6, 400e6, 500e6, 750e6, 1e9];
-/// Bins per period of the folded picture.
-pub(super) const BINS: [usize; 5] = [250, 500, 1000, 2000, 5000];
+/// Bins per period of the folded picture. Up to 50000: a slow pulse rate with a fast edge needs them (71 kHz: 5000 bins
+/// are 2.8 ns, coarser than a 1 ns edge; unit 2026-12-09).
+pub(super) const BINS: [usize; 8] = [250, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000];
 
 /// oos-plus: the two lines the page shows for a fold without numbers (`bandwidth::measure_gated`): what is wrong, what
 /// to change.
@@ -186,18 +187,26 @@ impl Ui {
         }
     }
 
+    /// What the page says while it has no step response to show.
+    pub(super) fn bw_message(&self) -> &str {
+        // a failure shown stays while the next record's fold is out: it is the last answer of these settings, and the
+        // two texts in turn flashed at every record (unit 2026-12-09)
+        let failure = self.azr.bw_bg.shown && !self.azr.bw_info.is_empty();
+        if self.azr.bw_bg.busy() && !failure {
+            "Folding the record"
+        } else if self.azr.bw_info.is_empty() {
+            "Waiting for a record"
+        } else {
+            self.azr.bw_info.as_str()
+        }
+    }
+
     pub(super) fn draw_bw(&self, cv: &mut Canvas) {
         let a = self.plot.area;
         let f = self.fonts();
         let col = CH_COLORS[self.m.bw_src.min(NCH - 1)];
         let Some(r) = &self.azr.bw else {
-            let msg = if self.azr.bw_bg.busy() {
-                "Folding the record"
-            } else if self.azr.bw_info.is_empty() {
-                "Waiting for a record"
-            } else {
-                self.azr.bw_info.as_str()
-            };
+            let msg = self.bw_message();
             let lines: Vec<&str> = msg.lines().collect();
             let lh = 26;
             let top = a.y + (a.h - lines.len() as i32 * lh) / 2;
@@ -375,7 +384,7 @@ mod tests {
         ui.adjust(Item::BwHint, 3);
         assert_eq!(ui.m.bw_hint, 5e6);
         ui.adjust(Item::BwBins, 10);
-        assert_eq!(ui.m.bw_bins, 5000);
+        assert_eq!(ui.m.bw_bins, 50_000);
         assert_eq!(ui.options(Item::BwSrc).len(), n_ch());
     }
 
