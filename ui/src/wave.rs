@@ -657,13 +657,19 @@ impl Source {
         // oos-plus: a record of the settings asked of the hardware now answers what it is, the rate and points the
         // acquisition took (unit 2026-12-09: Auto at 200 us/div recorded 100000 points at 31.25 MSa/s while the
         // query, from the model's estimate, said 500000 at 250 MSa/s; 1 M said 250 MSa/s for 312.5)
-        if let Source::Hw { shared, .. } = self {
-            let g = hw(shared);
-            if g.frame.seq > 0 && g.frame.stamp == m.hw_stamp && g.frame.acq.1 > 0 && g.frame.acq.0 > 0.0 {
-                return (g.frame.acq.0, g.frame.acq.1 as u64);
-            }
+        if let Some(live) = self.current_rate_depth(m) {
+            return live;
         }
         settled_rate_depth(self.hw_rate_depth(), m, board().slow_mode(m) != crate::board::Slow::Off)
+    }
+
+    /// The rate and points of the hardware's last record when it is of the settings asked of it now (its frame's stamp
+    /// is `hw_stamp`), None without one (oos-plus).
+    pub fn current_rate_depth(&self, m: &Model) -> Option<(f64, u64)> {
+        let Source::Hw { shared, .. } = self else { return None };
+        let g = hw(shared);
+        (g.frame.seq > 0 && g.frame.stamp == m.hw_stamp && g.frame.acq.1 > 0 && g.frame.acq.0 > 0.0)
+            .then_some((g.frame.acq.0, g.frame.acq.1 as u64))
     }
 
     /// Hardware segments: tells the thread the recording number and whether the acquisition runs; returns phase,

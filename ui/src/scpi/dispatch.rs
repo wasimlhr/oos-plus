@@ -1383,10 +1383,15 @@ impl Scpi {
                 })
                 .collect();
             m.mdepth = keep;
-            // oos-plus: Auto takes a number only when it is the depth Auto gives now (the round trip of the query's
-            // answer, `Source::rate_depth`), not the model's estimate of Auto: `:ACQuire:MDEPth 500k` became Auto by it
-            // and recorded 100000 points (unit 2026-12-09); 500k is no depth of the menu, so it is refused
-            let auto_now = keep == 0 && src.rate_depth(m).1 == want;
+            // oos-plus: Auto takes a number only when it is the depth Auto gives: in Auto, the one answered now (the
+            // round trip of the query, `Source::rate_depth`); else the model's estimate, only while no record of the
+            // hardware's current settings says otherwise. By the estimate alone `:ACQuire:MDEPth 500k` became Auto and
+            // recorded 100000 points (unit 2026-12-09); 500k is no depth of the menu, so it is refused there
+            let auto_now = if keep == 0 {
+                src.rate_depth(m).1 == want
+            } else {
+                src.current_rate_depth(m).is_none() && effective[0] == want
+            };
             let pick = if auto_now {
                 Some(0)
             } else if keep != 0 && effective[keep] == want {
