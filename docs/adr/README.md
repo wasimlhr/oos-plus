@@ -127,7 +127,7 @@ A decision that touches two categories goes where its consequences are largest a
 | [0094](system/0094-stage-kexec-candidates-in-the-rollback-slot.md) | system | Stage a signed kexec candidate in the rollback slot | proposed |
 | [0095](system/0095-memory-pressure-stops-acquisition-before-exit.md) | system | High process memory (RSS) stops acquisition before a leak exit | proposed |
 | [0098](code/0098-every-draw-adapter-shares-one-batch-contract.md) | code | Every draw adapter shares one batch and ownership contract | accepted |
-| [0099](code/0099-idn-names-the-build-in-its-fourth-field-after-a-release-of-notice.md) | code | `*IDN?` names the build in its fourth field, after a release of notice | proposed |
+| [0099](code/0099-idn-names-the-build-in-its-fourth-field-after-a-release-of-notice.md) | code | `*IDN?` names the build in its fourth field, after a release of notice | accepted |
 | [0101](hardware/0101-self-calibration-results-are-one-selected-set.md) | hardware | The self-calibration's results are one set, selected by a record that is written last | proposed |
 | [0102](system/0102-hislip-on-the-scope-is-a-switch-of-its-own-off-by-default.md) | system | HiSLIP on the scope is a switch of its own under Remote services, off by default | proposed |
 | [0103](system/0103-releases-carry-github-build-provenance-pinned-to-the-release-workflow.md) | system | Releases carry GitHub build provenance, and only the release workflow of dekajoule/oos counts as signer | proposed |
@@ -140,6 +140,15 @@ A decision that touches two categories goes where its consequences are largest a
 | [0110](hardware/0110-live-compression-is-on-by-default-where-the-policy-gains-from-it.md) | hardware | live compression is on by default where the policy says it gains | proposed |
 | [0111](hardware/0111-thread-placement-and-the-xdma-interrupt-routing-are-on-by-default.md) | hardware | thread placement and the xdma interrupt routing are on by default | proposed |
 | [0112](process/0112-a-co-maintainer-passes-owner-like-the-maintainer.md) | process | A co-maintainer named in a repository variable passes `owner` like the maintainer | proposed |
+| [0113](hardware/0113-the-played-window-of-the-live-compression-is-on-by-default.md) | hardware | the played window of the live compression is on by default | proposed |
+| [0114](hardware/0114-the-live-compression-floor-is-3-for-short-records.md) | hardware | the live compression starts at factor 3 for short records | proposed |
+| [0115](code/0115-the-locked-cadence-stays-on-for-a-view-only-where-it-reads-as-many-records-as-the-free-run.md) | code | the locked cadence stays on for a view only where it reads as many records as the free run | proposed |
+| [0116](hardware/0116-a-played-crop-lets-a-short-slow-record-compress.md) | hardware | a played crop lets a short slow record compress | proposed |
+| [0117](system/0117-the-data-area-has-a-journal.md) | system | The data area has a journal; an existing one gets it on the owner's request | proposed |
+| [0118](hardware/0118-frames-0-and-1-of-a-long-batch-are-checked-once-the-settings-stand.md) | hardware | frames 0 and 1 of a long batch are checked once the settings stand, by default | proposed |
+| [0119](system/0119-a-release-candidate-is-a-prerelease-and-a-release-becomes-latest-only-on-purpose.md) | system | A release candidate is a prerelease, and a release becomes latest only on purpose | proposed |
+| [0120](system/0120-a-problem-report-is-a-redacted-bundle-the-scope-never-sends.md) | system | A problem report is a redacted bundle on the scope; the scope never sends it | proposed |
+| [0121](hardware/0121-aimed-batches-can-be-read-back-to-back-each-armed-right-after-the-read-before.md) | hardware | aimed batches can be read back to back, each armed right after the read before | proposed |
 <!-- end of the index -->
 
 ## Reading order for agents

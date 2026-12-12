@@ -39,7 +39,7 @@ also holds the parts listed here. Each keeps its own licence.
 | Mesa | 26.0.8 | MIT, and the licences its file lists | `libEGL`, `libGLESv2`, `libgbm`, `libgallium` of the GPU helper | `mesa` | `mesa_26.0.8.orig.tar.xz` |
 | libdrm | 2.4.131 (Ubuntu 2.4.131-1) | MIT | shared library of the GPU helper | `libdrm` | `libdrm_2.4.131.orig.tar.xz`, `libdrm_2.4.131-1.debian.tar.xz`, `.dsc` |
 | zlib | 1.3.1 (Ubuntu 1.3.dfsg+really1.3.1-1ubuntu3.2) | Zlib | shared library of the GPU helper | `zlib` | `zlib_1.3.dfsg+really1.3.1.orig.tar.gz`, `…-1ubuntu3.2.debian.tar.xz`, `.dsc` |
-| e2fsprogs (`e2fsck`) | 1.47.2 | GPL-2.0-only; its libraries LGPL-2.0-only, BSD-3-Clause and MIT, as its notice says | `/bin/e2fsck`, static | `e2fsck`, `GPL-2.0.txt` | `e2fsprogs-1.47.2.tar.xz` |
+| e2fsprogs (`e2fsck`, `mke2fs`, `tune2fs`) | 1.47.2 | GPL-2.0-only; its libraries LGPL-2.0-only, BSD-3-Clause and MIT, as its notice says | `/bin/e2fsck`, `/bin/mke2fs-e2fsprogs` and `/bin/tune2fs-e2fsprogs`, static | `e2fsck`, `GPL-2.0.txt` | `e2fsprogs-1.47.2.tar.xz` |
 | kexec-tools | 2.0.32 | GPL-2.0-only | `/bin/kexec`, static | `kexec-tools` | `kexec-tools-2.0.32.tar.xz` |
 | wpa_supplicant (`wpa_supplicant`, `wpa_cli`) | 2.11, with one change: `wpa_config_write_string` writes a value with a `"` in hex (the patch in `rootfs/build-wlan-tools.sh`) | BSD-3-Clause | `/bin`, static | `wpa_supplicant` | `wpa_supplicant-2.11.tar.gz`; the patch and build options in `rootfs/build-wlan-tools.sh` |
 | libnl | 3.11.0 (Alpine `libnl3-static` 3.11.0-r0) | LGPL-2.1-or-later | linked into `wpa_supplicant` and `wpa_cli` | `LGPL-2.1.txt` | `libnl-3.11.0.tar.gz`, `libnl3-musl.patch` (Alpine's one patch) |
@@ -62,7 +62,7 @@ also holds the parts listed here. Each keeps its own licence.
 | Crates of the update: `ed25519-dalek`, `curve25519-dalek`, `subtle`; `sha2`, `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `typenum`, `cpufeatures`, `cfg-if`, `ed25519`, `signature`; `miniz_oxide`, `adler2` ([tools/crates.txt](tools/crates.txt)) | as in `ui/Cargo.lock` and `fpgad/Cargo.lock` | BSD-3-Clause (the first three); MIT (taken from MIT OR Apache-2.0, MIT OR Zlib OR Apache-2.0); 0BSD (`adler2`) | linked into `oos-ui`, `oos-fpgad`, `oos-update` | `rust-crates.txt` | not required |
 | Roboto (roboto-classic) | as in `ui/tools/fonts/` | Apache-2.0 | its glyphs, drawn into `oos-ui` | `Apache-2.0.txt` ([ui/tools/fonts/LICENSE-Roboto.txt](ui/tools/fonts/LICENSE-Roboto.txt)) | not required |
 
-The versions are those of release 0.2.3. `rootfs/deps.lock` pins the archives the image builds from, with their
+The versions are those of release 0.3.0-rc.1. `rootfs/deps.lock` pins the archives the image builds from, with their
 checksums; the Ubuntu and Alpine packages come from the container images the build scripts name (`ubuntu:26.04`,
 `alpine:3.22`), and a release carries the source packages of the versions that were in its image. Up to 0.1.15 the
 image's BusyBox was Ubuntu's `busybox-static` package, and a release carried its source package and that of the glibc

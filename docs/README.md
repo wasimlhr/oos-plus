@@ -15,6 +15,9 @@ and in our own words. The code of OOS is written to them
 - [adr/](adr/README.md): architecture decision records: why things are the way they are, by category (code, ui-ux,
   hardware, system, process).
 - [draw-pipeline-plan.md](draw-pipeline-plan.md): the measured basis and the migration of the draw pipeline (ADR 0088).
+- [acquisition-cost-note.md](acquisition-cost-note.md): bytes and work per record from the host link to a codes-only frame.
+- [drawpipe-memory-budget.md](drawpipe-memory-budget.md): buffers and bytes moved per frame when Lines and Dots are
+  drawn from codes into shared bands.
 - [boot.md](boot.md): card layout, boot chain, the image format of the stock loader, OOS start-up order.
 - [install-usb.md](install-usb.md): installing OOS from a USB stick, without opening the scope.
 - [sdcard-backup.md](sdcard-backup.md): backing up and cloning the SD card on Windows, macOS and Linux (card route).
@@ -31,6 +34,7 @@ and in our own words. The code of OOS is written to them
 - [http.md](http.md): the HTTP reference: every route of the web remote and the MCP tools, with their marks.
 - [tss.md](tss.md): the session files of another instrument (`.tss`): what the file looks like, how that is known,
   and what OOS reads of it.
+- [report.md](report.md): the problem report: how it is made, its file, its sections and what the redaction removes.
 - [reference-analysis.md](reference-analysis.md): loaded waveforms, zoom, the measurement page and automatic analysis
   (eye, jitter, serial decoding of references).
 - [protocol-modules.md](protocol-modules.md): adding a protocol decoder as a module: one file, one registration.

@@ -48,10 +48,18 @@ impl Bus for Bar {
     }
 }
 struct Stream(sim::Stream, Rc<RefCell<Fault>>);
+
+thread_local! {
+    /// the C2H transfers so far on this test's thread, and how many there were when a batch was fed (`Admit::feed`)
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FED_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut f = self.1.borrow_mut();
         f.reads += 1;
+        READS.with(|r| r.set(f.reads));
         if f.fail_la && f.la {
             f.la_errors += 1;
             return Err(std::io::ErrorKind::TimedOut.into());
@@ -71,6 +79,7 @@ struct Port;
 impl Drop for Port {
     fn drop(&mut self) {
         plan::force_prearm(None);
+        plan::force_flow(None);
     }
 }
 impl port::Port for Port {
@@ -133,11 +142,11 @@ fn reader_enters_recovery(route: &str) {
             let mut g = lock(&l.out);
             g.hold = true;
             if route == "stop" {
-                l.armed.retained = Some((s.clone(), p, 0));
+                l.armed.retained = Some((s.clone(), p, 0, 0));
                 g.stop_view = Some((s.tdiv, 0.0));
             } else {
                 let compressed = Settings { compress: 4, ..s };
-                l.armed.retained = Some((compressed.clone(), p, 0));
+                l.armed.retained = Some((compressed.clone(), p, 0, 0));
                 l.batch.fresh = Some((compressed, p, 1, false, g.stamp, None));
                 g.final_req = 1;
             }
@@ -293,7 +302,7 @@ fn a_failed_stop_view_allows_reconfiguration_and_run_after_recovery() {
     let c = own_counters(&mut l);
     l.pass();
     let (s, p) = l.config.current.clone().unwrap();
-    l.armed.retained = Some((s.clone(), p, 0));
+    l.armed.retained = Some((s.clone(), p, 0, 0));
     {
         let mut g = lock(&l.out);
         g.hold = true;
@@ -819,6 +828,7 @@ impl crate::board::pipe::Workers for Admit {
         None
     }
     fn feed(&self, f: crate::board::pipe::Feed) {
+        FED_AT.with(|a| a.set(Some(READS.with(|r| r.get()))));
         self.fed.lock().unwrap().push(f.newest);
         self.gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Hoard(self.c).feed(f)
@@ -867,7 +877,9 @@ fn the_admitted_newest_of_a_fed_batch_is_marked_and_its_number_kept() {
 
 // Break it catches (draw-pipeline plan, step 3c): the newest record of a live-compressed batch, whose raw read stands
 // for it as the screen's record, left out of its batch for the screen to draw ahead of the others (the early-newest
-// route), or its raw read no longer the record queued for the screen's readers.
+// route), or its raw read no longer the record queued for the screen's readers. And (#998) the raw read and its decode
+// before the batch goes to the workers: some 2 ms every fifth of a second that made a step's batch late (Dots Auto on
+// the DHO924S: 16 % of the steps late).
 #[test]
 fn a_compressed_batch_takes_its_newest_and_the_raw_read_stays_the_record() {
     let (mut l, f) = fixture();
@@ -883,12 +895,60 @@ fn a_compressed_batch_takes_its_newest_and_the_raw_read_stays_the_record() {
     let _workers = crate::board::pipe::stand_in(w);
     l.pass();
     assert_eq!(f.borrow().reads, 2, "the batch, then its newest frame raw");
+    assert_eq!(FED_AT.with(|a| a.get()), Some(1), "fed after the batch's read, before the raw read");
+    assert!(l.batch.fresh.as_ref().is_some_and(|f| f.3), "the batch as read: its newest read raw");
     let frames = l.batch.fresh.as_ref().map_or(0, |f| f.2 as usize);
     assert!(frames > 1, "a batch for the workers");
     assert_eq!(w.fed.lock().unwrap().clone(), vec![Some((frames - 1, 3))], "the newest in the workers' range");
     let g = lock(&l.out);
     let newest = g.queue.back().expect("the newest frame queued");
     assert!(newest.drawn && !newest.envelope, "the raw read, not the pairs, marked as drawn by the workers");
+}
+
+// Break it catches (`acq.flow`, ADR 0121; review of #1142): a raw read of the newest frame that failed before the
+// prearm taken as done, so the next batch of the live compression is armed ahead over the ring it was to read, and a
+// STOP after it no longer reads that record raw; or a batch not armed ahead where the read did not fail.
+#[test]
+fn with_flow_a_failed_raw_read_arms_nothing_over_its_ring() {
+    // with the deposit workers the raw read comes before the prearm, without them in the intake before it (`reads`)
+    for (workers, fail) in [(true, false), (true, true), (false, false), (false, true)] {
+        let what = format!("workers {}, fail {}", workers, fail);
+        let (mut l, f) = fixture();
+        let c = own_counters(&mut l);
+        plan::force_prearm(Some(true));
+        plan::force_flow(Some(true));
+        crate::board::policy::compress::force(Some(true));
+        lock(&l.out).want.as_mut().unwrap().compress = 4;
+        let w: &'static Admit = Box::leak(Box::new(Admit {
+            c,
+            admit: true,
+            gen: 3.into(),
+            asked: Default::default(),
+            fed: Default::default(),
+        }));
+        let _workers = workers.then(|| crate::board::pipe::stand_in(w));
+        let _out = (!workers).then(crate::drawpipe::keep_out);
+        // the batch is the first transfer, the raw read of its newest frame (due at once) the second
+        f.borrow_mut().stall = if fail { 2 } else { 0 };
+        l.pass();
+        assert_eq!(f.borrow().reads, 2, "{}: the batch and the raw read", what);
+        assert_eq!(l.armed.is_some(), !fail, "{}: the next batch armed ahead only after a raw read", what);
+        if !fail {
+            continue;
+        }
+        // STOP: the newest frame read raw from the ring the failed read left
+        {
+            let mut g = lock(&l.out);
+            (g.hold, g.final_req) = (true, 1);
+            g.queue.clear();
+        }
+        l.pass();
+        let g = lock(&l.out);
+        assert_eq!(g.final_ack, 1, "{}: the STOP answered", what);
+        let raw = g.queue.back().expect("the newest frame read again");
+        assert!(raw.reread && !raw.envelope, "{}: read raw again from the ring at the STOP", what);
+    }
+    crate::board::policy::compress::force(None);
 }
 
 // Break it catches (draw-pipeline plan, step 2a): the workers' range leaving out the newest record they admitted, or
@@ -929,7 +989,7 @@ fn a_stop_read_again_carries_the_number_of_its_record_when_known() {
             let mut g = lock(&l.out);
             g.hold = true;
             let compressed = Settings { compress: 4, ..s };
-            l.armed.retained = Some((compressed.clone(), p, 0));
+            l.armed.retained = Some((compressed.clone(), p, 0, 0));
             l.batch.fresh = Some((compressed, p, 1, false, g.stamp, origin));
             g.final_req = 1;
             g.queue.clear();
@@ -963,4 +1023,32 @@ fn a_stop_that_cuts_a_trigger_wait_is_observed() {
     l.pass();
     assert_eq!(l.stop.stop_seen(), Stop::Observed, "the hold with nothing left to stop keeps it");
     assert_eq!(lock(&l.out).final_ack, 1);
+}
+
+// Break it catches (frames 0 and 1 of a long batch left out unseen and not read, `seq::unread_lead`): on the thread's
+// own decode path (no deposit workers) the frames after them numbered from the first frame of the buffer, so the newest
+// record's number is no longer the count of the frames the batch recorded and a STOP's read again names another; or the
+// two frames not read dropped from the count, or counted left out twice.
+#[test]
+fn a_long_batch_decoded_on_the_thread_counts_and_numbers_the_frames_it_did_not_read() {
+    plan::force_read_lead(Some(true));
+    // with the rule of #5 for every long batch (`acq.frame0 = drop`): the checks of ADR 0118 read frames 0 and 1
+    plan::force_frame0_steady(Some(false));
+    let _workers = crate::drawpipe::keep_out();
+    let (mut l, _) = fixture();
+    let c = own_counters(&mut l);
+    l.pass();
+    let fresh = l.batch.fresh.clone().expect("a batch read");
+    let count = fresh.2 as u64;
+    let lead = seq::UNREAD_LEAD as u64;
+    assert!(count > seq::UNREAD_OVER as u64, "a long batch");
+    let [acquired, _used, dropped, in_flight, unknown] = counts(c, &l);
+    assert_eq!(acquired, count, "every frame recorded is acquired, read or not");
+    assert_eq!((dropped, in_flight, unknown), (lead, count - lead, 0), "frames 0 and 1 left out once");
+    assert_eq!(fresh.5, Some(count), "the newest record's number is the count of the frames recorded");
+    let g = lock(&l.out);
+    let numbers: Vec<u64> = g.queue.iter().map(|f| f.seq).collect();
+    assert_eq!(numbers, (lead + 1..=count).collect::<Vec<_>>(), "the frames after them keep their numbers");
+    plan::force_read_lead(None);
+    plan::force_frame0_steady(None);
 }

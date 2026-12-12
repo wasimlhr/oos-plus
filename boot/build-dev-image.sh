@@ -83,8 +83,10 @@ if [ ! -x "$o/btmon" ] || [ ! -x "$o/dbus-daemon" ] || dep_stale "$o/bluetoothd"
 	glib-patch-2 pcre2 gettext gettext-patch-1 gettext-patch-2 gettext-patch-3 "$root/rootfs/build-bluez.sh"; then
 	"$root/rootfs/build-bluez.sh"
 fi
-# /oos is checked before it is mounted
-if dep_stale "$o/e2fsck" "$root/rootfs/build-fsck.sh" e2fsprogs; then "$root/rootfs/build-fsck.sh"; fi
+# /oos is checked before it is mounted, made by e2fsprogs' mke2fs at its first start, and journaled by its tune2fs
+if [ ! -x "$o/mke2fs" ] || [ ! -x "$o/tune2fs" ] || dep_stale "$o/e2fsck" "$root/rootfs/build-fsck.sh" e2fsprogs; then
+	"$root/rootfs/build-fsck.sh"
+fi
 # SSH (Dropbear, built by boot/unit-hook.sh): trusted public keys can be built into the image
 # (OOS_SSH_AUTHORIZED_KEYS); host keys and the password are made once on each scope, on /oos.
 ssh_seed="$root/rootfs/out/ssh-seed"
@@ -120,6 +122,9 @@ docker run --rm --platform linux/arm64 -e OUT_OWNER="$owner" -e OOS_NO_AUTOACQ="
 	# Ask this exact receiver, rather than the host packer, which keys it trusts for staged installs.
 	/fpgad/oos-update staged-keys > $r/etc/oos-staged-keys
 	cp /wlan/wpa_supplicant /wlan/wpa_cli /wlan/e2fsck /wlan/kexec $r/bin/
+	# their own names: BusyBox has applets mke2fs and tune2fs as well
+	cp /wlan/mke2fs $r/bin/mke2fs-e2fsprogs
+	cp /wlan/tune2fs $r/bin/tune2fs-e2fsprogs
 	cp /wlan/dbus-daemon /wlan/bluetoothd /wlan/btmon $r/bin/
 	if [ -s /wlan/ssh-seed/authorized_keys ]; then
 		mkdir -p $r/etc/oos-ssh; cp /wlan/ssh-seed/authorized_keys $r/etc/oos-ssh/authorized_keys

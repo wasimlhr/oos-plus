@@ -221,6 +221,10 @@ stick can be pulled whenever nothing is being saved. `--store-dir` sets another 
 to your computer too. `/oos` (16 MiB) holds only the system's files (calibration, settings, keys, the update state);
 a save into it is refused.
 
+**Screenshot** is in the Display group of the start menu (Menu at the bottom left; it used to be under System, where
+**Report a problem** now stands: [[Reporting a Problem]]). F12 saves one too, and the Quick key when it is set to
+Screenshot.
+
 **Waveform files.** Storage saves CSV and a compact binary file `wave-NNN.bin` (`wave-<date>-<time>.bin` once the
 clock is set), little endian: `OOSW`, u32 version (1), u32 channels, u64 samples per channel, f64 dt, f64 t0, then per
 channel its number (u32) and the samples (f32, volts). Both hold the record on the screen. A binary file with fewer
@@ -262,5 +266,8 @@ the run ends. A run uses the newest set at its start, also one saved meanwhile b
 STOP keeps the accepted capture for RAW export and full-record measurements while pan and zoom change the screen
 view. A raw window read for a far zoom does not replace that capture. RUN keeps the accepted capture until a new
 record arrives, including in Normal mode without a trigger. Acquisition setting edits made during STOP apply at RUN;
-DVM and level requests continue with the applied settings. A STOP that the acquisition thread cannot confirm shows
-a notice. A completed SINGLE stays unarmed if its screen takeover takes longer than three seconds.
+DVM and level requests continue with the applied settings. The stopped capture keeps the look of the mode it was taken
+in while you zoom: a Peak capture below the full sample rate stays drawn as minimum/maximum pairs after a switch to
+Normal, an Average capture as point samples, except a record read through the compression (a deep record in
+Average), where the mode now decides. A STOP that the acquisition thread cannot confirm shows a notice. A completed
+SINGLE stays unarmed if its screen takeover takes longer than three seconds.

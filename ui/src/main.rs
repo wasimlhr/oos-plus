@@ -68,8 +68,8 @@ use oos_remote::{announce, hislip, http, vxi11};
 // the model and the settings table (ADR 0064): their paths in this crate stay `crate::model` and the like
 use oos_model::{decode, logic, math, model, settings, words, zone};
 use oos_system::{
-    base64, bootcard, clock, clockfloor, ethlink, gadget, json, mdns, net, net6, netacl, placement, remote, shutdown,
-    sntp, ssh, sysconf, system, usbtmc,
+    base64, bootcard, clock, clockfloor, ethlink, gadget, json, mdns, net, net6, netacl, placement, remote, report,
+    shutdown, sntp, ssh, sysconf, system, usbtmc,
 };
 
 use gfx::Canvas;
@@ -198,6 +198,9 @@ fn main() {
     let experimental = p.experimental();
     let foreign = p.foreign.clone();
     oos_hal::model::init(p);
+    // the floors of the live compression, read now so that a setting that is not a whole number is named at the
+    // start (ADR 0114), not when a view first compresses
+    let _ = board::policy::compress::floors();
     // another board (docs/porting.md): no hardware source, the demo signal instead
     let args: Vec<String> = match &foreign {
         Some(_) => args.iter().filter(|a| !matches!(a.as_str(), "--hw" | "--fpga-live" | "--afe")).cloned().collect(),
@@ -533,12 +536,18 @@ fn hdmi_gpu_frame(
     }
 }
 
-/// The GPU helper with the panel's scan-out buffers as targets 0 to 2 (the monitor's follow them, up to the helper's 8).
+/// The GPU helper started; it answers later (`Device::gpu_follow`).
 #[cfg(target_os = "linux")]
-fn start_gpu(disp: &drm::Display) -> Result<gpu::Gpu, String> {
+fn start_gpu() -> Result<gpu::Starting, String> {
     placement::pin_to_big_cores();
     placement::place(placement::Role::Ui);
-    let mut g = gpu::Gpu::start(gpu::HELPER)?;
+    gpu::Gpu::spawn(std::process::Command::new(gpu::HELPER), std::time::Instant::now())
+}
+
+/// The started helper with the panel's scan-out buffers as targets 0 to 2 (the monitor's follow them, up to the
+/// helper's 8).
+#[cfg(target_os = "linux")]
+fn gpu_targets(mut g: gpu::Gpu, disp: &drm::Display) -> Result<gpu::Gpu, String> {
     for i in 0..disp.buffers() {
         let (fd, pitch) = disp.export(i).map_err(|e| format!("export: {}", e))?;
         g.target_dmabuf(i, disp.width, disp.height, pitch, fd)?;
@@ -588,6 +597,9 @@ fn run_script(ui: &mut Ui, path: &str, mut gpu: Option<gpu::Gpu>) {
         }
         if let Some(p) = ui.asks.shot.take() {
             save_shot(ui, cv, p, shot_n);
+        }
+        if let Some(p) = ui.asks.report.take() {
+            save_report(ui, cv, &p);
         }
     }
     // an interpreter of the script's own, which no client reaches: it serves the Storage rows and the SCPI recorder
@@ -696,6 +708,22 @@ fn save_shot(ui: &mut Ui, cv: &Canvas, p: String, n: &mut u32) {
         }
         Ok(()) => ui.toast(&format!("Saved {}", path)),
         Err(e) => ui.toast(&format!("Screenshot failed: {}", e)),
+    }
+}
+
+/// The problem report of the picture just made (ADR 0120, docs/report.md): for Report a problem (an empty `path`) to
+/// its page, else, as the control FIFO's `report <path>` asks, the tar into `path`, its size and checksum into the log.
+fn save_report(ui: &mut Ui, cv: &Canvas, path: &str) {
+    let r = cmd::report::gather(ui, Some(store::png_of(cv)), std::path::Path::new("/"));
+    if path.is_empty() {
+        return ui.report_made(r);
+    }
+    let p = std::path::Path::new(path);
+    let stem = p.file_stem().map_or("oos-report".into(), |s| s.to_string_lossy().into_owned());
+    let b = r.bundle(&stem);
+    match store::write_durable(p, &b.bytes) {
+        Ok(()) => eprintln!("oos-ui: report {}: {} bytes, sha256 {}", path, b.bytes.len(), b.sha256),
+        Err(e) => eprintln!("oos-ui: report {} not saved: {}", path, e),
     }
 }
 
@@ -899,9 +927,24 @@ fn memory_check(
     action
 }
 
-/// The frame in the GPU's work: its ticket, the panel buffer it fills, and the monitor's frame with its buffer.
+/// The GPU's work in flight. Only the panel ticket owns a screenshot demand group.
 #[cfg(target_os = "linux")]
-type GpuPending = (gpu::Ticket, usize, Option<(gpu::Ticket, usize)>);
+struct GpuPending {
+    panel: gpu::Ticket,
+    buffer: usize,
+    monitor: Option<(gpu::Ticket, usize)>,
+    capture: Option<shots::panel::Capture>,
+    /// what its picture shows, for the canvas it is read back into (`Reports::canvas`)
+    shown: ui::report::Shown,
+}
+
+#[cfg(target_os = "linux")]
+fn device_panel_read_back(live: &shots::Live, cv: &Canvas, capture: Option<shots::panel::Capture>) {
+    if let Some(capture) = capture {
+        capture.complete(cv);
+    }
+    live.picture_read_back(cv);
+}
 
 /// The frame loop of oos-ui on the scope: the screen, the panel and the monitor, the inputs, the network services and
 /// the GPU, with the clocks of what it does now and then. The fields are in the reverse order of their making, so
@@ -922,6 +965,8 @@ struct Device {
     gpu_failed: bool,
     gpu_want: bool,
     gpu: Option<gpu::Gpu>,
+    /// the helper between its start and its answer: the CPU draws meanwhile
+    gpu_starting: Option<gpu::Starting>,
     frame_n: u64,
     hdmi_t: Option<std::time::Instant>,
     hdmi_cv: Option<Canvas>,
@@ -1024,6 +1069,7 @@ impl Device {
         // System > Graphics = GPU: the helper, the layers of the panel and of the monitor's own layout, the monitor's
         // settings line; `gpu_failed`: the GPU did not start or failed, the CPU draws until the setting changes
         let gpu: Option<gpu::Gpu> = None;
+        let gpu_starting: Option<gpu::Starting> = None;
         let (gpu_want, gpu_failed) = (false, false);
         // the GPU's start is told on screen only when the setting was changed, not at every power-on (GPU is the
         // default)
@@ -1062,6 +1108,7 @@ impl Device {
             gpu_failed,
             gpu_want,
             gpu,
+            gpu_starting,
             frame_n,
             hdmi_t,
             hdmi_cv,
@@ -1166,16 +1213,17 @@ impl Device {
     /// 2026-11-26).
     fn show_finished_frame(&mut self) {
         let Some(g) = self.gpu.as_mut().filter(|g| self.gpu_pending.is_some() && g.answered()) else { return };
-        let Some((tp, bp, th)) = self.gpu_pending.take() else { return };
+        let Some(GpuPending { panel, buffer, monitor, capture, shown }) = self.gpu_pending.take() else { return };
         let mut mark = stages::Mark::now();
-        let back = tp.reads();
+        let back = panel.reads();
         let r = (|| -> Result<(), String> {
-            g.collect(tp, Some(&mut self.cv))?;
+            g.collect(panel, Some(&mut self.cv))?;
             if back {
-                self.live.picture_read_back(&self.cv);
+                self.ui.reports.canvas = shown;
+                device_panel_read_back(&self.live, &self.cv, capture);
             }
-            self.disp.flip(bp);
-            if let Some((t2, b2)) = th {
+            self.disp.flip(buffer);
+            if let Some((t2, b2)) = monitor {
                 g.collect(t2, None)?;
                 if let Some(h) = self.hdmi.as_mut() {
                     h.flip_scaled(b2);
@@ -1185,7 +1233,8 @@ impl Device {
         })();
         mark.lap(stages::Stage::Show);
         if let Err(e) = r {
-            (self.gpu, self.gpu_failed, self.hdmi_gpu, self.gpu_pending) = (None, true, None, None);
+            self.cancel_panel_captures();
+            (self.gpu, self.gpu_failed, self.hdmi_gpu) = (None, true, None);
             eprintln!("oos-ui: GPU frame: {}", e);
             self.ui.toast("GPU failed: drawing on the CPU");
         }
@@ -1363,7 +1412,7 @@ impl Device {
         self.scpi.poll(&mut self.ui, &self.cv);
         self.vxi.poll_async(&mut |program| self.scpi.poll_program(&mut self.ui, &self.cv, program));
         self.hislip.poll_async(&mut |program| self.scpi.poll_program(&mut self.ui, &self.cv, program));
-        for c in self.web.poll(&mut site::Ctx::new(&mut self.ui, &self.cv, &mut self.scpi).with_live(&self.live)) {
+        for c in self.web.poll(&mut site::Ctx::new(&mut self.ui, &self.cv, &mut self.scpi).with_panel(&self.live)) {
             if let cmd::Out::Shot(p) = cmd::run(&mut self.ui, &c) {
                 self.ui.asks.shot = Some(p);
             }
@@ -1407,6 +1456,7 @@ impl Device {
         let t2 = Instant::now();
         if !drawn {
             self.disp.present(&self.cv);
+            self.live.panel.presented(&self.cv, self.disp.holding());
         }
         self.frame_n += 1;
         self.hdmi_picture(hdmi_frame, hdmi_done);
@@ -1421,35 +1471,62 @@ impl Device {
         self.chores();
     }
 
+    /// Release both the submitted and waiting readers before tearing down the renderer.
+    fn cancel_panel_captures(&mut self) {
+        self.gpu_pending = None;
+        self.live.panel.cancel_queued();
+    }
+
     /// System > Graphics: the helper follows the setting.
     fn gpu_follow(&mut self) {
         if self.ui.sys.gpu != self.gpu_want {
             self.gpu_changed = self.frame_n > 0;
             (self.gpu_want, self.gpu_failed) = (self.ui.sys.gpu, false);
-            if self.gpu.take().is_some() {
+            self.cancel_panel_captures();
+            // a helper still starting is killed and reaped as a running one
+            if self.gpu.take().is_some() | self.gpu_starting.take().is_some() {
                 eprintln!("oos-ui: GPU off");
-            }
-            (self.hdmi_gpu, self.gpu_pending) = (None, None);
-        }
-        if self.gpu_want && self.gpu.is_none() && !self.gpu_failed {
-            match start_gpu(&self.disp) {
-                Ok(g) => {
-                    eprintln!("oos-ui: GPU on");
-                    if self.gpu_changed {
-                        self.ui.toast("Graphics: GPU");
-                    }
-                    self.gpu = Some(g);
-                }
-                Err(e) => {
-                    self.gpu_failed = true;
-                    eprintln!("oos-ui: GPU: {}", e);
-                    if self.gpu_changed {
-                        self.ui.toast(&format!("No GPU ({}): drawing on the CPU", e));
-                    }
-                }
             }
             self.hdmi_gpu = None;
         }
+        if !self.gpu_want || self.gpu.is_some() || self.gpu_failed {
+            return;
+        }
+        // the helper opens Mesa and the GPU before it answers: the CPU draws until then. Its socket is not in the
+        // wait of `inputs`: the answer would end every wait at once and the loop would spin until the next frame, so
+        // it is taken here, once a frame, and the take-over comes at most one frame after it
+        let started = match self.gpu_starting.take() {
+            Some(s) => s.poll(std::time::Instant::now()),
+            None => match start_gpu() {
+                Ok(s) => gpu::Started::Waiting(s),
+                Err(e) => gpu::Started::Failed(e),
+            },
+        };
+        let r = match started {
+            gpu::Started::Waiting(s) => {
+                self.gpu_starting = Some(s);
+                return;
+            }
+            gpu::Started::Ready(g) => gpu_targets(g, &self.disp),
+            gpu::Started::Failed(e) => Err(e),
+        };
+        match r {
+            Ok(g) => {
+                eprintln!("oos-ui: GPU on");
+                if self.gpu_changed {
+                    self.ui.toast("Graphics: GPU");
+                }
+                self.gpu = Some(g);
+            }
+            Err(e) => {
+                self.gpu_failed = true;
+                eprintln!("oos-ui: GPU: {}", e);
+                if self.gpu_changed {
+                    self.ui.toast(&format!("No GPU ({}): drawing on the CPU", e));
+                }
+            }
+        }
+        self.hdmi_gpu = None;
     }
 
     /// The frame on the GPU when it runs: (drawn, the monitor's picture done); a failure hands the drawing back to
@@ -1461,8 +1538,8 @@ impl Device {
         if let Some(g) = self.gpu.as_mut() {
             let r: Result<(), String> = (|| {
                 // the picture comes back only for someone who wants it: the web page, a screenshot, and twice a
-                // second for SCPI and the rest
-                let shot = self.ui.asks.shot.is_some();
+                // second for SCPI and the rest; a screenshot and a report get the frame of their step
+                let shot = self.ui.asks.picture_now();
                 // and every frame for a monitor that gets the panel's picture from the CPU (its buffers could not be
                 // given to the GPU), else it would show a picture up to half a second old
                 let hdmi_cpu = self.hdmi.is_some() && self.hdmi_gpu == Some(false);
@@ -1471,17 +1548,20 @@ impl Device {
                 let tl = Instant::now();
                 self.gl.draw(&mut self.ui, self.cv.w, self.cv.h, Pic::Panel);
                 let layers = tl.elapsed().as_secs_f32() * 1e3;
+                // what this frame shows, for the canvas once its picture is read back (`/report.tar`)
+                let shown_now = self.ui.shown();
                 // 2. the last frame: shown once it is done (its picture into `cv` when it was asked for)
                 let mut wait = 0.0;
-                if let Some((tp, bp, th)) = self.gpu_pending.take() {
-                    let back = tp.reads();
-                    g.collect(tp, Some(&mut self.cv))?;
+                if let Some(GpuPending { panel, buffer, monitor, capture, shown }) = self.gpu_pending.take() {
+                    let back = panel.reads();
+                    g.collect(panel, Some(&mut self.cv))?;
                     if back {
-                        self.live.picture_read_back(&self.cv);
+                        self.ui.reports.canvas = shown;
+                        device_panel_read_back(&self.live, &self.cv, capture);
                     }
                     wait += g.times.wait;
-                    self.disp.flip(bp);
-                    if let Some((t2, b2)) = th {
+                    self.disp.flip(buffer);
+                    if let Some((t2, b2)) = monitor {
                         let size = self.hdmi.as_ref().map(|h| (h.width, h.height));
                         collect_monitor(g, t2, &mut self.hdmi_cap, size, &self.live)?;
                         if let Some(h) = self.hdmi.as_mut() {
@@ -1502,7 +1582,9 @@ impl Device {
                     return Ok(());
                 };
                 let full = gfx::Rect::new(0, 0, self.cv.w, self.cv.h);
-                let tp = g.submit(b, None, &[self.gl.quad(&self.ui, full, full, false, false)], read)?;
+                let capture = self.live.panel.take();
+                let tp =
+                    g.submit(b, None, &[self.gl.quad(&self.ui, full, full, false, false)], read || capture.is_some())?;
                 let copy = g.times.copy;
                 // the monitor's picture comes back too while `GET /monitor.png` waits for one
                 let monitor_read = self.live.monitor_wanted();
@@ -1526,7 +1608,8 @@ impl Device {
                 hdmi_done = th.is_some() || (self.hdmi_gpu == Some(true) && hdmi_frame);
                 if shot {
                     g.collect(tp, Some(&mut self.cv))?;
-                    self.live.picture_read_back(&self.cv);
+                    self.ui.reports.canvas = shown_now;
+                    device_panel_read_back(&self.live, &self.cv, capture);
                     self.disp.flip(b);
                     if let Some((t2, b2)) = th {
                         let size = self.hdmi.as_ref().map(|h| (h.width, h.height));
@@ -1536,7 +1619,8 @@ impl Device {
                         }
                     }
                 } else {
-                    self.gpu_pending = Some((tp, b, th));
+                    self.gpu_pending =
+                        Some(GpuPending { panel: tp, buffer: b, monitor: th, capture, shown: shown_now });
                 }
                 let t = g.times;
                 self.ui.times.gpu = Some([layers, copy, wait, t.upload, t.draw, t.read]);
@@ -1547,8 +1631,8 @@ impl Device {
             match r {
                 Ok(()) => drawn = true,
                 Err(e) => {
-                    (self.gpu, self.gpu_failed, self.hdmi_gpu, self.gpu_pending, hdmi_done) =
-                        (None, true, None, None, false);
+                    self.cancel_panel_captures();
+                    (self.gpu, self.gpu_failed, self.hdmi_gpu, hdmi_done) = (None, true, None, false);
                     eprintln!("oos-ui: GPU frame: {}", e);
                     self.ui.toast("GPU failed: drawing on the CPU");
                 }
@@ -1643,6 +1727,9 @@ impl Device {
         if let Some(p) = self.ui.asks.shot.take_if(|_| !self.disp.holding()) {
             save_shot(&mut self.ui, &self.cv, p, &mut self.shot_n);
         }
+        if let Some(p) = self.ui.asks.report.take_if(|_| !self.disp.holding()) {
+            save_report(&mut self.ui, &self.cv, &p);
+        }
         for c in self.ui.asks.panel.drain(..) {
             self.inp.send(&board::board().panel_cmd(c));
         }
@@ -1698,8 +1785,23 @@ impl Device {
     /// "Closing oos-ui"): the setup flushed, goodbyes on the network, LEDs off, every worker asked to stop and waited
     /// for, then the monitor closed and the panel restored, once the GPU helper that draws into them is gone.
     fn close(self) {
-        let Device { mut startup_store, mut mdns, mut inp, gpu, hdmi, disp, ui, live, web, scpi, vxi, hislip, .. } =
-            self;
+        let Device {
+            mut startup_store,
+            mut mdns,
+            mut inp,
+            gpu,
+            gpu_pending,
+            gpu_starting,
+            hdmi,
+            disp,
+            ui,
+            live,
+            web,
+            scpi,
+            vxi,
+            hislip,
+            ..
+        } = self;
         let text = store::setup_text(ui.setup_model());
         shutdown::close(
             &shutdown::DEVICE,
@@ -1713,9 +1815,10 @@ impl Device {
                 clockfloor::running(false);
                 // the screen's job workers and services see their channels closed, the live picture's encoder its
                 // end; a worker owns what it works on, so nothing it uses is freed here
-                drop((ui, live, web, scpi, vxi, hislip));
+                drop((ui, live, gpu_pending, web, scpi, vxi, hislip));
                 pending.extend(shutdown::workers());
                 pending.extend(gpu.map(gpu::Gpu::stopping));
+                pending.extend(gpu_starting.map(gpu::Starting::stopping));
                 pending
             },
             disp,

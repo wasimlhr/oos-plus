@@ -244,6 +244,7 @@ mod picture;
 mod reference_decode;
 mod reference_search;
 mod remote;
+pub mod report;
 #[cfg(test)]
 mod session_tests;
 mod setting_items;
@@ -664,6 +665,8 @@ pub enum MenuId {
     Decoders(usize),
     /// which network services run (ui/remote.rs)
     Remote,
+    /// Report a problem: what the report holds, and where it is saved (ui/report.rs)
+    Report,
     /// the SSH server: password, host key, trusted keys (ui/ssh.rs)
     Ssh,
     /// mice and keyboards through a Bluetooth stick (ui/bt.rs)
@@ -1176,6 +1179,8 @@ pub struct Ui {
     /// NTP worker and schedule (ui/time.rs)
     ntp: time::NtpUi,
     ssh: ssh::SshUi,
+    /// the page Report a problem and its report (report.rs)
+    report: report::ReportUi,
     /// System > Network > Remote services > Allowed (ui/remote.rs)
     remote: remote::RemoteUi,
     /// the system clock was set in this boot (NTP or by hand): file names carry the date
@@ -1214,6 +1219,8 @@ pub struct Ui {
     /// no setting or owns the settings it changes, each with the model from before it acted. The interpreter takes
     /// them at its next poll. Filled only while the recorder is on.
     pub scpi_rec_actions: Vec<(String, Box<Model>)>,
+    /// the problem report: what the picture in the main loop's canvas shows, the report gathered last (report.rs)
+    pub reports: report::Reports,
     /// the power key's dialog and what it asked the main loop for (input.rs)
     pub power: input::Power,
     /// closing the card: the drain of the storage owners before Power off or Restart (drain.rs)
@@ -1694,6 +1701,8 @@ mod average_native_tests;
 mod menu_tests;
 #[cfg(test)]
 mod newest_counted_once_tests;
+#[cfg(test)]
+mod stop_mode_tests;
 #[cfg(test)]
 mod stop_tests;
 #[cfg(test)]

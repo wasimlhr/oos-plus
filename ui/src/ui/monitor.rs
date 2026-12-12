@@ -80,7 +80,9 @@ impl Ui {
     /// The monitor view's analyser page or second pane: worked out beside the panel's, into its own results (the same
     /// page can have another source or other settings there).
     pub(super) fn monitor_analyzer_update(&mut self) {
-        self.with_monitor_view(|u| u.analyzer_update());
+        // oos-plus: also for the panel's own view and pane, since the monitor draws its own results (`swap_monitor`);
+        // only the panel's update ends its spectrum rows
+        self.with_monitor_view(|u| u.analyzer_update_view(analysis::AnalyzerView::Monitor));
     }
 
     // ------------------------------------------------------------------------------------------------ the menu item

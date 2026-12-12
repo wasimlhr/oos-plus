@@ -261,13 +261,14 @@ type Poll = fn(&mut Ui);
 /// What the frame loop takes on each frame from the services and the hardware probes, after the clock has moved, in
 /// this order (the order of the calls the list replaced). A new `*_poll` goes here, or into `POLLED_ELSEWHERE` with
 /// the place it is called from; `every_poll_is_in_polls` names one that is in neither.
-const POLLS: [(&str, Poll); 18] = [
+const POLLS: [(&str, Poll); 19] = [
     ("update_poll", Ui::update_poll),
     ("close_poll", Ui::close_poll),
     ("wlan_poll", Ui::wlan_poll),
     ("ntp_poll", Ui::ntp_poll),
     ("ssh_poll", Ui::ssh_poll),
     ("ext_poll", Ui::ext_poll),
+    ("report_poll", Ui::report_poll),
     ("allow_poll", Ui::allow_poll),
     ("usb_poll", Ui::usb_poll),
     ("bt_poll", Ui::bt_poll),
@@ -319,6 +320,9 @@ struct StepTake {
     renew: Renew,
     deep_raw: bool,
     raw_rec: Option<Record>,
+    /// a live-compression pair frame was shown before this step or came in it: the compression runs, and a raw frame
+    /// is its batch's raw read (compress.rs)
+    live_pairs: bool,
     /// the deposit workers held a batch they had not handed on when the step looked (`Pipe::busy`, before the merge)
     late: bool,
     /// records the screen took for its readers only, not in `got`: the deposit workers draw them with their batch and
@@ -580,6 +584,16 @@ impl Ui {
             self.stop.final_req += 1;
             // a STOP still waiting for its whole record is over: a `*OPC?` waiting for it is cancelled
             self.stop.whole_until = None;
+            // Starting acquisition leaves playback, even if segmented recording was switched off. A record shown from
+            // it keeps no raw frame: STOP before a record of this run has nothing of its own to read again.
+            if self.history.pos.is_some() || self.seg.pos.is_some() {
+                if let Some(shown) = self.last[0].as_mut() {
+                    shown.raw = None;
+                }
+            }
+            self.history.pos = None;
+            (self.seg.pos, self.seg.view) = (None, None);
+            self.seg.times.clear();
         }
         // segments switched on or set to another count while running start a new set too: the count of an earlier
         // set would end this one at its first record
@@ -716,6 +730,10 @@ impl Ui {
             renew,
             deep_raw: crate::deepmeas::want(&self.m).is_some(),
             raw_rec: None,
+            live_pairs: self.last[0]
+                .as_ref()
+                .and_then(|r| r.raw.as_ref())
+                .is_some_and(|r| crate::compress::live(&r.frame)),
             late: false,
             latency: None,
             target: None,
@@ -787,6 +805,11 @@ impl Ui {
         let average = self.m.acq == AcqMode::Average;
         if let Some(f) = frames.iter().rev().find(|f| !average && take.deep_raw && crate::deepmeas::deep_raw_frame(f)) {
             take.raw_rec = Some(crate::wave::hw_record(&self.m, f.clone()));
+        }
+        // the live compression's raw read with a newer frame behind it: the record to measure (`step_measure`)
+        take.live_pairs |= frames.iter().any(crate::compress::live);
+        if let Some(f) = frames.iter().rev().find(|f| !average && take.live_pairs && crate::compress::live_raw(f)) {
+            take.raw_rec = take.raw_rec.take().or_else(|| Some(crate::wave::hw_record(&self.m, f.clone())));
         }
         let frames = Self::own_frames(take, frames);
         if average {
@@ -1057,10 +1080,10 @@ impl Ui {
         // whole, so a step whose batch is a little late kept the last picture (unit 2026-12-08: up to 15 % late steps
         // once every view drew the newest inside its batch). The merge that brings the batch replaces the stand-in
         // (`Pipe::merge` swaps its maps in): the record is drawn into the picture of that step once, and counted by
-        // the batch only (`StepTake::stood_in`). Not with several maps (`STAND_IN_MAPS`): there it cost more records
-        // than the late steps it saved were worth, and the step keeps the last picture until the merge.
+        // the batch only (`StepTake::stood_in`). Not with several maps (`STAND_IN_MAPS`: it cost more records than the
+        // late steps it saved), nor under the lock (`Pipe::locked`, #998: one record among a step's is the flicker).
         let maps = self.m.ch.iter().filter(|c| c.on).count() * if self.m.zoom { 2 } else { 1 };
-        let minimum = PERSIST[self.m.persist].1 == 0.0;
+        let minimum = PERSIST[self.m.persist].1 == 0.0 && !crate::drawpipe::pipe().is_some_and(|p| p.locked());
         let stand_in = tapped && take.stands_in(minimum, self.fast_ok() && self.m.acq != AcqMode::Average, maps);
         // the picture of this step is every frame of it (the fast path's and this record), cleared or aged once
         // before the first of them. Not for a record the workers draw: the merge that brings it renews the picture
@@ -1297,17 +1320,10 @@ impl Ui {
                 // statistics clear is shown but not counted (`Ui::statistics_epoch`)
                 self.meas_bg.want = true;
                 self.meas_bg.want_epoch = self.statistics_epoch();
-                // raw deep reads: this raw record is the one to measure, even when pair records (held) follow
-                // before the worker is free; measuring the newest then measured a pair record (Mean NaN live)
-                // (only a raw deep record: a clone of every record cost the screen rate, 26 instead of 27 frames a
-                // second with GPU and HDMI Layout, unit 2026-11-15)
-                let raw_deep = self.last[0]
-                    .as_ref()
-                    .and_then(|r| r.raw.as_ref())
-                    .is_some_and(|r| crate::deepmeas::deep_raw_frame(&r.frame));
-                if raw_deep && crate::deepmeas::want(&self.m).is_some() {
-                    self.meas_bg.pending = self.last[0].clone().map(|r| (r, self.statistics_epoch()));
-                }
+                // Keep a raw record that held pairs can replace before the worker is free.
+                self.meas_bg.pending = self
+                    .retain_raw_for_measurement(shown, take.live_pairs)
+                    .then(|| (self.last[0].clone().expect("raw record"), self.statistics_epoch()));
             } else {
                 self.measure_last();
                 let drawn = super::records::drawn_by_workers(self.last[0].as_ref());
@@ -1593,9 +1609,32 @@ impl Ui {
         if let (Some(t), Some(off)) = (f.fixed_ti, self.stop.ti_off) {
             f.fixed_ti = Some(t + off / f.dt);
         }
-        let window = view.0 * HDIV as f64;
-        let rec = crate::wave::to_record(&std::sync::Arc::new(f), &self.m, 3600, window, view.1 - window / 2.0);
-        // A complete native replay becomes the retained acquisition, independent of later views.
+        let (f, window) = (std::sync::Arc::new(f), view.0 * HDIV as f64);
+        let t_first = view.1 - window / 2.0;
+        // the view is of the held acquisition: read as it was taken (`Taken::of` the record of the STOP, as the views
+        // of a whole record, `captured_record_view`), not by the mode now. A Peak capture keeps its pairs after a
+        // switch to Normal in STOP, a Normal one gets none in Peak, an Average one keeps its point samples; an envelope
+        // read keeps its pairs (`avg_points`). An acquisition at the full rate (`Frame::full_rate` of the record of the
+        // STOP, not the channel set now) holds plain samples, also where its envelope record counted as Peak
+        // (`frame_peak`). An envelope record of the STOP does not say whether it was taken in Average: there the mode
+        // now decides the points, as before. Roll and scan do not come here (`ok`)
+        let found = crate::wave::trigger_point(&f, &self.m, 3600, window, t_first);
+        let now = crate::wave::Taken::now(&f, &self.m, found.is_some());
+        let taken = match self.stop.raw.as_ref().or(self.last[0].as_ref()) {
+            Some(c) => crate::wave::Taken {
+                peak: c.peak && c.raw.as_ref().is_none_or(|r| !r.frame.full_rate),
+                points: if !c.peak && c.raw.as_ref().is_some_and(|r| r.frame.envelope) {
+                    now.points
+                } else {
+                    c.point_sampled && !f.envelope && !f.hw_avg
+                },
+                ..now
+            },
+            None => now,
+        };
+        let ti = found.unwrap_or(f.pre as f64);
+        let rec = crate::wave::resample_record(&f, &self.m, 3600, window, t_first, ti, taken);
+        // oos-plus: a complete native replay becomes the retained acquisition, independent of later views
         if raw_whole(&rec) {
             self.stop.raw = Some(rec.clone());
         }
@@ -2060,6 +2099,7 @@ mod rate_tests {
                 renew: Renew::Keep,
                 deep_raw: false,
                 raw_rec: None,
+                live_pairs: false,
                 late: false,
                 latency: None,
                 target: None,
@@ -2083,6 +2123,7 @@ mod rate_tests {
             renew: Renew::Keep,
             deep_raw: false,
             raw_rec: None,
+            live_pairs: false,
             late,
             latency: None,
             target: None,
@@ -2120,6 +2161,7 @@ mod rate_tests {
             renew,
             deep_raw: false,
             raw_rec: None,
+            live_pairs: false,
             late,
             latency: None,
             target: None,
@@ -2157,6 +2199,7 @@ mod rate_tests {
             renew: Renew::Keep,
             deep_raw: false,
             raw_rec: None,
+            live_pairs: false,
             late: false,
             latency: None,
             target: None,

@@ -471,6 +471,14 @@ pub(super) enum Item {
     BtFound,
     BtPairedPick,
     BtForgetPick,
+    /// Report a problem in the start menu, and its page (ui/report.rs, ADR 0120)
+    ReportAct,
+    RepContents,
+    RepShow,
+    RepStick,
+    RepKeep,
+    RepTakenOut,
+    RepSendTo,
     /// System > Network > Remote services > SSH settings (ui/ssh.rs); `SshRemoveKey` is its picker
     SshState,
     SshPassword,
@@ -678,7 +686,7 @@ const NO_PART: Part =
 
 /// The parts of the menus, asked by `kind`, `label`, `value`, `adjust`, `activate`, `options` and `ctl` before the
 /// items `ui.rs` keeps itself. `remote` answers for `ssh` too, except the actions.
-pub(super) const PARTS: [Part; 30] = [
+pub(super) const PARTS: [Part; 31] = [
     // oos-plus parts: Studio's rows about its arrangement, the Add rail of Studio, the per-row measurement sheet,
     // the external generator
     Part {
@@ -890,6 +898,14 @@ pub(super) const PARTS: [Part; 30] = [
     },
     Part { activate: Some(Ui::ssh_activate), ..NO_PART },
     Part {
+        kind: Some(Ui::report_kind),
+        label: Some(Ui::report_label),
+        value: Some(Ui::report_value),
+        activate: Some(Ui::report_activate),
+        text: Some(Ui::report_text),
+        ..NO_PART
+    },
+    Part {
         kind: Some(Ui::bt_kind),
         label: Some(Ui::bt_label),
         value: Some(Ui::bt_value),
@@ -955,6 +971,7 @@ mod part_tests {
             Features,
             Decoders(0),
             Remote,
+            Report,
             Ssh,
             Bluetooth,
             Time,

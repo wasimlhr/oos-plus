@@ -73,6 +73,7 @@ NOT_ASKED = {
     ":MMEMory:DATA?": "it reads a file by its path from the computer that runs the script",
     ":ITEM?": "the pattern of the item queries of the analysers, each asked under its own name (:EYE:ITEM?, ...)",
     ":<page>:ITEM?": "the pattern of the item queries of the analysers, each asked under its own name (:EYE:ITEM?, ...)",
+    ":SYSTem:REPort?": "its answer holds the hour, the uptime and times measured on the computer",
 }
 
 # The expressions scpi.rs passes to kw() that hold a node of the header. Not counted: `a`, `arg`, `s`, `item`, `first`,
