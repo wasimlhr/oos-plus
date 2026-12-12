@@ -398,7 +398,8 @@ class Workflow(unittest.TestCase):
         self.assertIn(f'echo "{release_py.STILL_TO_ADD}"', self.job, "the line release.py publish looks for")
 
     def test_the_kernel_source_comes_from_the_latest_release(self):
-        step = re.search(r"run: (gh release download[^\n]*)", self.text).group(1)
+        # oos-plus: the step is a script (the fork's release, else upstream's latest): its download line
+        step = re.search(r"^\s*(?:run: )?(gh release download[^\n]*)", self.text, re.M).group(1)
         self.assertNotIn("v0.", step)
         self.assertEqual(step.split()[3], "--repo", "no tag: GitHub's latest release, never a prerelease")
 
