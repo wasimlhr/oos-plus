@@ -688,7 +688,6 @@ impl<U: Send + 'static> Http<U> {
         let (status, ctype, body): (&str, &str, Vec<u8>) = match route {
             _ if foreign(&text, route, post) => refused(),
             "/update" | "/mcp" if (post || route == "/mcp") && !peer_ok() => refused(),
-            // the MCP routes, the saved files and the problem report (what the unit runs and how it is set)
             _ if net_allow_only(route) && !peer_ok() => refused(),
             // a route asked with a method it does not take: 405 with the ones it takes (#205)
             _ if allow.is_some_and(|a| !a.split(", ").any(|m| m == method)) => {
