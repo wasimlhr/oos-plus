@@ -194,17 +194,13 @@ impl Ui {
     }
 
     /// While a large record of channel `c` is measured in the background with the settings of the last one: the value
-    /// of that one (`measure_channel_sources` keeps it), so a deep record measured raw once a second does not show "not
-    /// available" for the time the worker takes (unit 2026-11-15). NaN when nothing is computing or the settings
-    /// changed (`computing_like_last`).
+    /// of that one, so a deep record measured raw once a second does not show "not available" for the time the worker
+    /// takes (unit 2026-11-15). NaN when nothing is computing or the settings changed (`computing_like_last`).
     fn meas_while_computing(&self, c: usize, k: Meas) -> f64 {
         if !self.m.ch[c].on || !self.computing_like_last(c) || matches!(k, Meas::TVmax | Meas::TVmin) {
             return f64::NAN;
         }
-        if self.meas_bg.env[c] && crate::framestats::needs_samples(k) {
-            return f64::NAN;
-        }
-        self.meas_of(&self.measured.ch[c], k)
+        self.last_finished_reading(c, k)
     }
 
     /// The last finished measurement of a channel stands in for the one being made (`computing_like_last`): a value
@@ -268,7 +264,10 @@ impl Ui {
                     // before the first raw record Max, Min and Pk-pk still come from the pairs; what the pairs do not
                     // keep (`framestats::pairs_keep`) never does (oos-plus): neither from the pairs shown nor as a held
                     // value the pairs gave (`meas_bg.env`: measured on pairs before the hold began, a Frequency row
-                    // added to a Pk-pk row of a deep record; review of dekajoule/oos#1089)
+                    // added to a Pk-pk row of a deep record; review of dekajoule/oos#1089). Not yet the analysis of the
+                    // set levels and gate: `ana_get` reads `measured.ch`, which `measure_rec` fills over the screen's
+                    // samples at 10 and 90 % (`measure_channels`), so Rise at 20 and 80 % of a held deep or compressed
+                    // record still reads the 10-90 % time (`meas_while_computing` covers the running case)
                     let held = self.ana_get(channel, k);
                     if !crate::framestats::pairs_keep(k) {
                         return if self.meas_bg.env[channel] { f64::NAN } else { held };

@@ -105,7 +105,7 @@ print(scope.query('*IDN?'))
 
 | Command | What it does |
 |---|---|
-| `*IDN?` | `OOS,<model>,<serial>,oos-ui <version>`; from the release after the next one the last field also names the build (`oos-ui <version> build <build>`) |
+| `*IDN?` | `OOS,<model>,<serial>,oos-ui <version> build <build>`: the last field names the version and the image's build (`oos-ui 0.2.5 build 20261201-100152`), so two builds of one release can be told apart. A script that reads the version takes the second word of that field. On a computer, without an image, the field is `oos-ui <version>` |
 | `*RST` | the default settings (as the Default key), and the waveform transfer from the start: CH1, NORMal, BYTE, the whole record |
 | `*CLS` | clears the error queue, the event register and pending `*OPC` registrations |
 | `*OPC?` / `*OPC` / `*ESR?` | see [Synchronisation](#synchronisation-opc-esr) |
@@ -287,7 +287,7 @@ Without SCPI: `http://<scope>:8080/screen.png` (or `.bmp`) gives the same pictur
 
 | Command | What it does |
 |---|---|
-| `:MEASure:ITEM? <item>[,<source>]` | one value; without a source the one selected in Measure. Right after a setting change in RUN it waits for a capture of the new settings, and for a deep record's value still being computed, up to 3 s (`9.9E37` if none by then): set your client's timeout above 3 s, and ask no other query before it in its line (a setting before it is fine) |
+| `:MEASure:ITEM? <item>[,<source>]` | one value; without a source the one selected in Measure. Right after a setting change in RUN, or a `:RUN` from STOP, it waits for a capture of the new settings or run, and for a deep record's value still being computed, up to 3 s (`9.9E37` if none by then): set your client's timeout above 3 s, and ask no other query before it in its line (a setting before it is fine) |
 | `:MEASure:ITEM? <pair>,<A>,<B>` | a value between two sources (delay, phase, skew, setup/hold) |
 | `:MEASure:ITEM <item>[,<A>[,<B>]]` | adds the measurement to the strip on screen |
 | `:MEASure:SLOT<n> <item>[,<A>[,<B>]]` | puts a measurement in the numbered slot MEAS<n> (1 to 99): it is a row of the table on screen with the badge M<n>. OOS |
@@ -444,6 +444,7 @@ A reference can be a trigger, measurement, cursor, Math or decoder source like a
 | `:SYSTem:ERRor?` | the next error, see [Errors](#errors) |
 | `:SYSTem:OPTion:INSTalled?`, `*OPT?` | the options of this scope: `LA`, `AFG`, `EXT` (comma separated), `0` for none |
 | `:SYSTem:STATe?` | diagnostic state of the application (also whether the GPU draws, and with `acq stop` whether the hardware confirmed a STOP) |
+| `:SYSTem:REPort?` | the problem report as JSON (no serial numbers, addresses or keys; without the screenshot), in a block: see [the report's format](https://github.com/dekajoule/oos/blob/main/docs/report.md) |
 | `:SYSTem:PIPeline:STAGes?` | how long the screen's step, its picture and putting it on the panel take, and on the acquisition side reading a batch and taking it in, in wall time and in CPU time: median and 99th percentile; then how many batches were read with how many frames and bytes, for reads per second and bytes per second (experimental) |
 | `:SYSTem:PIPeline:COUNt?` | frames acquired, drawn and left out, and why each left-out frame was left out, then the frames still on their way to the picture and the acquisitions lost to a failed read, whose number of frames is unknown (experimental); roll and scan pictures and hardware segments count as acquired, a frame STOP reads again counts neither as acquired nor as drawn |
 | `:SYSTem:PIPeline:PICTures?` | how many of the screen's steps showed a new picture, kept the last one because a batch was still being drawn, kept it because nothing new came, showed no waveform, or were steps of a recording session; and the time from handing a batch to the drawing workers until it is merged into the picture (not its acquisition, rendering or putting it on the panel): median and 99th percentile; then how many records the new pictures at minimum persistence held (their number and sums since the start, the smallest, median and largest of the last 256), a field that is always 0, and the number and sums of those pictures that were on time, that is not merged a step or more after the step their batch was meant for (experimental) |

@@ -53,6 +53,10 @@ GUARDS = {
         {"/update", "/mcp"},
         "the 403 of POST /update and /mcp outside net.allow (docs/http.md, Common answers)",
     ),
+    "!peer_ok()": (
+        {"/report.tar"},
+        "the 403 of GET /report.tar outside net.allow (docs/http.md, Common answers)",
+    ),
 }
 # an arm of `_` that answers the files under a directory: its method and the directory
 PREFIX = re.compile(r'(!?post) && route\.starts_with\("(/[^"]*/)"\)')

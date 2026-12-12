@@ -29,7 +29,11 @@
 //!   stat [path]              write fps / frame count / state to /tmp/oos-ui.stat
 //!   replay <file>            runs a file of SCPI commands (scpi/replay.rs); a script goes on when it has ended
 //!   scpi <message>           host scripts only: a message that starts with : or * (no path), its answer printed
+//!   report <path>            a problem report of the next picture, an uncompressed tar (docs/report.md), into
+//!                            /data/oos/reports (oos-plus) or onto the stick (/mnt/usb) only
 //!   quit
+
+pub mod report;
 
 use crate::gfx::Canvas;
 use crate::model::TEXT_SIZES;
@@ -158,6 +162,13 @@ pub fn run(ui: &mut Ui, line: &str) -> Out {
         // `scpi <message>` (oos-plus: a message starts with ':' or '*'), its answer printed
         "scpi" if w.len() > 1 && w[1].starts_with([':', '*']) => {
             return Out::Scpi(None, line.trim_start()[w[0].len()..].trim().to_string())
+        }
+        // only into the card's reports and onto the stick (ADR 0009)
+        "report" if w.len() > 1 && crate::report::path_ok(std::path::Path::new(w[1])) => {
+            ui.asks.report = Some(w[1].to_string())
+        }
+        "report" if w.len() > 1 => {
+            eprintln!("oos-ui: report {}: refused, only below {:?}", w[1], crate::report::WRITE_DIRS)
         }
         "scpi" if w.len() > 2 => {
             // the message as written, with its spaces: everything after the path

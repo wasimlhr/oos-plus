@@ -222,6 +222,7 @@ mod tests {
             la: None,
             fixed_ti: None,
             hw_avg: false,
+            captured: None,
         });
         ui.last[0] = Some(crate::wave::to_record(&frame, &ui.m, 3600, 0.2, -0.1));
         ui

@@ -109,11 +109,8 @@ pub fn mcp(body: &str, cx: &mut Ctx) -> Option<Body> {
             name if read && !reads_only(name, &args) => refuse(READ_ONLY),
             Some("scpi") => scpi_tool(&mut run, &args),
             Some("screenshot") => {
-                let shot = super::snapshot(cv);
-                // a PNG of the screen is far below its pixels' 4 bytes each; base64 makes it 4/3 of that
-                let most = (shot.px.len() * 4).div_ceil(3) * 4 + 1024;
-                return Some(Body::Later { most, make: Box::new(move || {
-                    let png = crate::gfx::png::png_of(&shot);
+                let encode = |shot: &Canvas, id| {
+                    let png = crate::gfx::png::png_of(shot);
                     let result = J::obj(&[(
                         "content",
                         J::Arr(vec![J::obj(&[
@@ -123,7 +120,25 @@ pub fn mcp(body: &str, cx: &mut Ctx) -> Option<Body> {
                         ])]),
                     )]);
                     J::obj(&[("jsonrpc", J::s("2.0")), ("id", id), ("result", result)]).to_string().into_bytes()
-                }) });
+                };
+                // a PNG of the screen is far below its pixels' 4 bytes each; base64 makes it 4/3 of that
+                let most = (cv.px.len() * 4).div_ceil(3) * 4 + 1024;
+                // on a scope the pixels of the next panel frame submitted (`shots::panel`), not the canvas at the call
+                #[cfg(any(target_os = "linux", test))]
+                if let Some(panel) = cx.panel {
+                    let Some(request) = panel.request() else {
+                        return now(err(id, -32000.0, "panel capture busy"));
+                    };
+                    return Some(Body::Later {
+                        most,
+                        make: Box::new(move || match request.wait() {
+                            Some(shot) => encode(&shot, id),
+                            None => err(id, -32000.0, "panel capture unavailable").into_bytes(),
+                        }),
+                    });
+                }
+                let shot = super::snapshot(cv);
+                return Some(Body::Later { most, make: Box::new(move || encode(&shot, id)) });
             }
             Some("scope_state") => {
                 let state = scope_state(&mut run);
@@ -184,7 +199,8 @@ const DECODE_PENDING: &str = "The decoders are still computing: ask again in a m
 const OFF: &str = "MCP is off on this scope (System > Network > Remote services > MCP)";
 const READ_ONLY: &str = "MCP is read only on this scope (System > Network > Remote services > MCP): this tool, or \
     a command that is not a query, is refused";
-const SCREENSHOT: &str = "The current oscilloscope screen as a PNG image.";
+const SCREENSHOT: &str = "PNG of the next eligible submitted panel frame on a scope, or a bounded busy/unavailable \
+    error; on the host, PNG of the canvas at the call.";
 const SCOPE_STATE: &str = "The whole set-up in one answer: every channel (display, scale V/div, offset V, coupling, \
     probe, bandwidth limit), the timebase (s/div, delay s), the acquisition (sample rate, memory depth, mode) and the \
     trigger (type, status STOP|TD|AUTO|WAIT, sweep, source, level, slope, coupling). Ask it after `acquire` to see \

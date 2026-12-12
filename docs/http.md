@@ -142,7 +142,7 @@ answer larger than a connection may hold). Asking again with the scope as it is 
 | Status | Body | When |
 |---|---|---|
 | 403 | `refused` | a request another site made through a browser (`foreign`, below), on every route |
-| 403 | `refused` | `POST /update`, `/mcp`, `/mcp/waveform/<file>`, `/files` and `/files/<file>` from a peer outside `net.allow`, when the head is in (body not read) |
+| 403 | `refused` | `POST /update`, `/mcp`, `/mcp/waveform/<file>`, `/files`, `/files/<file>` and `GET /report.tar` from a peer outside `net.allow`, when the head is in (body not read) |
 | 404 | `not found` | a path that is no route, whatever the method |
 | 405 | `method not allowed` | a route asked with a method it does not take; `Allow` names the ones it takes |
 | 409 | `reply too large for the web remote: use Storage on the scope` | an answer larger than one connection may hold in the reply budget (also when it comes out larger on a sender thread) |
@@ -158,8 +158,8 @@ port differ from `Host`; or when `Sec-Fetch-Site` is `cross-site` or `same-site`
 
 **net.allow** ([network.md](network.md) 6, `ui/system/src/netacl.rs`): without a list this network only, as the
 firewall (link-local and the networks the scope is on); loopback always is. Each request is checked, so a change of
-Allowed counts from the next one. Only `POST /update`, `/mcp` and the saved files (`/files`) look at it; the firewall
-of the scope applies to every port.
+Allowed counts from the next one. Only `POST /update`, `/mcp`, the saved files (`/files`) and `GET /report.tar` look
+at it; the firewall of the scope applies to every port.
 
 ## Routes
 
@@ -325,6 +325,24 @@ the body is why it failed (`Site::answer`), 202 for an MCP notification, else 20
 - Answer: 200 `text/plain`, the scope's local time as `YYYYMMDD-HHMMSS` for the names of downloads
   (`Ui::file_stamp`); an empty body while the clock was not set in this boot ([network.md](network.md) 3).
 - net.allow: no.
+
+### `GET /report.tar`
+
+- Mark: **experimental**
+- Request: nothing.
+- Answer: 200 `application/x-tar`, the problem report ([report.md](report.md),
+  [ADR 0120](adr/system/0120-a-problem-report-is-a-redacted-bundle-the-scope-never-sends.md)): an uncompressed tar
+  with the folder `oos-report/` (`report.json`, `report.txt`, `screen.png`, `SHA256SUMS`), at most 2 MiB, every line
+  through the one redaction. The report is gathered in the frame loop; the screen is copied there, and the picture is
+  encoded and the tar packed on one of the two sender threads of the large answers. The picture is the frame already
+  drawn (with System > Graphics = GPU the one read back last), not one drawn for the report as the menu's report is,
+  and may be of a state a frame or more before the screen's now. No screenshot, with a note, when that picture or the
+  screen now shows what identifies the unit (a page with addresses or names, a dialog), or when System > Network >
+  Show address was on for that picture or is on now: its top bar may hold the address. A request within a second of
+  the last report gathered for a remote request (this route or `:SYSTem:REPort?`) takes that report again; whether
+  it gets a screenshot is decided for each request, so repeated requests cost the frame loop one gather a second at
+  most. 503 while two large answers are being sent. Nothing is written on the scope.
+- net.allow: yes (403 `refused` outside it): the report says what the scope runs and how it is set.
 
 ### `GET /cmd`
 
@@ -597,10 +615,18 @@ answers as `9.9E37` (none) is `null`.
 
 - Mark: **stable**
 - Request: no arguments.
-- Answer: one `image` content item, `mimeType` `image/png`, `data` the screen as PNG in base64 (`gfx::png::png_of`,
-  made at the call): the screen is copied in the frame loop, and the PNG and the answer are made and sent on one of
-  the two sender threads of the large answers, 503 while both are busy (before 0.1.15 the PNG was encoded in the
-  frame loop, which stood still meanwhile).
+- Answer: one `image` content item with `mimeType` `image/png` and the base64-encoded PNG in `data`. On a scope,
+  a request is eligible for the next panel frame submitted after the frame loop accepts it, including a frame drawn
+  on the CPU. Earlier submissions and independent HDMI frames cannot satisfy the request. Requests taken by the
+  same submission share its pixel snapshot. In desktop mode the screenshot uses the canvas at the call.
+- The PNG is encoded and sent on a background HTTP sender. On a scope, two screenshot requests can hold panel
+  capture slots, including requests encoding a completed snapshot. When both slots are occupied, the call returns
+  HTTP 200 with JSON-RPC error `-32000` and message `panel capture busy`. If both shared HTTP senders are busy when
+  a response needs one, the server returns HTTP 503 with `busy, try again`.
+- A cancelled capture, such as a renderer change or a lost submission, returns HTTP 200 with JSON-RPC error
+  `-32000` and message `panel capture unavailable`. The same error is returned if the sender waits five seconds
+  without receiving pixels. A new call can request a fresh capture.
+- Scope capture behaviour is not yet verified on hardware.
 
 ### `GET /update`
 

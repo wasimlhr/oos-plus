@@ -1200,6 +1200,103 @@ mod fence {
         }
     }
 
+    /// A running session as `stepped`, Mean and RMS of CH1 in the background, measured once on a raw capture of
+    /// 0.25 V and the worker then busy: the session, the queue and the settings stamp.
+    fn busy_after_raw() -> (Ui, crate::board::HwShared, u64) {
+        let (_, mut ui, _, shared) = stepped();
+        ui.m.meas = vec![(Meas::Vavg, WaveId::Ch(0)), (Meas::Vrms, WaveId::Ch(0))];
+        ui.measure_in_background();
+        ui.step(0.05);
+        let stamp = ui.m.hw_stamp;
+        shared.lock().unwrap().queue.push_back(capture(1, false, 0.25, stamp));
+        ui.step(0.05);
+        ui.meas_settle_background();
+        let rows = ui.measurement_row_values_for_test();
+        assert!(rows.len() == 2 && rows.iter().all(|v| v.is_finite()), "{rows:?}");
+        assert_eq!(rows[1], 0.25);
+        ui.meas_worker_busy_for_test(true);
+        (ui, shared, stamp)
+    }
+
+    /// Break it catches: with the live compression, a raw record shown while the background worker is busy replaced
+    /// as the newest by the next pair picture before the worker is free (Mean and RMS then stayed at the raw record
+    /// before; a pair record measured showed `----`). Raw, pair, raw while busy, pair: the waiting raw record is
+    /// measured, and the pair pictures after it keep its values.
+    #[test]
+    fn live_pair_measurement_rows_keep_the_waiting_raw_record() {
+        let (mut ui, shared, stamp) = busy_after_raw();
+        for (seq, pairs, amplitude) in [(2, true, 0.4), (3, false, 0.5), (4, true, 0.4)] {
+            shared.lock().unwrap().queue.push_back(capture(seq, pairs, amplitude, stamp));
+            ui.step(0.05);
+        }
+        ui.meas_worker_busy_for_test(false);
+        ui.meas_settle_background();
+        assert_eq!(ui.meas_shown_frame(), Some((4, true)));
+        let raw = ui.measurement_row_values_for_test();
+        assert!(raw[0].is_finite() && raw[0].abs() < 0.002, "Mean: {raw:?}");
+        assert_eq!(raw[1], 0.5, "RMS of the waiting raw record, not the raw one before or a pair");
+        for seq in 5..8 {
+            shared.lock().unwrap().queue.push_back(capture(seq, true, 0.4, stamp));
+            ui.step(0.05);
+            ui.meas_settle_background();
+            assert_eq!(ui.measurement_row_values_for_test(), raw);
+        }
+        crate::deepmeas::force(None);
+    }
+
+    /// Break it catches: the live compression's raw record and a newer pair frame in one step (two batches since the
+    /// last step): the raw one never became the record shown, and the worker measured nothing new.
+    #[test]
+    fn a_raw_record_behind_a_pair_frame_in_one_step_is_measured() {
+        let (mut ui, shared, stamp) = busy_after_raw();
+        shared.lock().unwrap().queue.push_back(capture(2, true, 0.4, stamp));
+        ui.step(0.05);
+        {
+            let mut g = shared.lock().unwrap();
+            g.queue.push_back(capture(3, false, 0.5, stamp));
+            g.queue.push_back(capture(4, true, 0.4, stamp));
+        }
+        ui.step(0.05);
+        assert_eq!(ui.meas_shown_frame(), Some((4, true)));
+        ui.meas_worker_busy_for_test(false);
+        ui.meas_settle_background();
+        assert_eq!(ui.measurement_row_values_for_test()[1], 0.5, "RMS of the raw record behind the pair frame");
+        crate::deepmeas::force(None);
+    }
+
+    /// Break it catches: a raw record kept for the busy worker (a copy each) in a view where no pair frame comes, as
+    /// when the compression is allowed but its factor is 1: there every record is raw and the newest is measured.
+    #[test]
+    fn raw_records_without_pairs_are_not_kept_for_the_worker() {
+        let (mut ui, shared, stamp) = busy_after_raw();
+        for seq in 2..5 {
+            shared.lock().unwrap().queue.push_back(capture(seq, false, 0.5, stamp));
+            ui.step(0.05);
+            assert_eq!(ui.meas_pending_for_test(), None, "frame {seq}");
+        }
+        ui.meas_worker_busy_for_test(false);
+        ui.meas_settle_background();
+        assert_eq!(ui.measurement_row_values_for_test()[1], 0.5);
+        crate::deepmeas::force(None);
+    }
+
+    /// Break it catches: the worker, free again, measuring the newest record when that is a pair record (Mean and RMS
+    /// `----`): here the raw record before it was not kept, as no pair frame had come yet.
+    #[test]
+    fn the_worker_never_measures_a_pair_record() {
+        let (mut ui, shared, stamp) = busy_after_raw();
+        for (seq, pairs) in [(2, false), (3, true)] {
+            shared.lock().unwrap().queue.push_back(capture(seq, pairs, 0.5, stamp));
+            ui.step(0.05);
+        }
+        ui.meas_worker_busy_for_test(false);
+        ui.meas_settle_background();
+        assert_eq!(ui.meas_shown_frame(), Some((3, true)));
+        let rows = ui.measurement_row_values_for_test();
+        assert!(rows[0].is_finite() && rows[0].abs() < 0.002 && rows[1] == 0.25, "the raw record before: {rows:?}");
+        crate::deepmeas::force(None);
+    }
+
     /// Break it catches (review of #1026, point 1, deep memory): with raw deep reads (`deepmeas::hold`) a pair frame
     /// of a deep record of the new settings keeps the measurement of the last raw window, of the settings before; the
     /// query released on the pair frame's stamp answered that value. Raw, change, pair, then raw and pair in one step,
@@ -1262,12 +1359,11 @@ mod fence {
         }
     }
 
-    /// Break it catches (review of #1026, point 2): a view read again in STOP after a setting change carries the stamp
-    /// of the new settings (`Replay`), not that of its samples; RUN with the query in the same message released it on
-    /// that stamp and answered the samples of the settings before. Ignored until the RUN after STOP checks the samples'
-    /// own identity (acquisition, STOP-final).
+    /// Break it catches (review of #1026, point 2; #1038): a view read again in STOP after a setting change carries
+    /// the stamp of the new settings (`Replay`), not that of its samples; RUN with the query in the same message
+    /// released it on that stamp and answered the samples of the settings before. The samples' own stamp
+    /// (`Frame::captured`, set by the thread: `hw/stop_tests.rs`) is the one compared.
     #[test]
-    #[ignore = "open defect, review of #1026 point 2: a STOP re-read releases the query on RUN"]
     fn run_after_a_view_read_again_under_new_settings_does_not_answer_the_samples_before() {
         let (mut s, mut ui, cv, shared) = stepped();
         // a part of a deeper record (not the whole acquisition): STOP reads its views again
@@ -1284,14 +1380,19 @@ mod fence {
         {
             let mut g = shared.lock().unwrap();
             g.final_ack = g.final_req;
+            // oos-plus: the thread says that this STOP reads no whole record (`Shared::stop_whole`), else a `*OPC?`
+            // waits for it (`Ui::stop_whole_waits`); the views are read again, as this test asks
+            g.stop_whole = Some((g.final_req, false));
         }
         ui.step(0.05);
         let old = ui.m.hw_stamp;
         assert_eq!(line(&mut s, &mut ui, &cv, ":CHANnel1:SCALe 0.5;*OPC?"), "1");
         ui.step(0.05);
         assert_ne!(ui.m.hw_stamp, old, "the step moved the stamp");
-        // as the thread reads it (`hw/stop.rs`): the samples of the STOP under the stamp of the view asked for
-        let view = crate::board::Frame { fixed_ti: Some(6250.0), ..partial(2, 0.25, ui.m.hw_stamp) };
+        // as the thread reads it (`hw/stop.rs`): the samples of the STOP, of the stamp before, under the stamp of the
+        // view asked for
+        let (captured, fixed_ti) = (Some(old), Some(6250.0));
+        let view = crate::board::Frame { captured, fixed_ti, ..partial(2, 0.25, ui.m.hw_stamp) };
         assert!(shared.lock().unwrap().keep_replay(view), "the thread read the view again");
         ui.step(0.05);
         ui.step(0.05);
@@ -1316,5 +1417,84 @@ mod fence {
         let mut query = Program::new(&format!(":CHANnel1:SCALe 0.5;{VPP}"));
         let answer = text(s.poll_program(&mut ui, &cv, &mut query));
         assert!((value(&answer) - 0.5).abs() < 1e-6, "{answer}");
+    }
+
+    /// Host-side model of a running session whose board reports the FPGA's Average (16 records), CH1 alone at 1 us/div:
+    /// the frames come through the step's simulated queue, `capture` made as an average frame with `hw_avg` set. Nothing
+    /// here ran on a unit; that the FPGA's average behaves this way is not yet verified on hardware.
+    fn averaged() -> (Scpi, Ui, Canvas, crate::board::HwShared) {
+        let (s, mut ui, cv, shared) = stepped();
+        (ui.m.acq, ui.m.avg_hw, ui.m.avg_count) = (AcqMode::Average, true, 16);
+        use crate::board::Board as _;
+        assert!(crate::board::board().avg_hw(&ui.m), "the FPGA averages these settings");
+        (s, ui, cv, shared)
+    }
+
+    fn averaged_capture(seq: u64, amplitude: f32, stamp: u64) -> crate::board::Frame {
+        crate::board::Frame { hw_avg: true, ..capture(seq, false, amplitude, stamp) }
+    }
+
+    /// Break it catches (stale Average), as a host test of the logic: the value of an average frame read before a
+    /// setting change answered as the new settings' one. A frame built under the settings before (it carries their
+    /// stamp) is the record shown until the change is published and for as long as the new settings' first average
+    /// has not come; a late frame of the old stamp, which the thread read before it saw the change, does not release
+    /// the query either. Only an average of the new settings answers. The frames are simulated; how the FPGA's average
+    /// delivers them is not yet verified on hardware.
+    #[test]
+    fn a_hardware_average_before_a_setting_change_is_not_answered_after_it() {
+        let (mut s, mut ui, cv, shared) = averaged();
+        ui.step(0.05);
+        let old = ui.m.hw_stamp;
+        shared.lock().unwrap().queue.push_back(averaged_capture(1, 0.25, old));
+        ui.step(0.05);
+        assert_eq!(ui.meas_shown_frame(), Some((1, false)), "the average is the record shown");
+        let answer = value(&line(&mut s, &mut ui, &cv, VPP));
+        assert!((answer - 0.5).abs() < 1e-3, "the average of the settings shown answers: {answer}");
+        let mut query = Program::new(&format!(":CHANnel1:SCALe 0.5;{VPP}"));
+        assert!(s.poll_program(&mut ui, &cv, &mut query).is_none(), "the change is not published yet");
+        ui.step(0.05);
+        assert_ne!(ui.m.hw_stamp, old, "the step moved the stamp");
+        assert!(s.poll_program(&mut ui, &cv, &mut query).is_none(), "the average is of the settings before");
+        assert!(ui.fact_pair(0, WaveId::Ch(0), WaveId::Ch(0)).is_nan(), "nor is a pair of it answered");
+        // the thread's average read before it saw the change, delivered after it
+        shared.lock().unwrap().queue.push_back(averaged_capture(2, 0.25, old));
+        ui.step(0.05);
+        let early = s.poll_program(&mut ui, &cv, &mut query).map(|a| text(Some(a)));
+        assert!(early.is_none(), "answered with an average of the settings before: {early:?}");
+        shared.lock().unwrap().queue.push_back(averaged_capture(3, 0.4, ui.m.hw_stamp));
+        ui.step(0.05);
+        let answer = value(&text(s.poll_program(&mut ui, &cv, &mut query)));
+        assert!((answer - 0.8).abs() < 1e-3, "the average of the new settings: {answer}");
+        crate::deepmeas::force(None);
+    }
+
+    /// Break it catches (stale Average): a SINGLE pressed again with the same settings, which the hardware average
+    /// starts over for (`hw_avg_restart`), answering the average of the press before. The press moves the stamp and
+    /// asks the thread to clear its average; the query waits for the average of the new press.
+    #[test]
+    fn a_new_single_does_not_answer_the_hardware_average_of_the_press_before() {
+        let (mut s, mut ui, cv, shared) = averaged();
+        ui.m.trig_mode = TrigMode::Single;
+        ui.step(0.05);
+        shared.lock().unwrap().queue.push_back(averaged_capture(1, 0.25, ui.m.hw_stamp));
+        ui.step(0.05);
+        let answer = value(&line(&mut s, &mut ui, &cv, VPP));
+        assert!((answer - 0.5).abs() < 1e-3, "the average of the press shown: {answer}");
+        // the press is over, a new one arms
+        ui.m.run = RunState::Stop;
+        ui.step(0.05);
+        let (stamp, clear) = (ui.m.hw_stamp, shared.lock().unwrap().avg_clear);
+        ui.m.run = RunState::Run;
+        let mut query = Program::new(VPP);
+        ui.step(0.05);
+        assert_ne!(ui.m.hw_stamp, stamp, "the new press moved the stamp");
+        assert!(shared.lock().unwrap().avg_clear > clear, "the thread is asked to clear its average");
+        let early = s.poll_program(&mut ui, &cv, &mut query).map(|a| text(Some(a)));
+        assert!(early.is_none(), "answered with the average of the press before: {early:?}");
+        shared.lock().unwrap().queue.push_back(averaged_capture(2, 0.4, ui.m.hw_stamp));
+        ui.step(0.05);
+        let answer = value(&text(s.poll_program(&mut ui, &cv, &mut query)));
+        assert!((answer - 0.8).abs() < 1e-3, "the average of the new press: {answer}");
+        crate::deepmeas::force(None);
     }
 }

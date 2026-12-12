@@ -39,6 +39,12 @@ mod channel_measurement_tests;
 #[path = "measure_own.rs"]
 mod own;
 
+/// Which display requests analysis. Only the panel owns the lifetime of its peak rows.
+pub(super) enum AnalyzerView {
+    Panel,
+    Monitor,
+}
+
 /// Analyser state kept between records.
 #[derive(Default)]
 pub struct State {
@@ -143,3 +149,7 @@ impl State {
         self.monitor = Some(o);
     }
 }
+
+#[cfg(test)]
+#[path = "analysis_monitor_tests.rs"]
+mod analysis_monitor_tests;

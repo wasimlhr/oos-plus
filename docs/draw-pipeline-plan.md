@@ -54,10 +54,12 @@ in `tools/bench/`, as described in the waveform performance procedure; those may
 ## Benchmark status
 
 The stage CPU figures above are the measured basis, not blind-time baselines. No blind-time results are recorded yet.
-`tools/device-bench.py` already measures `acq_s` and `used_s` and records sample count and rate. Adding the two coverage
-estimates needs arithmetic over those values, not a new hardware measurement. Reporting that arithmetic in the bench
-is a follow-up to this documentation-only change; it must record the required cells and paired baselines here before
-claiming an improvement.
+`tools/device-bench.py` reports both coverage estimates as `acq_blind` and `shown_blind` for each run, from `acq_s` and
+`used_s` and the sample count and rate applied at the start and the end of the interval, together with the interval,
+the acquired and shown counts, the three pipeline readings and the link figures (see the
+[waveform performance procedure](device-testing.md#waveform-performance)). That is the arithmetic, tested on the
+host; it has not run on a unit, so no blind-time baseline is recorded and nothing is claimed. The recording of the
+required cells and paired baselines in this page is still to do before an improvement is claimed.
 
 The dense and sparse `fork` views on the stock image, main against the candidate, remain to be measured with
 `tools/device-bench.py`. Fork parity is to be measured with `tools/device-bench.py`, using the
@@ -111,7 +113,7 @@ records arrive at 8,000 a second and more. Tails from histograms with four bucke
 ## Migration
 
 The existing migration below stays as the basis for discussion. The proposed stock-first series later on this page
-reorders and splits its steps; it does not mark them implemented or approved.
+reorders and splits its steps. The status table below tracks that series on main.
 
 "Unchanged" means `tools/compare-base.sh` finds pictures, stored files, remote answers, register sequences and the
 live run equal. Sizes are rough production lines.
@@ -167,7 +169,25 @@ measurements above do not establish parity or blind time.
 
 ### PR series and per-step exit evidence
 
-Each item is a proposed PR topic; split further when required to keep review bounded. If the gate is adopted, each
+Status on main at 10 December 2026: **merged** means the named slice landed, **open** means work remains in the
+step, and **not started** means no implementation slice is identified here. PR numbers identify merged slices, not
+proof that the full exit evidence is complete. Step 3d was added to the series after the original proposal.
+
+| Step | Status | Merged PRs and remaining work |
+|---|---|---|
+| 0 | open | #1036 and #1052 landed picture counters; #1058 has `tools/device-bench.py` record them with the link payload and both blind-time estimates (host only, no unit run yet); complete full-path tails and conservation evidence remains open. |
+| 1 | open | #985 pins a link budget, #1022 landed fill cadence and #1108 ends a slow fill when no further record can complete in its wait; #1112 (`acq.read_lead`) and #1120 (`acq.frame0 = steady`) are merged opt-in, off by default and not verified on a unit; full source-service evidence remains open. |
+| 2 | open | #855 landed the CH1 newest-record batch route; #1064 and #1113 moved the sparse grid and the sparse line geometry onto board kernels; sparse service evidence remains open. |
+| 3 | open | #912, #921, #924–#927, #932, #952, #959, #961, #1022 and #1088 landed grant, hold and cadence slices, #1088 the lock per view by its rate; whole-path exit evidence remains open. |
+| 4 | open | #963 and #965 landed the near rule and multichannel code walk; shared refinement and remaining consumers are open. |
+| 5 | open | #1027 and #1045 landed dirty-row folding; screen clear and difference planes remain open. |
+| 6 | open | #970 and #973 landed band geometry and batch drawing, #1129 the Dots in them, #1144 a frame only into the bands it reaches; remaining routes and bounds are open. |
+| 7 | open | #971 landed Dots on the codes route, #1129 put them into the batch bands; worst-case bounds remain open. |
+| 8 | open | #981 landed per-frame measurements on the codes route; shared-pass statistics remain open. |
+| 9 | open | #980 landed dense zoom on the codes route, #1129 its Dots in the zoom bands; sparse zoom and remaining gates are open. |
+| 10 | open | #962 landed software Average from read-out words; remaining semantics and removal of replaced decode need proof. |
+
+Each item below is a PR topic; split further when required to keep review bounded. If the gate is adopted, each
 would require both reports: the checkpoint and full stock-exit evaluation above, with no changed thresholds. No item
 would be a stock-phase exit until all `fork` views pass the full evaluation.
 
@@ -872,7 +892,7 @@ without a target (no admission, no published step clock, as in the live run). Th
 acquisition is called, before the wait for the first record, while the fill wait starts only after the first record:
 a first record that comes late moves the read past the source deadline by that delay (still never more than 25 ms
 after the first record), and a first record already complete when armed ahead loses up to one record period of fill.
-Starting the deadline at the first record is a follow-up (#998). The read and a slower trigger are not planned yet,
+Starting the deadline at the first record: step 3d (#998). The read and a slower trigger are not planned yet,
 as in the source plan; the source then counts late, named. The live run has cases with the real
 pipe (`board::dho::hw::liverun::workers`): the loop feeds the pipe itself, which the test holds without a worker thread
 so that the loop draws every frame while it waits, on one thread and the same at every run; a step before each batch
@@ -880,13 +900,249 @@ merges what the barrier published. Each case checks that every frame fed is merg
 each frame drawn alone (`draw_frame`, the reference adapter), and writes its steps and the sums of its picture to its
 file, so `tools/compare-base.sh` compares the pictures the real workers publish against the base's (dense lines at
 two channels, Dots, a sparse view). Changed: the fill of a batch with a target ends sooner where its step needs it.
-Proof: host tests `ui/src/board/dho/hw/grant_tests.rs` (`the_fill_ends_when_the_batch_s_source_is_due`, on a fixed
-clock: ten granted, a trigger every 5 ms, six read by the rule, three with the source due 10 ms after the first record,
-one when due at once;
-`the_planned_fill_is_never_longer_than_the_rule`) and
+Proof: host tests in `ui/src/board/dho/hw/grant_tests.rs` (replaced in step 3d) and
 `ui/src/board/dho/hw/liverun/workers.rs::the_real_workers_publish_the_loop_s_batches_whole`. Not verified on hardware.
 
 Left for 3c: Single and stopped records through the same publication.
+
+### Step 3d: the locked cadence
+
+On main after 3c the records of a picture changed from step to step (unit, CH1 100 kHz, 5 µs/div, Auto, 70k, minimum
+persistence: on a DHO804 39.3 batch reads a second against 32.2 steps and a trace-pixel SD of 19.4 % with Dots On; on
+a DHO924S with the counters of #1016 records a picture with a relative SD of 24.6 %, the least half the median; issue
+#998). A batch's records are what the ring caught between its arm and
+the end of its fill; the fill was 25 ms or less, planned when the acquisition was called, ended by the source's
+deadline only when that was sooner, and never held, so a batch some 26 ms long ran free against the 31 ms step and the
+3c merge showed 0, 1 or 2 batches of uneven size. Changed: timing.
+
+- **One step a batch, or K a step.** The admission aims each batch at no step before the one after the batch before
+  (`Ledger::step_for`), or K batches at a step where the board asks for K (below), and works its source's deadline
+  back from the step's start by the drawing's lead smoothed by an eighth a batch, so the place of the read in the step
+  does not follow the backlog's scatter. ADR 0088 decision 3 allows several batches a step; while it aims, the
+  admission produces exactly K a step.
+- **The source plan without the fill.** `pipe::Source` is one record and its measured read (`plan::ReadCost`, a
+  record's share); the 25 ms fill is no longer planned in, as the fill ends at the deadline: with it every batch was
+  aimed a step late. The read of the last batch in its place aimed a compressed batch, whose read (the play of every
+  sample) is longer than a step, two steps ahead (Dots Auto on the unit: 13.8 pictures a second of 66 to 264 records).
+- **The fill to the slot, planned at the first record.** The board takes the deadline once on its own clock when it
+  calls the acquisition, and plans the fill when the first record is there (`seq::acquire_batch_planned`,
+  `plan::planned_fill`): the time left less the measured read of the records in the ring, taken off as they come
+  (`seq::Fill::end_us`), at least 4 ms, held when the ring is full sooner. Without a target, and for records of 25 ms
+  or more, the rule as before. Where the grant bounds the batch the lock reads one grant a step (Dots On at the
+  reference view with seven eighths of the workers' step: 844 records a second against 1,194 before).
+- **The whole step for a locked batch.** A batch aimed at a step of its own is granted the workers' whole step
+  (`ledger::LOCKED_SHARE`, against `STEP_SHARE`'s seven eighths for a batch not aimed): its fill and read run while
+  the one before is drawn. The eighth moves to the board's slot, which ends the read that much before the workers'
+  deadline (`ledger::way_ns`: the intake and the drawing's scatter).
+- **A batch arms no more records than its read fits in the step** (`ReadCost::frames`, a ceiling only since the
+  time-bounded fill below: the fill ends at its slot, so the records follow the trigger rate): the read a record as
+  measured, after the way to the ring's start and the least fill, less what the last read ended past its slot. Dots Auto at the reference view armed every frame its plan allowed, some 70 records read for 31 ms: each read
+  some 7 ms later than the one before until a step lost its batch, 13 % of the steps late (DHO924S, 2026-12-09).
+- **A step shows the batches aimed at it.** A batch whole before the step it is meant for is held (`drawpipe/later.rs`,
+  `Record::later`) and folded into the set for the screen by its step's merge; at the STOP, and without a step clock, at
+  once. The STOP commits what is held after it waited for a publication in progress, whose batch may be held too; what
+  is held after that (a batch whole after the STOP) is left out by the stopped steps (`Pipe::discard`), so RUN with
+  the same view starts from new frames (ADR 0088 decision 7; before, such a batch showed in RUN's first picture, some
+  29 steps late in a host probe). Where the batches are aimed, a late one is not stood in for by its newest record alone (`Ui::step_commit`): the
+  step keeps its picture. On the DHO924S two batches a step (since dropped) without either showed Dots On pictures of 1
+  to 102 records (2026-12-09): batches whole a step early, aimed with a lead larger than their drawing, merged with the
+  step before, and the step they left empty stood in with one record. Before its step's merge means before the merge
+  has released (`Mail::released`), decided under the mail's lock, not against the step clock: a step begins before its
+  merge, so a batch for the next step whole in between went to the screen at once and into this step's picture. With
+  the held step the board reads a batch a step ahead, so it is whole about then; the DHO924S (`850a67c8e`,
+  `d131f0cf3`) showed Dots Auto at the reference view with 1.5 % of its pictures of two steps' batches (100 records
+  against 50) and as many steps without a new one.
+- **K equal batches a step, shown together or not at all** (the owner's choice of 2026-12-09; `ReadCost::split`,
+  `Ask::per_step`, `drawpipe/later.rs`). A step takes K batches (1 to 3), each a K-th of a step apart
+  (`Ledger::step_for`: the i-th of K is due (K - 1 - i) K-ths of a step earlier) and granted a K-th of the workers'
+  step (`ledger::locked_share`). The merge folds a step's sets only once all K are whole (a count per target). A later
+  batch of a step joins it even where its own target is the step after (the step's K shown together a step late); a
+  step whose others never come (cancelled, aimed further on) is left out two steps after it, its records counted as not
+  taken by the screen, never shown in a newer step's picture. The way's samples (from the read before to the fill and
+  to the ring's start) are taken only between two reads of the same settings at most a step apart
+  (`ReadCost::since_read`): one across a STOP, a pause of the trigger or a change of settings set the batches to their
+  legal minimum for up to a second in a host probe.
+- **K and R cut once per settings** (`b00b5d6d9` to `2cd768705`; replaced by the time-bounded fill below, which
+  removed `ReadCost::cut`: what follows is that design's record). A count chosen anew for every batch from the
+  last read's lateness and twice the deviation of the read (`f6d54bbd3`) gave the DHO924S pictures of 17 to 53 records
+  at the reference view (SD 8.2 % on time, late 4.6 %; Dots Auto SD 7.1 %): K flipped on near ties, leaving steps short
+  of their second batch, and R followed each read. After eight clean held reads, with the way, the ring and a grant
+  measured, the board cuts K and R once: each of K batches arms the records whose mean read and whose way (ring, then
+  read, measured by `Slot::read_done`, the HAL telling the frames in the ring at each look) fit its K-th of the step
+  with a thirty-second to spare, at most a K-th of what the workers were measured to grant a step (a grant aimed at a
+  step and armed ahead or in the place of one, short of its ask, until a grant of as many or more:
+  `ReadCost::grant`); K above one only for an eighth more records. A grant that does not measure the workers (a new
+  view's first, before any cost: their legal minimum; a fresh arm's, less what they still have to claim) bounds and
+  lowers nothing: as the most granted since such a grant, the bound stayed at the 4 MB plan the batches before the cut
+  ask for, and `6071f7813` cut 1 ch 1 us/div to 128 records a step on the DHO924S after 1 ch 5 ns/div (177 after a
+  SINGLE, whose new settings started the measures afresh). R
+  then only moves down: by a short grant, or by four reads of R records a quarter step past their slot within the first
+  32 reads after the cut (a read short of R waited for a trigger that paused, and is not counted). A new view of the
+  workers (`Workers::view_gen`: measurements, the zoom, another mapping, with the settings the same) cuts anew from the
+  measures and the next grant, so a cut lowered by a short grant under one view does not stay low under the next; the
+  view of a steady run kept its generation and its cut. Before the cut a batch kept the 4 MB plan; once cut it could
+  arm up to the frame ring (`plan::lifted`, the read split into reads of `bus::MAX_READ`), so 1 ch 1 us/div was no
+  longer bound to some 140 records a step. A cut batch kept its count: its fill waited past its slot until the ring
+  held R (`seq::Fill::full_us`, which the board no longer sets), and every held read, past the slot too, was a sample
+  of the read's cost. Now an aimed batch arms up to the frame ring from its first read, and its fill ends at its slot
+  whatever the ring holds (below).
+- **One held step** (`plan::HELD_STEPS`, `plan::held_source`). The source of an aimed batch is planned a step longer and
+  the board reads it a step before the workers' deadline: its slot is where it was, its picture one step (30.8 ms)
+  later, and a read or drawing late by less than a step still makes its picture. A switch of one constant; without it
+  the cut needs some 6 to 8 % more spare for late below 1 %. The pipe holds a batch's sets up to three steps ahead
+  (`later::HELD`): a batch is whole a step and more ahead and held from then, the next step's and at times the one
+  after it too.
+- **What the model of the unit gives.** An offline model (one acquisition thread against 32.5 Hz steps, the board's
+  cost and aim ported, the read's and drawing's scatter fitted to `f6d54bbd3`, cad8 and main; 24 runs of 20 s a view):
+  every picture the same count, late at most 0.3 %; the reference view Dots On 33 a picture (-12 % against main), Dots
+  Auto 53 (-7 %), 1 ch 1 us/div Auto 196 (-5.8 %), Dots 171 (the workers' grant less a sixteenth, -6.2 %); without the
+  held step 13 to 17 % of the steps late. A fill bounded by time alone (the count following the trigger, the fork's
+  rule) gave pictures 7 to 10 % apart (SD) at 1 ch 1 us/div Auto and the reference view; with the fork's 75 % budget
+  as its ceiling, the same count each picture but 17 to 25 % below main, late 1 to 2 % without the held step. In
+  `cadence_tests.rs` (the board's real cost and aim): the reference view 34 to 37 a picture, 1 ch 1 us/div Auto 197 to
+  211, Dots 171, every picture the same, none late. Verified on the unit (DHO924S, `6071f7813`): the reference view
+  Dots On 30 and Dots Auto 47 records in every picture (SD 0, late 0). The rates of `e90140c37` to `4871476fb` at
+  1 ch and 4 ch 1 us/div (+2 to +22 % against main) were measured with the lock left off from 1 ch 5 ns/div on;
+  locked (`6071f7813`), 1 ch 1 us/div Dots read 4,168 records a second against main's 5,923 (-30 %), Auto 4,127
+  against 6,763 (-39 %), 4 ch 1 us/div Dots -14 % and Auto -16 %, every picture even and none late. Not verified on
+  hardware: STOP/RUN, Single, a trigger that stops and comes back, view changes that keep the settings.
+- **The lock off where it costs records without evening the pictures** (`ReadCost::split`, K 0: `admit` gives no source,
+  so the batch is not aimed and its fill is the rule's). Decided once for the settings after eight held reads, where one
+  batch a step stays the choice and either its batches hold fewer than four records on the mean, decided without the
+  way and the ring, which such a view rarely measures within a step (1 ch 1 ms/div at 100 k, a record every 16 ms: 9 %
+  fewer records a second locked on the DHO924S; the gate view, some three a step: 7.8 % of its steps late against
+  main's 0.2 %), or the
+  workers' grant bounds the batch and its read takes less than a quarter of the step (1 ch 5 ns/div: 9 % fewer locked).
+  4 ch 1 us/div (its read half the step), 1 ch 1 us/div and the reference view are not left off by it. Once
+  off, no held read measures the settings again, so the choice does not flap; new settings decide anew, as the choice
+  holds for its settings only (`ReadCost::off_for`): no held read of theirs would reset it, and on `4871476fb` every
+  view after the first one left off ran unlocked until oos-ui restarted (1 ch 1 us/div after 1 ch 5 ns/div on the
+  DHO924S showed the scatter of main's one or two batches a step). Logged once for each such settings on the unit
+  (`the locked cadence is off for these settings`). In the model the views it leaves unlocked read as main within 3 %.
+  The 5 ns/div criterion is empirical: the model does not show that view's loss. A separate commit, which the owner can
+  drop.
+- **The fill's time sets the records, one batch a step** (the fork's time-bounded fill, v0.2.2 `pacing/fill.rs`,
+  `read_plan.rs`; the owner's choice of 2026-12-09: parity of rates with the fork and main first). This replaces the
+  count fixed for the settings (K batches of R records, cut once after `SETTLE` reads and only lowered, with the
+  economic fallback `KEPT_100`/`DENSE` on top) of `6071f7813` to `2cd768705`. That cut kept every picture of the
+  reference view the same (SD 0 on the DHO924S) but read 1 ch 1 us/div Dots at 4,833 records a second against main's
+  5,923 (-18.4 %), Auto 5,173 against 6,763 (-23.5 %), 4 ch 1 us/div -4.6 and -7.5 %: the cut was 149 and 159 records a
+  step where main reads 182 and 208, and the fallback, weighing it against the workers' grant measured under the lock,
+  never turned it off. Now (`ReadCost::split`, `ReadCost::frames`, `plan::lifted`): one batch a step (K 1; the
+  drawing side's K-join stays, inert); its fill ends at its slot (`planned_fill`, `seq::Fill::end_us`, the read of
+  the records in the ring taken off as they come), whatever the ring holds then, so the records follow the trigger
+  rate; an aimed batch arms up to the frame ring, 1000 per ratio and `LOCKED_BYTES` (three reads of `bus::MAX_READ`),
+  not the 4 MB of one read, within a ceiling of what the step fits after the way to the ring (the ring's fill and the
+  read at their means a record, less the last read's lateness) and within the workers' grant (`LOCKED_SHARE` kept at
+  the whole step: the fork's 36 %, or three quarters, with our measured costs cut 1 ch 1 us/div below main in the
+  cadence model). A short batch (deep records, at most four a read) keeps its plan. The lock-off rule for few records
+  a batch and for a short read the workers bound (1 ch 5 ns/div, 1 ch 1 ms/div, the gate view) stays, per settings.
+  In the cadence model (`cadence_tests.rs`, `the_time_bounded_fill_reads_main_s_records_a_second`): 1 ch 1 us/div
+  Auto some 212 a step (+2 % against main's model), Dots 182 (the workers'), 4 ch 1 us/div 145 (+7 %), the reference
+  view 37 (+1 %), one read a step, none late or kept; pictures within 1 % (SD) at 1 us/div, at the reference view
+  within some 3 % (one record of 37), so its counter gate (SD < 1 %) may fail there, which the owner no longer requires.
+
+  Expected per view (the model, not yet measured on the unit with this change):
+
+  | View | Records a step | Lock | Why |
+  |---|---|---|---|
+  | reference view, 5 us/div 70 k, Dots On and Auto | some 37 and 50, following the trigger | on | the fill's time |
+  | 1 ch 5 ns/div | some 450 | off | the workers bound it, its read short |
+  | 1 ch 1 us/div Auto | some 210 (main 208) | on | the fill's time, the lift past 4 MB |
+  | 1 ch 1 us/div Dots | the workers' grant, some 180 (main 182) | on | the grant |
+  | 4 ch 1 us/div Dots and Auto | the workers' grant (main 124 and 112) | on | the grant |
+  | 1 ch 1 ms/div 100 k, the gate view | 1 to 3 | off | under four records a batch |
+
+  Host tests: `ui/src/board/dho/hw/grant_tests.rs` (`a_locked_batch_reads_at_its_slot_what_the_ring_holds`,
+  `a_batch_arms_no_more_records_than_its_way_ring_and_read_fit_in_the_step`,
+  `one_batch_a_step_whose_ceiling_follows_the_measures`, `an_aimed_batch_arms_past_the_4_mb_plan`,
+  `a_locked_batch_is_bound_by_the_frame_ring_not_by_one_read`), `cadence_tests.rs`
+  (`the_time_bounded_fill_reads_main_s_records_a_second`).
+- **The lock per view by its rate** ([ADR 0115](adr/code/0115-the-locked-cadence-stays-on-for-a-view-only-where-it-reads-as-many-records-as-the-free-run.md),
+  proposed; `ReadCost::split`, `ReadCost::read_end`, `plan::Trial`). Measured on 2026-12-10 against main before the
+  lock, the time-bounded fill read fewer records a second wherever a step's batch is bound below what the free run
+  reads back to back: on a DHO804 1 ch 200 ns/div -42 %, 4 ch 1 us/div High Res -30 %, plain, Peak, with
+  measurements and again -16 to -17 %, 4 ch 10 us/div -15 %; on the DHO924S 1 ch 5 ns/div -8.8 %, 1 ch 1 us/div Dots
+  On -16.9 %, 4 ch 1 us/div Dots -8.9 % and Auto -17.4 %. Gains: the DHO804's 1 ch 5 ns to 10 us/div (+6 to +14 %),
+  the DHO924S's 1 ch 1 us/div Auto under live compression (+15.5 %). Cause: one batch a step, its fill held to the
+  slot after a ring full sooner (the grant, the frame ring or 1000 per ratio bound the batch), leaves the rest of the
+  step idle; the free run reads the next batch at once. The fork's fill (v0.2.2, `pacing/fill.rs`) is planned to a
+  slot too but never held: a full ring ends it, and a batch that does not fit a frame runs back to back at the least
+  fill. The two proxies above missed most of these views, and 4 ch 1 us/div lost on both units while the cadence model
+  has it gaining. So, after the proxies, every other view runs a trial once for its settings: a window of at least
+  half a second (`TRIAL_US`) and eight reads locked, then one with the lock off, each counting the records the intake
+  gives the screen after its checks (`ReadCost::trial_read` from `batch::Left::given`: frames 0 and 1 as the edge
+  checks and the rule of #5 left them out, so the free run's smaller batches are not favoured) from its third batch
+  on (`TRIAL_LEAD`: the batches admitted before the switch), starting again after a gap of more than 0.2 s between
+  two batches (`TRIAL_GAP_US`: a STOP, a pause of the trigger); the free run's late pictures are counted until 0.1 s
+  after its window (`TRIAL_DRAIN_US`), when the screen has counted the steps its last batches make late.
+  The lock stays where it
+  reads at least 97 % of the free run's records a second (`LOCK_KEEPS`, the 3 % agreed per view), or where the free
+  window shows more late pictures (`stages::Pictures::late_of`, the count of `:SYSTem:PIPeline:PICTures?`) than one,
+  or than 2 % of its steps from fifty steps on (`LATE_MOST`; in a half-second window: at most one late picture; 4 ch
+  10 us/div on the DHO924S went free on rate alone, 752 records a
+  second against 670, with 33.9 % of its pictures late); logged with both rates (`the locked cadence is on/off for
+  these settings`). In the cadence model: Dots Auto at the reference view
+  (#1016's and the DHO924S's), the view the workers bound and 4 ch 10 us/div go free and read as main within 3 % (4 to
+  13 % fewer locked); the reference view Dots On, 1 ch 1 us/div Auto and Dots, 4 ch 1 us/div and the author's view
+  stay locked after their trial, one even batch a step, none late. Which views go free on a unit is the unit's
+  measure. Expected on the units (assumed, not yet measured): the views listed as losing above back to their rate
+  before the lock, their late steps and the scatter of their pictures as then (0.8 to 1 % late at 4 ch 1 us/div), the
+  gaining ones as now. The trial runs again for every new stamp, so also after each RUN that follows a STOP (#1086),
+  some 1.3 s with its free half on main's old path; keeping the decision across such a RUN is left to a follow-up.
+  Host tests: `cadence_tests.rs`
+  (`the_lock_stays_only_where_it_reads_as_many_records_as_the_free_run`), `grant_tests.rs`
+  (`the_lock_s_trial_keeps_it_only_where_it_reads_as_many_records_as_the_free_run`). Not verified on hardware.
+- **Batches read back to back, aimed at the step their own read makes** (`acq.flow = on`, off by default; ADR 0121):
+  where the lock is on and the read bounds a batch (not the workers' grant, not its plan), the fill is not held, the
+  batch arms what fits fifteen sixteenths of a step, the next one is armed right after the read (the live compression's
+  too, in the Auto sweep) and the workers aim each at the step its read makes, two at times at one step
+  (`Ledger::step_shared`), a quarter of a step to spare. The fork's cadence with the aim kept: 4 ch 10 us/div 884 to 895
+  records a second on the DHO924S over five sessions against 752 to 765 locked and the fork's 887, pictures of one batch
+  or two, none late (verified on the unit, 2026-12-11, `bench/gate.py`). Host tests: `cadence_tests.rs`
+  (`batches_read_back_to_back_fill_every_step_and_read_more`), `grant_tests.rs`
+  (`a_batch_read_back_to_back_fits_fifteen_sixteenths_of_a_step_and_is_aimed_by_its_own_read`,
+  `a_batch_read_back_to_back_may_share_the_step_of_the_one_before`,
+  `a_batch_read_back_to_back_is_aimed_at_its_own_step_through_the_admission`), `liverun/flow.rs`
+  (`compressed_batches_armed_ahead_keep_the_stop_exact`, `a_stop_with_new_settings_reads_no_batch_of_them`).
+- **A line a second of the held fills and reads, for a unit's measurement** (`acq.cadence_log = on` in system.conf or
+  `OOS_CADENCE_LOG=1`, off by default; `hw/cadence_log.rs`): the held reads of the last second under one setting and
+  their records a read, whether the lock is on, and the means of the fill from the first record, the read after it, the
+  read planned for those records (`ReadCost::plan`), the time left to the slot when the read ended (over the reads that
+  ended by it), how far reads ended past it (over those that did) and how many, and the time from the read before to the
+  fill and to the ring's start (over the reads that had one of the same settings within a step). It is how the slack of
+  a locked step is measured (verified on the unit, 4 ch 10 us/div on the DHO924S, 2026-12-10: one read a step of some 24
+  records, 29 ms of the 30.8 ms step by `:SYSTem:PIPeline:STAGes?`, the lock's free window 816-830 records a second
+  against 742-754 locked, its pictures late). It changes nothing it logs (host tests: `cadence_log::tests`). A line
+  from the unit at 4 ch 10 us/div (verified on the unit, 2026-12-11), on standard error; all times in us, `-` where no
+  read had the value, the lock `deciding` (its trial under new settings runs), `off` or `on`:
+
+  ```
+  oos-ui hw: cadence: 34 held reads in 1015 ms, 23.9 records a read, lock on; means in us: fill 4879 read 23061 planned 23263 left to the slot 207 late 5237 (8 reads), from the read before to the fill 2835 and to the ring 2602
+  ```
+
+- **The acquisition thread draws in a held fill only where a frame fits the time left** (`plan::helps`, the HAL
+  telling the time left at each look at the ring), and hands that on as soon as none fits, so its read keeps its slot
+  and the batch before is published without waiting for the next read (the reference's thread never draws). A locked
+  grant counts that drawing: the thread's time for a batch in a step less the read of the records granted
+  (`Ask::help_ns`).
+
+Proof: host tests `hal/tests/idle_during_ring_fill.rs`
+(`a_planned_fill_is_asked_at_the_first_record_and_a_held_one_reads_at_its_time`), `ui/src/board/dho/hw/grant_tests.rs`
+(`the_fill_ends_at_the_batch_s_slot_on_the_unit_s_clock`: the workers' `Record` on a frozen step clock, the simulated
+unit's own clock, a late first record, a full ring held, a deadline past;
+`the_planned_fill_is_what_is_left_to_the_slot`, `the_read_cost_follows_the_reads_of_its_settings`),
+`ui/src/drawpipe/grant_tests.rs` (`each_step_is_meant_for_one_batch_and_the_lead_is_smoothed`,
+`the_source_time_is_the_first_record_and_the_read`), and the cadence model `ui/src/board/dho/hw/cadence_tests.rs` (the
+unit's view with the board's fill plan and the ledger's aim on one virtual clock, twelve trigger phases: one read a
+step, 28.7 records a picture, relative SD 1.6 %, least 97 % of the median, none late, doubled or kept; the fill before:
+1.6 reads a step, every other picture of two batches, SD 10 %). Expected on the unit (assumed, not measured): reads a
+second equal to steps a second, records a picture with a relative SD of a few percent (the trigger's quantization: one
+record in 28) and no picture below 90 % of the median, late below 1 % in Dots On and Auto. Not verified on hardware.
+
+Left for 3d: the time-bounded fill's records a second and its pictures measured on the unit against main's (the
+cadence model gives -0 to +7 %, the table above; not yet measured); a reservation cancelled after its aim keeps its step (the next batch is meant for the step after it: one picture kept
+after a change of settings); `STEP_SHARE` revisited with unit data.
 
 ### Step 4: shared column pass over codes
 
@@ -957,7 +1213,7 @@ count; a map is zero outside its rows). Proof: host tests `ui/src/drawpipe/tests
 (`the_drawing_reports_the_rows_it_adds_to`: the lines from the codes and decoded report exactly the rows with counts,
 the Dots from the codes those of their extremes, the other ways every row, 1, 2 and 4 channels, two picture sizes,
 small, noisy and clipped signals; `a_reused_set_carries_no_counts_of_the_batches_before`: batches whose traces move
-between rows, the helper alone and 2 and 4 workers, lines in bands and Dots in own sets, with and without the zoom,
+between rows, the helper alone and 2 and 4 workers, lines and Dots in bands, with and without the zoom,
 minimum and infinite persistence, a count of the frame loop's own in the screen's picture: every picture that of
 `draw_frame` on its frames; `a_view_change_a_stop_and_the_average_leave_no_counts_behind`), the existing picture tests
 and `tools/compare-base.sh` equal. Host timing (`perf_guard_dirty_fold`, a set added into another and cleared, four
@@ -1019,16 +1275,30 @@ codes route is one picture whatever the number of drawers. Behaviour: unchanged 
 trigger offset sums in another order, as with several workers before). Proof: host tests
 `drawpipe::tests::bands::a_batch_in_bands_is_one_picture_whoever_draws_it` (the helper alone and 1, 2 and 4 workers,
 one, two and four channels: pictures and statistics equal `draw_frame` on every frame, one picture a batch and no
-drawer's own set, every charge back; Dots take no bands), `the_bands_cover_the_picture`, the existing codes-route
-and barrier tests, `tools/compare-base.sh` equal. Not verified on hardware: the gain on the little cores, the
-lock contention between drawers and the tails of a band pass are for the unit run. Open: how a record covering only
-part of the screen balances across bands (the bands it does not reach cost a lock and a check each); the Dots join
-the bands in step 7, the measurements and the zoom in steps 8 and 9, and the difference planes of step 5 would make a
-band's writes two entries a column.
+drawer's own set, every charge back; Dots took no bands until step 7 PR 2), `the_bands_cover_the_picture`, the existing
+codes-route and barrier tests, `tools/compare-base.sh` equal. Not verified on hardware: the gain on the little cores,
+the lock contention between drawers and the tails of a band pass are for the unit run. Open: how a record covering only
+part of the screen balances across bands (the bands it does not reach cost a lock and a check each); the Dots join the
+bands in step 7, the measurements and the zoom in steps 8 and 9, and the difference planes of step 5 would make a band's
+writes two entries a column.
 
 With step 7 PR 1 and step 8 PR 1, Dots and the frames of a view with per-frame measurements take the codes route too,
-but into the drawer's own set (Dots join the bands later, the measurements fold there); the bands keep the lines
-without measurements.
+first into the drawer's own set. Step 7 PR 2 moves the Dots into the bands; the measurements fold there later.
+
+**6 PR 3: a frame draws only into the bands it reaches.** A drawer took the lock of every band for every frame and
+entered the kernel there, also for a record covering only part of the picture (the open point of PR 2). Now each lane
+on is projected once into global columns (`Map::reached`, the columns the kernels walk), its columns are turned into a
+range of bands, and the ranges of the lanes are merged into one union (`Picture::band_indices`, four ranges on the
+stack); the drawer walks that union in its rotated order from its own band, a band another drawer holds still after
+the others. A lane without samples or with a non-positive `x_per_sample` reaches no band. On 970 columns a record
+reaching one, two or four bands takes 1, 2 or 4 locks (4 each before); a record over the whole width takes the same
+bands in the same order as before. A Dots band the frame does not reach no longer keeps the frame's rows (step 7 PR
+2), as it holds no counts. Behaviour: unchanged (pictures and trigger statistics). Proof: host tests
+`drawpipe::tests::bands::partial_records_visit_only_reached_bands` (records over one, two and four bands, left of,
+right of and on band boundaries, lanes reaching different bands; lines and Dots, every start band: the band order and
+the gathered picture equal to `deposit_lanes` and `deposit_dots_codes` over the whole width),
+`a_record_visits_the_bands_its_columns_overlap` (every half column from -1050 to 1000, pictures of one, two and four
+bands), `tools/compare-base.sh` equal. Not verified on hardware: the rate on the unit.
 
 ### Step 7: Dots from the codes
 
@@ -1061,10 +1331,25 @@ Dots view decoded, the batch picture equal to each frame drawn); `tools/compare-
 points 0.89, 12,512 points 0.71, 100,000 points 0.67; four channels 3,128 points 0.76, 30,000 points 0.61); flat,
 square and clipped signals, whose rows repeat, 0.57 to 1.12. Not verified on hardware.
 
-Left for step 7: Dots in the zoom picture (step 9 lifts the zoom gate) and with per-frame measurements (step 8), the
-bands of step 6 (a Dots plane per band), the worst-case bound of a noisy band (ADR 0088 rules 10 and 11), and removing
-the decoded Dots maps (`deposit_dots`, `dots_column`, the frame loop's `deposit_dots_t`) once the unit run has shown
-the bound.
+**7 PR 2: Dots in the batch bands.** Dots on the codes route drew into the drawer's own set, a whole picture per
+drawer. Now they go into the batch's bands as the lines do (`bands::Bands::draw` with `dots`), main and zoom alike: a
+band takes the samples of its global columns (`fastdraw::deposit_dots_codes_band`), each column's samples found from
+its own edge (`dots_walk` over a column range), so bands that partition the width put together are
+`deposit_dots_codes` over it, pixel for pixel. The rows a frame's Dots can take are worked out once a frame
+(`fold::dots_rows`), not once a band, so every band keeps the rows of the whole frame, also a band its samples do not
+reach (lines keep a band's own rows): the barrier then reads those rows of that band, which hold no counts. The memory
+a batch of Dots is drawn into is one picture whatever the number of drawers, charged once. Cost a frame: the samples
+of each band once, as before over the whole width, plus a lock per band. Behaviour: unchanged (pictures and trigger statistics). Proof: host tests
+`drawpipe::tests::bands::a_batch_in_bands_is_one_picture_whoever_draws_it` (lines and Dots, 1, 2 and 4 channels, the
+helper alone and 1, 2 and 4 workers: pictures and statistics equal `draw_frame`, one band set a batch, no drawer's own
+set, every charge back), `drawpipe::tests::zoom::the_workers_draw_the_zoom_from_the_codes_in_the_batch_bands` (Dots
+in the zoom bands), `fastdraw::whole::tests::dots_from_the_codes_equal_the_portable_reference_and_the_decoded_channel`
+(now also uneven bands), `tools/compare-base.sh` equal. Not verified on hardware: the lock contention and the band pass
+cost of Dots on the unit.
+
+Left for step 7: Dots with per-frame measurements (step 8), the worst-case bound of a noisy band (ADR 0088 rules 10 and
+11), and removing the decoded Dots maps (`deposit_dots`, `dots_column`, the frame loop's `deposit_dots_t`) once the unit
+run has shown the bound.
 
 ### Step 8: per-frame measurements from the codes
 
@@ -1098,25 +1383,23 @@ on the codes route draws its zoom picture from the same read-out words (`codes_f
 trigger refinement at the zoom's column width, as `draw_frame` does on the decoded frame) where the zoom is dense
 (`codes_route` of the zoom model: at most half a column a sample). Lines go into a second set of bands of the batch's
 one picture (`bands::Bands` holds the main and the zoom picture, `columns(zoom width)`, boundaries in the zoom's global
-columns, one charge for both, put together at the barrier into the set's zoom maps); Dots go into the drawer's own
-set (`draw_frame_codes` into `phz`), as the main Dots of step 7. A sparse zoom (the bench's `4ch-1us-zoom`, about 1.5
-columns a sample) still decodes the frame for both pictures, as do frames off the codes route. The mailbox keeps
-spare bands only of the current sizes (the zoom on, off or resized changes them), and a worker thread keeps eight row
-tables (two pictures of four channels with Dots). Behaviour: unchanged (both pictures equal to decoding first). Proof:
-host tests
-`drawpipe::tests::zoom::the_zoom_from_the_codes_equals_the_zoom_of_the_decoded_frame` (1, 2 and 4 channels, lines and
-Dots, integer and fractional zoom factors, the window at both ends of the record and at a delay of no whole sample,
-noisy and clipped signals; a dense zoom must take the codes path, a sparse one must not),
-`drawpipe::tests::zoom::the_workers_draw_the_zoom_from_the_codes_in_the_batchs_bands` (the helper alone and 1, 2 and
-4 workers: no frame decoded for a dense zoom, both pictures equal to `draw_frame` on every frame, one band set a
-batch for main and zoom, no drawer's own set for lines, every charge back; a sparse zoom decodes and draws the same
-pictures), `drawpipe::tests::zoom::the_zoom_at_its_own_width_equals_the_decoded_zoom` (zoom pictures 640, 1001 and
-243 columns wide beside a main picture of 970, the window at both ends of the record and at a fractional delay, the
-helper alone and 1, 3 and 4 workers), `drawpipe::tests::zoom::bands_follow_the_zoom_on_and_off` (spares only of the
-current sizes), the existing
-`the_workers_draw_the_zoom_picture_of_every_frame`, `tools/compare-base.sh` equal. ichnograph's zoom geometry and
-picture tests on native codes (`dsp/tests/zoom_columns.rs`, and #947 and #956 while open) pin the portable side; this
-step leaves `dsp/` untouched. Not verified on hardware.
+columns, one charge for both, put together at the barrier into the set's zoom maps); Dots went into the drawer's own
+set (`draw_frame_codes` into `phz`) until step 7 PR 2 put them into the zoom bands. A sparse zoom (the bench's
+`4ch-1us-zoom`, about 1.5 columns a sample) still decodes the frame for both pictures, as do frames off the codes route.
+The mailbox keeps spare bands only of the current sizes (the zoom on, off or resized changes them), and a worker thread
+keeps eight row tables (two pictures of four channels with Dots). Behaviour: unchanged (both pictures equal to decoding
+first). Proof: host tests `drawpipe::tests::zoom::the_zoom_from_the_codes_equals_the_zoom_of_the_decoded_frame` (1, 2
+and 4 channels, lines and Dots, integer and fractional zoom factors, the window at both ends of the record and at a
+delay of no whole sample, noisy and clipped signals; a dense zoom must take the codes path, a sparse one must not),
+`drawpipe::tests::zoom::the_workers_draw_the_zoom_from_the_codes_in_the_batch_bands` (the helper alone and 1, 2 and 4
+workers: no frame decoded for a dense zoom, both pictures equal to `draw_frame` on every frame, one band set a batch for
+main and zoom, no drawer's own set for lines, every charge back; a sparse zoom decodes and draws the same pictures),
+`drawpipe::tests::zoom::the_zoom_at_its_own_width_equals_the_decoded_zoom` (zoom pictures 640, 1001 and 243 columns wide
+beside a main picture of 970, the window at both ends of the record and at a fractional delay, the helper alone and 1, 3
+and 4 workers), `drawpipe::tests::zoom::bands_follow_the_zoom_on_and_off` (spares only of the current sizes), the
+existing `the_workers_draw_the_zoom_picture_of_every_frame`, `tools/compare-base.sh` equal. ichnograph's zoom geometry
+and picture tests on native codes (`dsp/tests/zoom_columns.rs`, and #947 and #956 while open) pin the portable side;
+this step leaves `dsp/` untouched. Not verified on hardware.
 
 Left for step 9: the sparse zoom from the codes (9 PR 2, the sparse kernel over codes through the sparse adapter,
 after 2b), then removing the decoded zoom draw (`draw_frame(phz)` in `draw_range`) and the frame loop's zoom draw of
@@ -1124,9 +1407,10 @@ its own frames, and the Dots of the zoom in bands with the main Dots (step 7's b
 
 ## Open questions
 
+- How to present pipeline counters on the web page. Experimental SCPI counter formats already exist; the page
+  currently displays its own received pictures per second.
 - How a record covering only part of the screen balances across bands.
 - Whether lines and Dots share one plane once the Dots bound is measured.
 - Margins of the deadline, and how fast the measured draw time follows a changed signal.
-- The counter formats over SCPI and the web page.
-- One trigger refinement for every consumer of a capture: the workers smooth to a column, the record path to one of
-  its 3600 points; which one the others follow is a named change for the rest.
+- One trigger refinement for every consumer of a capture remains open: #963 unified the near rule, while the
+  workers and record path still refine at different resolutions.

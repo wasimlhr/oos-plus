@@ -266,6 +266,42 @@ fn refusals_write_nothing() {
     assert!(install(&mut f.card(), &f.state(), &package(5, "20261104-000000"), &[pk()], &opt).unwrap().written);
 }
 
+/// A release candidate and its final release (ADR 0119): the downgrade check reads the build, never the release tag.
+/// The final release, built after its candidates, goes over them; a candidate after it is a downgrade; the next
+/// version's candidate, built later, goes over the final release. As text the tags would sort the other way.
+///
+/// The packages carry release statements, signed with a test release key that the tree does not trust: each
+/// statement checks against that key (so the tags are in the packages), but `install` keeps no release
+/// (`current.release` is none), and the order is the builds' alone, whatever the release line says. That a statement
+/// of a trusted key is checked and kept is `release.rs`'s `the_state_keeps_only_a_checked_release`.
+#[test]
+fn a_release_candidate_and_its_final_release_are_ordered_by_their_build_whatever_the_release_line_says() {
+    let f = Fake::new("candidate", Some(1));
+    let release = |n: u8, tag: &str, build: &str| {
+        let r = pkg::Release { seed: [7; 32], tag, attestation: [0xab; 32] };
+        let p = pkg::build_release(&SEED, &r, build, "6.12.115+", &bootimg(n), &[]).unwrap();
+        let m = pkg::verify_header(&p, &[pk()]).unwrap().manifest;
+        assert_eq!(Entry::checked(&m, &[ed25519::public_key(&[7; 32])]).release.as_deref(), Some(tag));
+        p
+    };
+    let rc2 = release(2, "v0.3.0-rc.2", "20261210-100000");
+    let step = |p: &[u8], opt: &InstallOpt| {
+        let r = install(&mut f.card(), &f.state(), p, &[pk()], opt);
+        confirm(&f.state(), None).unwrap();
+        r
+    };
+    assert!(step(&rc2, &RUN).unwrap().written);
+    assert_eq!(f.st().current.unwrap().release, None, "a test release key is not trusted");
+    assert!(step(&release(3, "v0.3.0", "20261212-090000"), &RUN).unwrap().written, "the final over its candidate");
+    let e = step(&rc2, &RUN).unwrap_err();
+    assert!(e.contains("older than the installed 20261212-090000"), "{}", e);
+    assert_eq!(f.region(Region::Recovery), bootimg(3));
+    assert!(step(&release(4, "v0.3.1-rc.1", "20261215-080000"), &RUN).unwrap().written, "the next candidate");
+    let opt = InstallOpt { downgrade: true, ..RUN };
+    assert!(step(&rc2, &opt).unwrap().written, "an older candidate with --downgrade");
+    assert_eq!(f.region(Region::Recovery), bootimg(2));
+}
+
 #[test]
 fn foreign_slot_data_and_layout_are_refused() {
     let f = Fake::new("foreign", Some(1));
@@ -306,6 +342,7 @@ fn state_text_round_trip() {
         staged: Some(Entry { build: "candidate".into(), sha256: [3; 32], len: 2048, release: None }),
         slot_owned: true,
         kexec_payload: Some(50_000_000),
+        recovery_id: Some(([4; 20], [1; 32])),
         event: "installed 20261105-170000".into(),
     };
     assert_eq!(State::parse(&s.text()), s);
@@ -706,7 +743,7 @@ fn releases_only_fails_closed_on_an_unreadable_settings_file() {
     std::fs::create_dir_all(dir.join("a-directory")).unwrap();
     std::fs::write(dir.join("on"), "update.releases_only = on\n").unwrap();
     std::fs::write(dir.join("off"), "# nothing\n").unwrap();
-    let at = |names: &[&str]| names.iter().map(|n| dir.join(n).display().to_string()).collect::<Vec<_>>().join(" ");
+    let at = |names: &[&str]| names.iter().map(|n| dir.join(n)).collect::<Vec<_>>();
     assert_eq!(releases_only_in(&at(&["missing", "off"])), Ok(false));
     assert_eq!(releases_only_in(&at(&["off", "on"])), Ok(true));
     assert_eq!(releases_only_in(&at(&["on", "missing"])), Ok(true));
@@ -714,6 +751,42 @@ fn releases_only_fails_closed_on_an_unreadable_settings_file() {
     assert!(e.contains("a-directory") && e.contains("refused"), "{}", e);
     assert!(releases_only_in(&at(&["on", "a-directory"])).is_err());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `update.releases_only` is read from the files oos-ui writes: /oos/system.conf with the data partition, the settings
+/// in RAM without it (no /oos/setups), and /oos/system.conf also then, so the switch fails closed.
+// Break it catches: the switch set on the scope while /oos is not mounted and an install that never sees it (the old
+// list of /etc and /oos only); the data partition asked by /oos instead of /oos/setups (a mount point is always
+// there); a switch in /oos/system.conf dropped when /oos is mounted but /oos/setups could not be made.
+#[test]
+fn releases_only_reads_the_settings_oos_ui_writes() {
+    let base = std::env::temp_dir().join(format!("oos-releases-only-root-{}", std::process::id()));
+    let on = "update.releases_only = on\n";
+    let case = |name: &str, setups: bool, files: &[(&str, &str)]| {
+        let root = base.join(name);
+        std::fs::create_dir_all(root.join("oos")).unwrap();
+        if setups {
+            std::fs::create_dir_all(root.join("oos/setups")).unwrap();
+        }
+        for (path, text) in files {
+            let f = root.join(path.trim_start_matches('/'));
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        releases_only_in(&conf_files(&root))
+    };
+    let (image, data, ram) = (crate::CONF_IMAGE_PATH, crate::CONF_PATH, crate::CONF_TMP_PATH);
+    // with the data partition: /oos/system.conf, not a file in RAM
+    assert_eq!(case("data", true, &[(data, on)]), Ok(true));
+    assert_eq!(case("data-ram", true, &[(ram, on)]), Ok(false));
+    // without it (/oos there, /oos/setups not): the settings in RAM, and /oos/system.conf still
+    assert_eq!(case("ram", false, &[(ram, on)]), Ok(true));
+    assert_eq!(case("no-setups", false, &[(data, on)]), Ok(true));
+    // the image's default, overridden by the settings in RAM, read last
+    assert_eq!(case("image", false, &[(image, on)]), Ok(true));
+    assert_eq!(case("ram-last", false, &[(data, on), (ram, "update.releases_only = off\n")]), Ok(false));
+    assert_eq!(case("none", false, &[]), Ok(false));
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 /// The first install from the stock system refuses a false release statement before the card is written (ADR 0106).
@@ -1195,4 +1268,5 @@ fn a_refused_kexec_start_is_recorded_with_the_lock_held() {
     other.try_lock().expect("the save finished and the caller released the lock");
 }
 
+mod reconcile;
 mod staged;

@@ -9,7 +9,7 @@
 
 use crate::gfx::Canvas;
 use crate::scpi::Scpi;
-use crate::shots::Live;
+use crate::shots::{snapshot, Live};
 use crate::ui::Ui;
 use oos_remote::http::Body;
 use oos_system::net::SenderGroup;
@@ -24,11 +24,20 @@ pub struct Ctx<'a> {
     cv: &'a Canvas,
     scpi: &'a mut Scpi,
     live: Option<&'a Live>,
+    #[cfg(any(target_os = "linux", test))]
+    panel: Option<&'a crate::shots::panel::Panel>,
 }
 
 impl<'a> Ctx<'a> {
     pub fn new(ui: &'a mut Ui, cv: &'a Canvas, scpi: &'a mut Scpi) -> Ctx<'a> {
-        Ctx { ui, cv, scpi, live: None }
+        Ctx {
+            ui,
+            cv,
+            scpi,
+            live: None,
+            #[cfg(any(target_os = "linux", test))]
+            panel: None,
+        }
     }
 
     /// With the live picture of the frame loop: without it `/screen.png` and `/screen.jpg` are answered 503 (tests
@@ -36,6 +45,13 @@ impl<'a> Ctx<'a> {
     pub fn with_live(mut self, live: &'a Live) -> Ctx<'a> {
         self.live = Some(live);
         self
+    }
+
+    /// Device screenshots take their pixels from the next eligible panel submission.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn with_panel(mut self, live: &'a Live) -> Self {
+        self.panel = Some(&live.panel);
+        self.with_live(live)
     }
 }
 
@@ -182,6 +198,28 @@ impl oos_remote::http::Site for Ctx<'_> {
                 let name = &route["/mcp/waveform/".len()..];
                 file("text/csv; charset=utf-8", waveform_csv(ui, self.scpi, name))
             }
+            // the problem report (ADR 0120, docs/report.md): gathered here (`recent`: at most once a second), its
+            // screenshot encoded and the tar packed on a sender thread. The picture is the canvas as last drawn, or read
+            // back from the GPU, not one drawn for a report (whose top bar hides the address), and maybe of a state
+            // before the screen's now: left out, with a note, when that picture or the screen now shows what
+            // identifies the unit or the address in the top bar
+            "/report.tar" => {
+                let shown = ui.shown().or(ui.reports.canvas);
+                let shot = (!shown.identity && !shown.addr).then(|| snapshot(self.cv));
+                let mut r = crate::cmd::report::recent(ui, std::time::Instant::now());
+                if shown.identity {
+                    r.note(crate::cmd::report::NO_PICTURE_IDENTITY);
+                } else if shown.addr {
+                    r.note("screenshot omitted: the top bar may show the address (System > Network > Show address)");
+                }
+                let make = move || {
+                    if let Some(s) = shot {
+                        r.png(crate::store::png_of(&s));
+                    }
+                    r.bundle("oos-report").bytes
+                };
+                Some(("application/x-tar", Body::Later { most: crate::report::MAX_BYTES, make: Box::new(make) }, false))
+            }
             "/mcp" => match mcp(&String::from_utf8_lossy(body), self) {
                 Some(b) => Some(("application/json", b, false)),
                 None => ok("", Vec::new()),
@@ -229,13 +267,6 @@ impl oos_remote::http::Site for Ctx<'_> {
             }
         }
     }
-}
-
-/// A copy of the screen's pixels, to be encoded off the frame loop.
-fn snapshot(cv: &Canvas) -> Canvas {
-    let mut shot = Canvas::new(cv.w, cv.h);
-    shot.px.copy_from_slice(&cv.px);
-    shot
 }
 
 mod files;

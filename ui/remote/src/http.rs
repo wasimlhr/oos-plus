@@ -18,8 +18,9 @@
 //!   GET /update       update state and upload form; POST /update with a signed package (.oosupd) installs it
 //!                     (ui/update.rs: the signature is checked before anything is written)
 //! Unauthenticated: bench LAN only (an update must carry a trusted signature, but the community key is public).
-//! `net.allow` (`netacl`, docs/network.md 6) limits `POST /update`, `/mcp` and the saved files (`/files`) to the listed
-//! address prefixes.
+//!   GET /report.tar   the problem report (docs/report.md): an uncompressed tar, made by the screen
+//! `net.allow` (`netacl`, docs/network.md 6) limits `POST /update`, `/mcp`, the saved files (`/files`) and
+//! `/report.tar` to the listed address prefixes.
 //! Every reply holds its room in the reply budget of the remote transports (`oos_system::replies`, ADR 0107) until it
 //! is sent; one that does not fit is 503, one larger than a client may hold at all 409.
 
@@ -406,10 +407,10 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// MCP and its files (`/mcp/waveform/<file>`), and the files the scope saved (`/files`, `/files/<file>`): only a peer
-/// in `net.allow` (ADR 0025).
+/// MCP and its files (`/mcp/waveform/<file>`), the files the scope saved (`/files`, `/files/<file>`) and the problem
+/// report (`/report.tar`): only a peer in `net.allow` (ADR 0025).
 fn net_allow_only(path: &str) -> bool {
-    path == "/mcp" || path.starts_with("/mcp/") || path == "/files" || path.starts_with("/files/")
+    path == "/mcp" || path.starts_with("/mcp/") || path == "/files" || path.starts_with("/files/") || path == "/report.tar"
 }
 
 /// A browser supplies only a display name. It never selects a path on the instrument.
@@ -888,6 +889,7 @@ fn methods_of(route: &str) -> Option<&'static str> {
         | "/la.csv"
         | "/ui-state"
         | "/stamp"
+        | "/report.tar"
         | "/lxi/identification" => Some("GET, HEAD"),
         _ => None,
     }

@@ -109,7 +109,7 @@ macro_rules! page {
     };
 }
 
-pub(super) const PAGES: [Page; 55] = [
+pub(super) const PAGES: [Page; 56] = [
     Page {
         id: MenuId::Network,
         title: |_, _| "Network".into(),
@@ -330,6 +330,14 @@ pub(super) const PAGES: [Page; 55] = [
         MenuId::Main,
         |_, _| "Menu".into(),
         |u, _| u.main_groups().into_iter().flat_map(|g| g.1).collect(),
+        Some(|u, _| (u.menu_btn().x, false)),
+        None,
+    ),
+    // from the start menu, so it stands where the start menu stood
+    plain(
+        MenuId::Report,
+        |_, _| "Report a problem".into(),
+        |u, _| u.report_items(),
         Some(|u, _| (u.menu_btn().x, false)),
         None,
     ),
@@ -560,6 +568,8 @@ pub(super) const LAYOUTS: &[Layout] = &[
         },
         &[],
     ),
+    // a report of every section with a screenshot: its size the longest value
+    (MenuId::Report, "with a report", |u| u.report.made = Some(super::report::layout_report()), &[]),
     // the longest address list, the network beside it, and a change waiting for the next start
     (
         MenuId::Remote,
@@ -610,6 +620,7 @@ pub(super) fn every_kind() -> Vec<MenuId> {
         Features,
         Decoders(0),
         Remote,
+        Report,
         Ssh,
         Bluetooth,
         Time,
@@ -636,10 +647,10 @@ pub(super) fn every_kind() -> Vec<MenuId> {
     for m in &all {
         match m {
             Main | Channel(_) | ChMore(_) | Logger | Horizontal | Trigger | Acquire | Measure | MeasAdd | MeasPair
-            | Dvm | Cursor | Display | Utility | Math | Ref | Decode | Bus | Storage | Mask | Zone
-            | Spectrum | Eye | Power | Magnetic | Inverter | Dpt | Identify | SelfCal | Network | Features
-            | Decoders(_) | Remote | Ssh | Bluetooth | Time | Bode | Sim | SimAdvanced | Afg | BwTest | ViewMore
-            | La | LaLines | LaPat | Windows | MeasSelected => {}
+            | Dvm | Cursor | Display | Utility | Math | Ref | Decode | Bus | Storage | Mask | Zone | Spectrum | Eye
+            | Power | Magnetic | Inverter | Dpt | Identify | SelfCal | Network | Features | Decoders(_) | Remote
+            | Report | Ssh | Bluetooth | Time | Bode | Sim | SimAdvanced | Afg | BwTest | ViewMore | La | LaLines
+            | LaPat | Windows | MeasSelected => {}
             // oos-plus pages
             MeasStat | MeasRow | MeasLevels | MeasFall | ExtGen | AddPanel | MeasLegacy | Search => {}
             Pick => unreachable!("Pick is no page"),

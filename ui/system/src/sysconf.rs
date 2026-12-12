@@ -29,12 +29,12 @@ pub use oos_hal::conf_value as value;
 use std::path::{Path, PathBuf};
 
 /// On OOS's own data partition.
-pub const PATH: &str = "/oos/system.conf";
+pub const PATH: &str = oos_hal::CONF_PATH;
 /// The defaults of an image built for one unit (boot/build-dev-image.sh `OOS_UNIT`, docs/network.md 6); rcS reads
 /// it too (`oos-conf`).
-pub const IMAGE_PATH: &str = "/etc/oos/system.conf";
+pub const IMAGE_PATH: &str = oos_hal::CONF_IMAGE_PATH;
 /// Without the data partition: in RAM, lost at power-off.
-pub const TMP_PATH: &str = "/tmp/oos-system.conf";
+pub const TMP_PATH: &str = oos_hal::CONF_TMP_PATH;
 /// `ntp.server = dhcp`: the NTP server the DHCP lease names (option 42, RFC 2132), else `FALLBACK_SERVER`.
 pub const DHCP: &str = "dhcp";
 pub const DEFAULT_SERVER: &str = DHCP;
@@ -511,8 +511,9 @@ impl Flag {
 }
 
 /// The sign that OOS's data partition is there: `oos-mount-data` makes the folder when it mounts the partition, and it
-/// stays empty. The partition holds the system's files only; the user's are in `SETUPS_DIR` (ADR 0093).
-const DATA_MARK: &str = "/oos/setups";
+/// stays empty. The partition holds the system's files only; the user's are in `SETUPS_DIR` (ADR 0093). oos-plus: the
+/// folder `oos_hal::SETUPS_DIR` names, which the update's settings read as the same sign.
+const DATA_MARK: &str = oos_hal::SETUPS_DIR;
 
 /// The setups of the slots, the files of the reference slots and the sessions saved by name: a folder of the stock
 /// `userdata` partition, which `oos-mount-user` mounts at /data (ADR 0093).

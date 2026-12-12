@@ -20,6 +20,7 @@ impl Ui {
     }
 
     pub fn render(&mut self, cv: &mut Canvas) {
+        self.reports.canvas = self.shown();
         self.render_layers(&mut Layers { under: cv, over: None, jobs: Vec::new() });
     }
 
