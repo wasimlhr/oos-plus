@@ -8,6 +8,7 @@
 //! takes what its thread or its hardware probe has for it on each frame gets a line in `POLLS` (ADR 0061).
 
 use super::*;
+use super::stop_whole::raw_whole;
 
 /// How long the parts of a frame took (ms): the `stats` line of the console reads them, and the fast path sizes its
 /// share of a screen by them (`fast_budget`). The times of the frame loop are smoothed over the frames; those of the
@@ -284,15 +285,6 @@ const POLLS: [(&str, Poll); 19] = [
 ];
 
 /// The polls that are called from elsewhere on purpose, and why. The list only gets shorter (ADR 0061).
-/// Whether the raw record `r` holds the whole acquisition: samples, not min/max pairs, and every point of the memory
-/// (`Frame::acq`). A view read again from the memory then holds nothing it does not; a window of a deep record does not.
-fn raw_whole(r: &Record) -> bool {
-    r.raw.as_ref().is_some_and(|x| {
-        let len = x.frame.ch.iter().map(Vec::len).max().unwrap_or(0);
-        !x.frame.envelope && x.frame.dt > 0.0 && len > 0 && len >= x.frame.acq.1
-    })
-}
-
 #[cfg(test)]
 const POLLED_ELSEWHERE: [(&str, &str); 7] = [
     ("sim_poll", "step_polls, before relayout, and sim.rs while a SIM run is started"),
@@ -1524,7 +1516,7 @@ impl Ui {
     }
 
     /// Whether the records after a STOP are read again from the stored record (`stop_replay`).
-    fn stop_replay_ok(&self) -> bool {
+    pub(super) fn stop_replay_ok(&self) -> bool {
         self.src.is_hw()
             && board().slow_mode(&self.m) == crate::board::Slow::Off
             && !self.m.la_on()
@@ -1533,37 +1525,6 @@ impl Ui {
             && !self.records_refused()
             && !self.loaded_record
             && self.last[0].as_ref().is_some_and(|r| r.raw.is_some())
-    }
-
-    /// STOP, the final frame in place: from here the STOP waits for the whole stored record when the thread reads it
-    /// (`stop_whole_tick`).
-    fn stop_whole_begin(&mut self) {
-        self.stop.whole_until = Some(self.now + STOP_WHOLE_WAIT);
-        self.stop_whole_tick();
-    }
-
-    /// STOP: a whole record of every native sample is still to come from the thread (`Shared::stop_whole`): the views
-    /// are read again, the record of the STOP does not hold the whole acquisition yet, and the thread has said it reads
-    /// it (or has not said anything for this STOP yet).
-    pub(super) fn stop_whole_waits(&self) -> bool {
-        self.m.run == RunState::Stop
-            && self.stop_replay_ok()
-            // the record of the STOP, or before the views took it (`stop_replay`), the record it will be
-            && !self.stop.raw.as_ref().or(self.last[0].as_ref()).is_some_and(raw_whole)
-            && self.src.hw_stop_whole(self.stop.final_req) != Some(false)
-    }
-
-    /// STOP waiting for its whole record (`Stop::whole_until`): the STOP's operation ends when it is in place or none
-    /// comes; at the time limit the wait ends unanswered, and a `*OPC?` still waiting is cancelled (-410), as at the
-    /// final frame.
-    fn stop_whole_tick(&mut self) {
-        let Some(t) = self.stop.whole_until else { return };
-        if !self.stop_whole_waits() {
-            self.stop.whole_until = None;
-            self.scpi_finish_operation(OperationToken::Stop(self.stop.final_req));
-        } else if self.now > t {
-            self.stop.whole_until = None;
-        }
     }
 
     fn stop_replay(&mut self) {

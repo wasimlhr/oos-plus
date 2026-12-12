@@ -130,6 +130,7 @@ mod decrows;
 mod deskew;
 mod dpt;
 mod drain;
+mod stop_whole;
 mod eyepage;
 pub(crate) mod facts;
 mod studio;
