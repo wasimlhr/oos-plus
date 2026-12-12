@@ -363,7 +363,7 @@ impl<P: port::Port> Loop<P> {
         let mut g = lock(&self.out);
         if hold {
             let whole = mode == Slow::Off
-                && self.armed.retained.as_ref().is_some_and(|(b, p, _)| plan::bounded_stop_native(b, p));
+                && self.armed.retained.as_ref().is_some_and(|(b, p, _, _)| plan::bounded_stop_native(b, p));
             g.stop_whole = Some((final_req, whole));
         }
         g.stop_view

@@ -1512,7 +1512,7 @@ pub(super) fn prearm_compressed(
     raw_due: bool,
     deep: Option<crate::board::policy::deep::Want>,
 ) -> bool {
-    let deep_ok = deep.is_none() || deep_raw_settings(b, p).is_none();
+    let deep_ok = deep.is_none_or(|w| deep_raw_settings(b, p, w.wide).is_none());
     flow_on() && b.auto && raw_newest(b, p) && !raw_due && deep_ok
 }
 

@@ -398,7 +398,8 @@ fn the_value_of_the_record_before_is_the_analysis_whose_settings_were_checked() 
     assert!((row(&u) - 0.6e-6).abs() < 5e-9, "{}", row(&u));
     // the frame loop's measurement of the shown record arrives
     let shown = u.last[0].as_ref().and_then(|r| r.raw.as_ref()).map(|r| Arc::clone(&r.frame)).unwrap();
-    let theirs = analyze_samples(&shown.ch[0], shown.dt, 0.4 * u.m.ch[0].volts_per_div() as f64, 0.1, 0.9, false);
+    let lv = oos_dsp::measure::Levels::percent(0.1, 0.9);
+    let theirs = analyze_samples(&shown.ch[0], shown.dt, 0.4 * u.m.ch[0].volts_per_div() as f64, &lv, false);
     assert!((theirs.rise_time - 0.8e-6).abs() < 5e-9, "{}", theirs.rise_time);
     u.measured.ch[0] = Arc::new(theirs);
     assert!((row(&u) - 0.6e-6).abs() < 5e-9, "a row reads the frame loop's 10-90 % time: {}", row(&u));
