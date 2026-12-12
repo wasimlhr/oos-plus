@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Report a problem (ADR 0120, docs/report.md): the entry of the start menu, its page with what the report holds, and
-//! saving it on a USB stick or on the card (`/oos/reports`, the last `KEEP_MAX`); and the words of this unit that
+//! saving it on a USB stick or on the card (`/data/oos/reports`, the last `KEEP_MAX`); and the words of this unit that
 //! never go into a report. `cmd::report` puts the report together, `crate::report` (oos-system) redacts and packs it;
 //! the main loop makes it of the picture after the menu closed and hands it to `report_made`.
 
@@ -57,8 +57,9 @@ impl Default for ReportUi {
     }
 }
 
-/// Where the card keeps reports (ADR 0009: inside /oos).
-pub(super) const KEEP_DIR: &str = "/oos/reports";
+/// Where the card keeps reports. oos-plus: on the user partition beside the saved files (ADR 0093), not in /oos, which
+/// holds the system's files only; the control command writes there too (`crate::report::WRITE_DIRS`).
+pub(super) const KEEP_DIR: &str = "/data/oos/reports";
 
 impl Ui {
     /// The report the main loop made of the picture after Report a problem: the page opens with what it holds.
@@ -131,6 +132,12 @@ impl Ui {
                     let dir = self.report.stick_dir.clone();
                     self.report_save(&dir, false);
                 }
+            }
+            // oos-plus: without the user partition the folder would be in RAM, lost at power-off
+            Item::RepKeep
+                if self.report.keep_dir == std::path::Path::new(KEEP_DIR) && !crate::sysconf::user_partition() =>
+            {
+                self.toast("No user partition on the card: save on a USB stick")
             }
             Item::RepKeep => {
                 let dir = self.report.keep_dir.clone();

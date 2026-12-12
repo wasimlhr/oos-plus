@@ -30,7 +30,7 @@
 //!   replay <file>            runs a file of SCPI commands (scpi/replay.rs); a script goes on when it has ended
 //!   scpi <message>           host scripts only: a message that starts with : or * (no path), its answer printed
 //!   report <path>            a problem report of the next picture, an uncompressed tar (docs/report.md), into
-//!                            /oos/reports or onto the stick (/mnt/usb) only
+//!                            /data/oos/reports (oos-plus) or onto the stick (/mnt/usb) only
 //!   quit
 
 pub mod report;

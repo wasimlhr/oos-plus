@@ -26,7 +26,9 @@ pub const LOG_LINES: usize = 200;
 pub const UI_LOG: &str = "tmp/oos-ui.log";
 pub const CRASH_DIR: &str = "oos/crash";
 /// Where the control command `report <path>` may write (ADR 0009): the card's folder of reports and the stick.
-pub const WRITE_DIRS: [&str; 2] = ["/oos/reports", "/mnt/usb"];
+/// oos-plus: the card's folder is on the user partition (`/data/oos`, ADR 0093), since `/oos` holds the system's files
+/// only.
+pub const WRITE_DIRS: [&str; 2] = ["/data/oos/reports", "/mnt/usb"];
 
 /// A file below one of `WRITE_DIRS`, with no `.` or `..` on the way.
 pub fn path_ok(p: &Path) -> bool {

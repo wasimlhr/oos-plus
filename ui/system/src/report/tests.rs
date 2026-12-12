@@ -320,16 +320,18 @@ fn the_folder_of_the_tar_is_one_plain_name() {
 
 #[test]
 fn the_control_command_writes_only_to_the_reports_and_the_stick() {
-    for ok in ["/oos/reports/a.tar", "/mnt/usb/OOS/a.tar"] {
+    for ok in ["/data/oos/reports/a.tar", "/mnt/usb/OOS/a.tar"] {
         assert!(path_ok(Path::new(ok)), "{}", ok);
     }
+    // oos-plus: /oos holds the system's files only (ADR 0093), the reports are on the user partition
     for bad in [
         "/rigol/data/a.tar",
-        "/oos/reports/../system.conf",
+        "/data/oos/reports/../setups/a",
         "/mnt/usb/../../rigol/data/a.tar",
-        "/oos/reports",
-        "/oos/reportsx/a.tar",
-        "oos/reports/a.tar",
+        "/data/oos/reports",
+        "/data/oos/reportsx/a.tar",
+        "data/oos/reports/a.tar",
+        "/oos/reports/a.tar",
         "/tmp/a.tar",
     ] {
         assert!(!path_ok(Path::new(bad)), "{}", bad);

@@ -16,8 +16,8 @@ problem**. Nothing is sent anywhere: you look at what it holds, save it, and att
 4. Save it:
    - **Save on USB stick**: into the folder `OOS` of a stick in the front port, as
      `oos-report-20261211-1400.tar` (the date and hour in UTC; `-2` and on for more of the same hour).
-   - **Keep on the scope**: under `/oos/reports` on the card, for SSH or SFTP. The scope keeps the last five reports,
-     8 MiB at most; the oldest go first.
+   - **Keep on the scope**: under `/data/oos/reports` on the card (the user partition, beside your saved files), for
+     SSH or SFTP. The scope keeps the last five reports, 8 MiB at most; the oldest go first.
 
 The report is let go when its page closes; open Report a problem again for a new one.
 
