@@ -16,11 +16,17 @@ class DockerChecks(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.bin = Path(tmp.name)
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}")
-        self.fake("docker", """case "$*" in
+        # oos-plus: the legacy builder (`build`) and the arm64 image made again (`run`, `commit`, `rm`, `rmi`); a
+        # commit leaves an arm64 image, which the platform answers from then on
+        self.fake("docker", f"""case "$*" in
     'buildx version') [ "$BUILDX" = yes ];;
-    'image inspect --format {{.Os}}/{{.Architecture}} '*) echo "$PLATFORM";;
+    'image inspect --format {{{{.Os}}}}/{{{{.Architecture}}}} '*) cat "{self.bin}/made" 2>/dev/null || echo "$PLATFORM";;
     'image inspect '*) [ "$CACHED" = yes ];;
     'buildx build --load --platform linux/arm64 -t '*) cat >/dev/null; echo built >&2;;
+    'build --platform linux/arm64 -t '*) cat >/dev/null; echo legacy >&2;;
+    'run --platform linux/arm64 --name '*) ;;
+    'commit '*) echo linux/arm64 > "{self.bin}/made";;
+    'rm '* | 'rmi '*) ;;
     *) exit 99;;
 esac
 """)
@@ -37,10 +43,17 @@ esac
             env=dict(self.env, BUILDX=buildx, PLATFORM=platform, CACHED=cached),
         )
 
-    def test_missing_buildx(self):
-        result = self.image(buildx="no")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Install or enable the Docker Buildx plugin", result.stderr)
+    # oos-plus: Docker without buildx (Ubuntu's docker.io in WSL) builds with the legacy builder; an arm64 image it
+    # made for the host's architecture is made again in an arm64 container and then passes the platform check
+    def test_missing_buildx_builds_with_the_legacy_builder(self):
+        result = self.image(buildx="no", cached="no")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"^test:[0-9a-f]{12}\n$")
+        self.assertIn("legacy", result.stderr)
+        self.assertNotIn("built again", result.stderr)
+        result = self.image(buildx="no", platform="linux/amd64", cached="no")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("built again with docker run and commit", result.stderr)
 
     def test_wrong_platform(self):
         for cached in ("yes", "no"):
