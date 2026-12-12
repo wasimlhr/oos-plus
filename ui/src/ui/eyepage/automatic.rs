@@ -762,7 +762,10 @@ mod performance_and_timing_tests {
             let records = ui.azr.page.records;
             let status = ui.azr.page.status.clone();
             ui.m.ch[1].on = false;
-            let required = automatic || large;
+            // oos-plus: a rate from the record turns the automatic setup on (`eye_update`), so the rail is required
+            // also where the loop asked for it off
+            assert_eq!(ui.azr.eye_auto.enabled, automatic || ui.m.eye_from_record);
+            let required = ui.azr.eye_auto.enabled || large;
             assert_eq!(ui.eye_current_missing(), required.then_some((WaveId::Ch(1), "rail")));
             let expected = if required { "9.9E37" } else { &before };
             assert_eq!(q(&mut scpi, &mut ui, &cv, ":EYE:ITEM? UI"), expected);

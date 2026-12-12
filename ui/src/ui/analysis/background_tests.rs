@@ -450,10 +450,11 @@ fn a_missing_power_source_clears_the_readings_at_once() {
     next_record(&mut ui, 3.0);
     ui.last[0].as_mut().unwrap().ch[1].clear();
     ui.analyzer_update_live();
-    assert_eq!(ui.azr.power, ["CH2 is off: Switch on source in the menu"]);
+    // oos-plus: the missing source says only that (`magnetic.rs`)
+    assert_eq!(ui.azr.power, ["CH2 is off"]);
     finish(&jobs, &results, &mut plan, 0.0);
     ui.analysis_poll();
-    assert_eq!(ui.azr.power, ["CH2 is off: Switch on source in the menu"]);
+    assert_eq!(ui.azr.power, ["CH2 is off"]);
 }
 
 // Break it catches: a spectrum computed at once for another screen that drops the power record waiting, or power rows

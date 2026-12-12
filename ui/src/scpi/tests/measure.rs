@@ -1380,6 +1380,9 @@ mod fence {
         {
             let mut g = shared.lock().unwrap();
             g.final_ack = g.final_req;
+            // oos-plus: the thread says that this STOP reads no whole record (`Shared::stop_whole`), else a `*OPC?`
+            // waits for it (`Ui::stop_whole_waits`); the views are read again, as this test asks
+            g.stop_whole = Some((g.final_req, false));
         }
         ui.step(0.05);
         let old = ui.m.hw_stamp;

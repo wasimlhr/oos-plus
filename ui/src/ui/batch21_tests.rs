@@ -83,8 +83,9 @@ fn the_gear_sheet_is_the_grouped_menu_with_every_group_and_entry() {
         ("Analysis", vec![Open(M::Measure), Open(M::Cursor), Open(M::Math), Open(M::Ref), Open(M::Sim), Open(M::Decode), Open(M::Bus), Open(M::Mask)]),
         ("Analysers", vec![Open(M::Spectrum), Open(M::Eye), Open(M::Power), Open(M::Bode), IdentifyAct, Open(M::Magnetic), Open(M::Inverter), Open(M::Dpt)]),
         ("Instruments", vec![Open(M::Dvm), Open(M::Logger)]),
-        ("Display", vec![Open(M::Display), Open(M::Horizontal), NavHist]),
-        ("System", vec![Open(M::Utility), Open(M::Storage), Shot, QuickRun, LockAct, PowerAct]),
+        // Screenshot in Display, Report a problem in its place in System (upstream #1145)
+        ("Display", vec![Open(M::Display), Open(M::Horizontal), NavHist, Shot]),
+        ("System", vec![Open(M::Utility), Open(M::Storage), ReportAct, QuickRun, LockAct, PowerAct]),
     ];
     for (name, items) in want {
         let grp = g.groups.iter().find(|x| x.name == name).unwrap();
