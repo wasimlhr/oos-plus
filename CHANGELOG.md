@@ -552,6 +552,8 @@ Fixed:
   can still stop the acquisition one batch late (#974) ([trigger lock-in](docs/fork/trigger-lockin.md)).
 - I2C software data triggers honor Read, Write and Either direction for any-byte and multi-byte matches
   ([First Steps](wiki/First-Steps.md)).
+- The I2C trace on the plot reads Peak detect and min/max records by the means of neighbouring points, as the
+  decoder table does, and no longer draws false words (upstream #1161).
 - IPv6 off (`net.ipv6`, the default) now really switches IPv6 off: the scope takes no IPv6 address on Ethernet, WLAN
   or the USB cable. Before, off only kept the services on IPv4, and the scope still took IPv6 addresses from the
   router that were made from its MAC address and with it carried an identifier of the SD card
