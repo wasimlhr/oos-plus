@@ -431,12 +431,14 @@ mod tests {
         };
         let n = n_ch();
         let (shared, mut u) = fresh();
+        // oos-plus: SCPI takes ADC too (`selfcal_remote`), so its message names both options
         let e = u.selfcal_remote("2,BOGUS").unwrap_err();
-        assert_eq!(e, "\"BOGUS\": the only option is ZERO");
+        assert_eq!(e, "\"BOGUS\": the options are zero and adc, each at most once");
         let e = u.selfcal_remote_words(&["2", "zero", "x"]).unwrap_err();
         assert_eq!(e, "\"zero x\": the options are zero and adc, each at most once");
-        assert_eq!(u.selfcal_remote("2,ZERO,ZERO").unwrap_err(), "\"2,ZERO,ZERO\": a channel and ZERO at most");
-        let scpi = ["2,BOGUS", "2,", "2,ZER", "2,ZEROS", "2,ADC", "2,ZERO,ZERO", "2,ZERO,BOGUS", "0,zero,", "2,1"];
+        let e = u.selfcal_remote("2,ZERO,ADC,ZERO").unwrap_err();
+        assert_eq!(e, "\"2,ZERO,ADC,ZERO\": a channel, ZERO and ADC at most");
+        let scpi = ["2,BOGUS", "2,", "2,ZER", "2,ZEROS", "2,ADC,ADC", "2,ZERO,ZERO", "2,ZERO,BOGUS", "0,zero,", "2,1"];
         let fifo = ["2 bogus", "2 zero bogus", "2 zero zero", "2 adc adc", "2 zero adc x", "2 adc zero adc"];
         for bad in scpi.iter().map(|a| (true, a)).chain(fifo.iter().map(|a| (false, a))) {
             if bad.0 {
@@ -450,7 +452,7 @@ mod tests {
         }
         // the valid forms: (SCPI argument or FIFO words, channels, AFE zero, ADC cores)
         let all: Vec<usize> = (0..n).collect();
-        let good: [(bool, &str, Vec<usize>, bool, bool); 10] = [
+        let good: [(bool, &str, Vec<usize>, bool, bool); 11] = [
             (true, "0", all.clone(), false, false),
             (true, "2,ZERO", vec![1], true, false),
             (true, "2,Zero", vec![1], true, false),
@@ -458,6 +460,7 @@ mod tests {
             (true, "+1", vec![0], false, false),
             (true, "01,ZERO", vec![0], true, false),
             (true, "9", vec![n - 1], false, false),
+            (true, "2,Adc,ZERO", vec![1], true, true),
             (false, "2 zero", vec![1], true, false),
             (false, "0 ADC Zero", all, true, true),
             (false, "1 adc", vec![0], false, true),
