@@ -9,6 +9,7 @@
 
 use super::*;
 use super::stop_whole::raw_whole;
+use crate::fastdraw::FAST_WEIGHT;
 
 /// How long the parts of a frame took (ms): the `stats` line of the console reads them, and the fast path sizes its
 /// share of a screen by them (`fast_budget`). The times of the frame loop are smoothed over the frames; those of the
@@ -52,8 +53,9 @@ pub(crate) struct FastPath {
     pub n: f32,
     /// the merge's wait for a batch due in the step (ms, smoothed; `Pipe::await_due`), a part of `FrameTimes::step`
     pub wait: f32,
-    /// the collected differences per channel (`fastdraw::diff_span`), zero between screens
-    acc: [Vec<u16>; NCH],
+    /// the collected frames per channel, lines as differences (`fastdraw::diff_span`), dots as saturating pixels
+    /// (`oos_dsp::columns::dot_span`); zero between screens
+    pub(super) acc: [Vec<u16>; NCH],
 }
 
 impl Default for FastPath {
@@ -1704,8 +1706,8 @@ impl Ui {
                 }
             }
         }
-        // the maps: each channel's frames collected as differences (`fastdraw::diff_span`), in bands of columns so one
-        // channel alone also spreads over the cores, then summed into the map once
+        // the maps: each channel's frames collected (`fast_deposit_t`: lines as differences, dots as pixels), in bands
+        // of columns so one channel alone also spreads over the cores, then added to the map once
         let m = &self.m;
         let on: Vec<usize> = (0..NCH).filter(|&c| m.ch[c].on).collect();
         for &c in &on {
@@ -1715,46 +1717,59 @@ impl Ui {
         }
         let bands = if frames.len() < 2 || on.is_empty() { 1 } else { (helpers + 1).div_ceil(on.len()) };
         let band_cols = w.div_ceil(bands).max(1);
-        let mut jobs: Vec<(usize, usize, &mut [u16])> = Vec::new();
-        for (c, acc) in self.fast.acc.iter_mut().enumerate() {
-            if on.contains(&c) {
-                jobs.extend(acc.chunks_mut(band_cols * (h + 1)).enumerate().map(|(b, band)| (c, b * band_cols, band)));
+        // the frames collected as differences, folded before they could wrap; or, with a dense frame of dots in the
+        // call, as saturating pixels in one go
+        let groups = diff_groups(&placed);
+        let pixels = groups.is_none();
+        let groups = groups.unwrap_or_else(|| std::iter::once(0..placed.len()).collect());
+        let mut t_fold = std::time::Duration::ZERO;
+        for group in groups {
+            let (frames, placed) = (&frames[group.clone()], &placed[group]);
+            let mut jobs: Vec<(usize, usize, &mut [u16])> = Vec::new();
+            for (c, acc) in self.fast.acc.iter_mut().enumerate() {
+                if on.contains(&c) {
+                    jobs.extend(
+                        acc.chunks_mut(band_cols * (h + 1)).enumerate().map(|(b, band)| (c, b * band_cols, band)),
+                    );
+                }
             }
+            crate::fastdraw::par_each(helpers, jobs, |(c, c_lo, band)| {
+                for (f, p) in frames.iter().zip(placed) {
+                    fast_deposit_t(m, (w, h), c, (&mut *band, c_lo), f, &p.plan, pixels);
+                }
+            });
+            // the rows the frames touched, per channel: only those are added (a trace covers a part of the height)
+            let rows: [(usize, usize); NCH] = std::array::from_fn(|c| {
+                placed.iter().fold((usize::MAX, 0), |(a, b), p| {
+                    let (x, y) = match &p.plan {
+                        FastPlan::Raw { drawn: false, .. } => (usize::MAX, 0),
+                        FastPlan::Raw { spans, .. } => spans[c].as_ref().map_or((0, h), crate::fastdraw::span_rows),
+                        // a screen record: its points' rows (a segment between two points stays between them)
+                        FastPlan::Rec(rec) => rec_rows(m, h, c, &rec.ch[c]),
+                    };
+                    (a.min(x), b.max(y))
+                })
+            });
+            let t2 = std::time::Instant::now();
+            let pairs: Vec<(usize, &mut Vec<u16>, &mut Vec<u16>)> = self
+                .ph
+                .map
+                .iter_mut()
+                .zip(self.fast.acc.iter_mut())
+                .enumerate()
+                .filter(|(c, _)| on.contains(c))
+                .map(|(c, (a, b))| (c, a, b))
+                .collect();
+            crate::fastdraw::par_each(helpers, pairs, |(c, map, acc)| {
+                let fold = if pixels { crate::fastdraw::fold_dots_t } else { crate::fastdraw::fold_t };
+                fold(map, acc, w, h, band_cols, rows[c].0..rows[c].1)
+            });
+            t_fold += t2.elapsed();
         }
-        crate::fastdraw::par_each(helpers, jobs, |(c, c_lo, band)| {
-            for (f, p) in frames.iter().zip(&placed) {
-                fast_deposit_t(m, (w, h), c, band, c_lo, f, &p.plan);
-            }
-        });
-        // the rows the frames touched, per channel: only those are added (a trace covers a part of the height)
-        let rows: [(usize, usize); NCH] = std::array::from_fn(|c| {
-            placed.iter().fold((usize::MAX, 0), |(a, b), p| {
-                let (x, y) = match &p.plan {
-                    FastPlan::Raw { drawn: false, .. } => (usize::MAX, 0),
-                    FastPlan::Raw { spans, .. } => spans[c].as_ref().map_or((0, h), crate::fastdraw::span_rows),
-                    // a screen record: its points' rows (a segment between two points stays between them)
-                    FastPlan::Rec(rec) => rec_rows(m, h, c, &rec.ch[c]),
-                };
-                (a.min(x), b.max(y))
-            })
-        });
-        let t2 = std::time::Instant::now();
-        let pairs: Vec<(usize, &mut Vec<u16>, &mut Vec<u16>)> = self
-            .ph
-            .map
-            .iter_mut()
-            .zip(self.fast.acc.iter_mut())
-            .enumerate()
-            .filter(|(c, _)| on.contains(c))
-            .map(|(c, (a, b))| (c, a, b))
-            .collect();
-        crate::fastdraw::par_each(helpers, pairs, |(c, map, acc)| {
-            crate::fastdraw::fold_t(map, acc, w, h, band_cols, rows[c].0..rows[c].1)
-        });
         let (a, b) = ((t1 - t0).as_secs_f32() * 1e3, t1.elapsed().as_secs_f32() * 1e3);
         self.fast.t_ab.0 += 0.05 * (a - self.fast.t_ab.0);
         self.fast.t_ab.1 += 0.05 * (b - self.fast.t_ab.1);
-        self.fast.t_fold += 0.05 * (t2.elapsed().as_secs_f32() * 1e3 - self.fast.t_fold);
+        self.fast.t_fold += 0.05 * (t_fold.as_secs_f32() * 1e3 - self.fast.t_fold);
         self.fast.n += 0.05 * (frames.len() as f32 - self.fast.n);
         trig
     }
@@ -1789,6 +1804,10 @@ pub struct FastFrame {
     pub plan: FastPlan,
     pub triggered: bool,
     pub fold: [Option<crate::fastdraw::Fold>; NCH],
+    /// at most how many spans or dots of `FAST_WEIGHT` the frame puts on one column of a channel that is on (`Ui::
+    /// fast_draw_all` folds the differences before their sum could wrap); None: no bound, the dots of a dense frame,
+    /// which are collected as saturating pixels
+    pub per_column: Option<usize>,
 }
 
 /// Helper threads of the fast path (`Ui::fast_draw_all`): none while the deposit workers have batches to draw, where
@@ -1827,14 +1846,15 @@ pub fn fast_plan(
     if x_per_sample > 0.5 || f.envelope || f.roll || f.scan || crate::wave::drawn_as_record(f, m) {
         // the record's 3600 points: fewer thin out the picture of a fast signal (at 8 samples a period, two points a
         // column lit a fifth fewer pixels than 3600, and those a sixth fewer than a nearly continuous curve)
-        let rec = crate::wave::to_record(f, m, 3600, window, t_first);
+        let rec = crate::wave::to_record(f, m, FAST_POINTS, window, t_first);
         // the statistics on the screen record, as the measurements of a sparse record; none of a frame drawn as its
         // record, as on the workers (`framestats::fold_frame`): its measurements come from the record path
         let counts = !crate::wave::drawn_as_record(f, m);
         let fold =
             std::array::from_fn(|c| (counts && fold[c] && m.ch[c].on).then(|| crate::fastdraw::Fold::of(&rec.ch[c])));
         let triggered = rec.triggered;
-        return FastFrame { plan: FastPlan::Rec(rec), triggered, fold };
+        let per_column = Some(record_per_column(w));
+        return FastFrame { plan: FastPlan::Rec(rec), triggered, fold, per_column };
     }
     let src = &f.ch[m.trig_src];
     let col = (1.0 / x_per_sample).floor().clamp(1.0, 256.0) as usize;
@@ -1846,7 +1866,7 @@ pub fn fast_plan(
     if t.wrong {
         let spans = std::array::from_fn(|_| None);
         let plan = FastPlan::Raw { ti: t.ti, class, off, spans, drawn: false };
-        return FastFrame { plan, triggered: false, fold: [None; NCH] };
+        return FastFrame { plan, triggered: false, fold: [None; NCH], per_column: Some(0) };
     }
     let ti = t.ti;
     let used = |c: usize| m.ch[c].on && !f.ch[c].is_empty();
@@ -1862,7 +1882,21 @@ pub fn fast_plan(
             crate::fastdraw::Fold::of(&v[i0..i1.max(i0)])
         })
     });
-    FastFrame { plan: FastPlan::Raw { ti, class, off, spans, drawn: true }, triggered: t.triggered, fold }
+    // lines: one span a column (`fastdraw::spans`); dots: every sample of a column, without a bound
+    let per_column = (!m.dots.yt()).then_some(1);
+    FastFrame { plan: FastPlan::Raw { ti, class, off, spans, drawn: true }, triggered: t.triggered, fold, per_column }
+}
+
+/// At most how many spans or dots a screen record of `FAST_POINTS` points puts on one column of a channel in a `w`
+/// columns wide picture (`wave::trace_columns`), without looking at its points. The points are `w / FAST_POINTS`
+/// columns apart (the record spans the screen), so a column holds at most `FAST_POINTS / w + 1` of them. Dots: one
+/// for each of those points, or for each min/max pair with a point there. Lines: one span for each run of finite points
+/// that reaches the column (`oos_dsp::lines`, `wave::trace_points`: a point that is not finite ends the line, and the
+/// columns of the points rise), each with a point there. That is the most found; the other two are reserve, for the
+/// rounding of the columns and for a pair or run that crosses a column without a point in it (only in a picture wider
+/// than `FAST_POINTS`). 6 at a width of 970.
+fn record_per_column(w: usize) -> usize {
+    FAST_POINTS / w.max(1) + 3
 }
 
 /// The rows (first, last + 1) the points `v` of channel `c` of a screen record fall on, within a map `h` high.
@@ -1880,16 +1914,44 @@ fn rec_rows(m: &Model, h: usize, c: usize, v: &[f32]) -> (usize, usize) {
     (a.max(0.0) as usize, (b.max(-1.0) + 1.0).min(h as f32) as usize)
 }
 
-/// Channel `c` of a placed frame into a band of its collected differences (`fastdraw::diff_span`): the columns
-/// `c_lo ..` of a map `w` x `h`, `h + 1` rows of them.
+/// The points of a sparse frame's screen record in the fast path (`fast_plan`).
+const FAST_POINTS: usize = 3600;
+
+/// A full queue of screen records in a picture as wide as the screen's (970 columns) is one group of differences
+/// (`diff_groups`, `record_per_column`).
+const _: () = assert!(crate::board::QUEUE_MAX * (FAST_POINTS / 970 + 3) * FAST_WEIGHT as usize <= u16::MAX as usize);
+
+/// The frames of a call (`Ui::fast_draw_all`) in groups whose spans and dots fit the wrapping `u16` differences: a
+/// group's spans of weight `FAST_WEIGHT` (`FastFrame::per_column`) on one column, so on one pixel, sum to at most
+/// 65,535, and its fold is exact. A full queue of hardware frames (`QUEUE_MAX`) is one group. None when a frame has
+/// no bound (dense dots) or does not fit a group of its own (a record in a picture one column wide): the call
+/// collects saturating pixels then.
+pub(super) fn diff_groups(placed: &[FastFrame]) -> Option<Vec<std::ops::Range<usize>>> {
+    let mut groups = Vec::new();
+    let (mut start, mut sum) = (0, 0usize);
+    for (i, p) in placed.iter().enumerate() {
+        let add = p.per_column?.checked_mul(FAST_WEIGHT as usize).filter(|&a| a <= u16::MAX as usize)?;
+        if sum > 0 && sum + add > u16::MAX as usize {
+            groups.push(start..i);
+            (start, sum) = (i, 0);
+        }
+        sum += add;
+    }
+    groups.push(start..placed.len());
+    Some(groups)
+}
+
+/// Channel `c` of a placed frame into a band of its collected differences (`fastdraw::diff_span`) or, with `pixels`,
+/// of its collected saturating pixels (`oos_dsp::columns::dot_span`; the dots of a dense frame, `diff_groups`): the
+/// columns `c_lo ..` of a map `w` x `h`, `h + 1` rows of them.
 pub fn fast_deposit_t(
     m: &Model,
     (w, h): (usize, usize),
     c: usize,
-    band: &mut [u16],
-    c_lo: usize,
+    (band, c_lo): (&mut [u16], usize),
     f: &crate::board::Frame,
     p: &FastPlan,
+    pixels: bool,
 ) {
     if !m.ch[c].on {
         return;
@@ -1900,16 +1962,17 @@ pub fn fast_deposit_t(
                 let bw = band.len() / (h + 1);
                 let c_hi = (c_lo + bw) as i32;
                 let trace = crate::wave::Trace::record(c, m, rec);
+                let put = if pixels { oos_dsp::columns::dot_span } else { crate::fastdraw::diff_span };
                 crate::wave::trace_columns(w, h, &trace, (c_lo as i32, c_hi), |cx, r0, r1, wt| {
-                    crate::fastdraw::diff_span(band, bw, cx as usize - c_lo, r0 as usize, r1 as usize, wt);
+                    put(band, bw, cx as usize - c_lo, r0 as usize, r1 as usize, wt);
                 });
             }
         }
         FastPlan::Raw { drawn: false, .. } => {}
         FastPlan::Raw { ti, spans, .. } => match &spans[c] {
-            Some(s) => crate::fastdraw::add_spans_t(band, h, c_lo, s, 24),
+            Some(s) => crate::fastdraw::add_spans_t(band, h, c_lo, s, FAST_WEIGHT, pixels),
             None if !f.ch[c].is_empty() => {
-                crate::fastdraw::deposit_dots_t(band, h, c_lo, &f.ch[c], &raw_map(m, w, h, c, f, *ti), 24)
+                crate::fastdraw::deposit_dots_t(band, h, c_lo, &f.ch[c], &raw_map(m, w, h, c, f, *ti), FAST_WEIGHT)
             }
             None => {}
         },

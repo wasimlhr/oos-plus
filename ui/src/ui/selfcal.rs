@@ -7,6 +7,7 @@
 
 use super::menu_text::on_off;
 use super::*;
+use crate::words::kw;
 
 /// Minutes the scope should run before a calibration.
 const WARM_UP_MIN: f64 = 30.0;
@@ -14,7 +15,7 @@ const WARM_UP_MIN: f64 = 30.0;
 /// UI state of the page.
 #[derive(Default)]
 pub struct State {
-    /// 0 = all channels, 1..4 = CHn
+    /// 0 = all channels of the model, 1..n = CHn (n = `n_ch()`)
     pub ch: usize,
     pub zero: bool,
     /// ADC core gain/offset calibration first (all inputs of the set disconnected)
@@ -80,7 +81,7 @@ impl Ui {
     pub(super) fn cal_options(&self, it: Item) -> Option<Vec<String>> {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect();
         Some(match it {
-            Item::CalCh => v(&["All", "CH1", "CH2", "CH3", "CH4"]),
+            Item::CalCh => Self::cal_ch_options(n_ch()),
             Item::CalZero | Item::CalAdc => v(&["Off", "On"]),
             _ => return None,
         })
@@ -136,7 +137,7 @@ impl Ui {
 
     pub(super) fn cal_adjust(&mut self, it: Item, d: i32) -> bool {
         match it {
-            Item::CalCh => self.cal.ch = (self.cal.ch as i32 + d).rem_euclid(5) as usize,
+            Item::CalCh => self.cal.ch = Self::cal_ch_step(self.cal.ch, d, n_ch()),
             Item::CalZero => self.cal.zero = !self.cal.zero,
             Item::CalAdc => self.cal.adc = !self.cal.adc,
             Item::CalStatus => {}
@@ -158,7 +159,7 @@ impl Ui {
                 };
                 if self.cal.armed.is_some_and(|t| self.now - t < 10.0) {
                     self.cal.armed = None;
-                    let chans: Vec<usize> = if self.cal.ch == 0 { (0..NCH).collect() } else { vec![self.cal.ch - 1] };
+                    let chans = Self::cal_plan(self.cal.ch, n_ch());
                     let mut g = crate::wave::hw(&sh);
                     (g.cal_req, g.cal_result, g.cal_cancel) = (Some((chans, self.cal.zero, self.cal.adc)), None, false);
                     drop(g);
@@ -198,22 +199,49 @@ impl Ui {
         self.cal_status()
     }
 
-    /// Remote test hook (`/tmp/oos-ui.ctl`: `selfcal 0..4 [zero]`, `selfcal cancel`): starts without the dialog.
-    pub fn selfcal_remote(&mut self, arg: &str, zero: bool) {
-        self.selfcal_remote_full(arg, zero, false)
+    /// Remote start through SCPI, `:CALibrate:STARt 0..n[,ZERO]` with its argument as sent (n the channels of the
+    /// model): starts without the dialog. A channel that is not a number, a second parameter other than `ZERO` (any
+    /// letter case) or a third parameter starts nothing and changes nothing on the page (#1192, #1197): a run of All
+    /// takes up to about 80 minutes, a typo must not start it, nor a run without the AFE zero asked for.
+    /// oos-plus: `ADC` (any letter case) is a further option, the ADC core calibration, as on the control FIFO
+    /// (docs/scpi/calibration.md); each option at most once, so a third parameter is one only as `ZERO,ADC`.
+    pub fn selfcal_remote(&mut self, arg: &str) -> Result<(), String> {
+        let p: Vec<&str> = arg.split(',').map(str::trim).collect();
+        if p.len() > 3 {
+            return Err(format!("{arg:?}: a channel, ZERO and ADC at most"));
+        }
+        self.selfcal_remote_start(p[0], &p[1..], true)
     }
 
-    /// `selfcal_remote` with the ADC core calibration.
-    pub fn selfcal_remote_full(&mut self, arg: &str, zero: bool, adc: bool) {
+    /// Remote start through the control FIFO, `selfcal 0..n [zero] [adc]` split at blanks, the channel first: as
+    /// `selfcal_remote`, with the ADC core calibration as a second option.
+    pub fn selfcal_remote_words(&mut self, words: &[&str]) -> Result<(), String> {
+        let (ch, opts) = words.split_first().unwrap_or((&"", &[]));
+        self.selfcal_remote_start(ch, opts, true)
+    }
+
+    /// The start of both: every argument is checked before the page changes.
+    fn selfcal_remote_start(&mut self, arg: &str, opts: &[&str], adc_ok: bool) -> Result<(), String> {
+        let n = n_ch();
+        let Some(ch) = Self::cal_ch_arg(arg, n) else {
+            return Err(format!("{arg:?} is not a channel: 0 for All, 1 to {n} for one"));
+        };
+        let Some((zero, adc)) = Self::cal_opts_arg(opts, adc_ok) else {
+            let allowed =
+                if adc_ok { "the options are zero and adc, each at most once" } else { "the only option is ZERO" };
+            return Err(format!("{:?}: {allowed}", opts.join(" ")));
+        };
         self.cal.adc = adc;
-        if arg == "cancel" {
-            self.cal_activate(Item::CalCancel);
-            return;
-        }
-        self.cal.ch = arg.parse::<usize>().unwrap_or(0).min(4);
+        self.cal.ch = ch;
         self.cal.zero = zero;
         self.cal.armed = Some(self.now);
         self.cal_activate(Item::CalStart);
+        Ok(())
+    }
+
+    /// Remote cancel (`:CALibrate:CANCel`, `selfcal cancel`): as Cancel on the page.
+    pub fn selfcal_remote_cancel(&mut self) {
+        self.cal_activate(Item::CalCancel);
     }
 
     /// Close begins (drain.rs): a run the acquisition thread has not taken yet is dropped, one still measuring is
@@ -229,6 +257,43 @@ impl Ui {
             }
             // reset by the next start of a run, so a cancel with nothing running is harmless
             g.cal_cancel = true;
+        }
+    }
+
+    /// The Channels list for a model with `channels` analog inputs (`n_ch()`, from `platform().caps`): All, then
+    /// CH1..CHn.
+    fn cal_ch_options(channels: usize) -> Vec<String> {
+        std::iter::once("All".to_string()).chain((1..=channels).map(|c| format!("CH{c}"))).collect()
+    }
+
+    /// One step through the Channels list (All, CH1..CHn), cycling.
+    fn cal_ch_step(ch: usize, d: i32, channels: usize) -> usize {
+        (ch as i32 + d).rem_euclid(channels as i32 + 1) as usize
+    }
+
+    /// The channel of the remote start (`selfcal`, `:CALibrate:STARt`): 0 = All, a number above the model's channels
+    /// its last channel, also one too large for `usize`; anything else (empty, negative, `CH2`, `2.0`) is none.
+    fn cal_ch_arg(arg: &str, channels: usize) -> Option<usize> {
+        let digits = arg.strip_prefix('+').unwrap_or(arg);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(digits.parse::<usize>().map_or(channels, |c| c.min(channels)))
+    }
+
+    /// The options after the channel of a remote start: `ZERO` (the AFE zero) and, with `adc_ok`, `ADC` (the ADC
+    /// cores), any letter case, each at most once; (zero, adc), or None for any other word.
+    fn cal_opts_arg(opts: &[&str], adc_ok: bool) -> Option<(bool, bool)> {
+        let zero = opts.iter().filter(|o| kw(o, "ZERO")).count();
+        let adc = if adc_ok { opts.iter().filter(|o| kw(o, "ADC")).count() } else { 0 };
+        (zero <= 1 && adc <= 1 && zero + adc == opts.len()).then_some((zero == 1, adc == 1))
+    }
+
+    /// The channel indices a run calibrates: every channel of the model for All, else the one chosen.
+    fn cal_plan(ch: usize, channels: usize) -> Vec<usize> {
+        match ch.min(channels) {
+            0 => (0..channels).collect(),
+            c => vec![c - 1],
         }
     }
 
@@ -270,6 +335,143 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selfcal_offers_and_runs_only_the_channels_of_the_model() {
+        // #1173: a DHO802 or DHO812 has two analog inputs; its list, All and the remote start stop at CH2
+        let want = [
+            ("DHO802", 2),
+            ("DHO804", 4),
+            ("DHO812", 2),
+            ("DHO814", 4),
+            ("DHO824", 4),
+            ("DHO914", 4),
+            ("DHO914-EDU", 4),
+            ("DHO914S", 4),
+            ("DHO924", 4),
+            ("DHO924S", 4),
+            ("DHO924-EDU", 4),
+            // the series forced by hand when the model is unreadable
+            ("DHO900", 4),
+        ];
+        // every entry of the model table, so that a new model needs its line here
+        let table: Vec<&str> = oos_hal::dho::target::MODEL_TABLE.iter().map(|e| e.0).collect();
+        let listed: Vec<&str> = want.iter().map(|e| e.0).collect();
+        assert!(table.iter().all(|m| listed.contains(m)), "the model table {table:?} has a model not in {listed:?}");
+        for (model, n) in want {
+            let channels = oos_hal::model::lookup(model).unwrap().channels.min(NCH);
+            assert_eq!(channels, n, "{model}");
+            let names: Vec<String> = (1..=n).map(|c| format!("CH{c}")).collect();
+            assert_eq!(Ui::cal_ch_options(channels), [vec!["All".to_string()], names].concat(), "{model}");
+            // the knob cycles through All and the model's channels, both ways
+            let mut ch = 0;
+            for step in 1..=n + 1 {
+                ch = Ui::cal_ch_step(ch, 1, channels);
+                assert_eq!(ch, step % (n + 1), "{model}");
+            }
+            assert_eq!(Ui::cal_ch_step(0, -1, channels), n, "{model}");
+            // All runs every channel of the model, a single channel only itself
+            assert_eq!(Ui::cal_plan(0, channels), (0..n).collect::<Vec<_>>(), "{model}");
+            for c in 1..=n {
+                assert_eq!(Ui::cal_plan(c, channels), vec![c - 1], "{model}");
+            }
+            // a remote number above the model's channels is its last one; what is not a number is no channel (#1192)
+            assert_eq!(Ui::cal_ch_arg("0", channels), Some(0), "{model}");
+            assert_eq!(Ui::cal_ch_arg("1", channels), Some(1), "{model}");
+            assert_eq!(Ui::cal_ch_arg("4", channels), Some(n), "{model}");
+            assert_eq!(Ui::cal_ch_arg("9", channels), Some(n), "{model}");
+            assert_eq!(Ui::cal_ch_arg("+1", channels), Some(1), "{model}");
+            assert_eq!(Ui::cal_ch_arg("99999999999999999999999", channels), Some(n), "{model}: above usize");
+            for bad in ["x", "", "+", "CH2", "-1", "2.0", " 2", "1e3"] {
+                assert_eq!(Ui::cal_ch_arg(bad, channels), None, "{model} {bad:?}");
+            }
+        }
+        // the page and the remote start take the unit's model (the host's is a DHO924S)
+        let shared: crate::board::HwShared = Default::default();
+        let mut u = Ui::new(Source::Hw { shared: shared.clone(), seen: 0 });
+        assert_eq!(u.cal_options(Item::CalCh).unwrap().len(), n_ch() + 1);
+        u.selfcal_remote("0").unwrap();
+        assert_eq!(crate::wave::hw(&shared).cal_req.as_ref().unwrap().0, (0..n_ch()).collect::<Vec<_>>());
+    }
+
+    // Break it catches (#1192): a remote start with a channel that is not a number running All (up to about
+    // 80 minutes), or leaving the page's Channels, AFE zero and ADC cores changed by the refused start; a number above
+    // the model's channels not running its last one.
+    #[test]
+    fn a_remote_start_without_a_channel_number_starts_nothing() {
+        let shared: crate::board::HwShared = Default::default();
+        let mut u = Ui::new(Source::Hw { shared: shared.clone(), seen: 0 });
+        u.cal.ch = 1;
+        let e = u.selfcal_remote_words(&["CH2", "zero", "adc"]).unwrap_err();
+        assert_eq!(e, format!("\"CH2\" is not a channel: 0 for All, 1 to {} for one", n_ch()));
+        // the control FIFO's line, as `:CALibrate:STARt` (scpi/tests/system.rs)
+        for bad in ["CH2", "-1", "2.0", "all", "x1"] {
+            crate::cmd::run(&mut u, &format!("selfcal {bad} zero adc"));
+            assert!(crate::wave::hw(&shared).cal_req.is_none(), "{bad:?} started a run");
+            assert_eq!((u.cal.ch, u.cal.zero, u.cal.adc, u.cal.armed), (1, false, false, None), "{bad:?}");
+            assert!(!u.cal.busy && !u.cal_owned(), "{bad:?}");
+        }
+        crate::cmd::run(&mut u, "selfcal 9 zero");
+        assert_eq!(crate::wave::hw(&shared).cal_req.as_ref().unwrap().0, vec![n_ch() - 1]);
+        assert!(u.cal.zero && !u.cal.adc);
+        crate::cmd::run(&mut u, "selfcal cancel");
+        assert!(crate::wave::hw(&shared).cal_cancel);
+    }
+
+    // Break it catches (#1197): a remote start with a second parameter other than ZERO (`2,BOGUS`) or a third one
+    // running without the AFE zero or with the rest ignored; the check made after the page's Channels, AFE zero, ADC
+    // cores or Start were changed; ZERO in another letter case refused.
+    #[test]
+    fn a_remote_start_with_an_unknown_option_starts_nothing() {
+        let fresh = || {
+            let shared: crate::board::HwShared = Default::default();
+            let mut u = Ui::new(Source::Hw { shared: shared.clone(), seen: 0 });
+            (u.cal.ch, u.cal.zero, u.cal.adc) = (1, true, true);
+            (shared, u)
+        };
+        let n = n_ch();
+        let (shared, mut u) = fresh();
+        let e = u.selfcal_remote("2,BOGUS").unwrap_err();
+        assert_eq!(e, "\"BOGUS\": the only option is ZERO");
+        let e = u.selfcal_remote_words(&["2", "zero", "x"]).unwrap_err();
+        assert_eq!(e, "\"zero x\": the options are zero and adc, each at most once");
+        assert_eq!(u.selfcal_remote("2,ZERO,ZERO").unwrap_err(), "\"2,ZERO,ZERO\": a channel and ZERO at most");
+        let scpi = ["2,BOGUS", "2,", "2,ZER", "2,ZEROS", "2,ADC", "2,ZERO,ZERO", "2,ZERO,BOGUS", "0,zero,", "2,1"];
+        let fifo = ["2 bogus", "2 zero bogus", "2 zero zero", "2 adc adc", "2 zero adc x", "2 adc zero adc"];
+        for bad in scpi.iter().map(|a| (true, a)).chain(fifo.iter().map(|a| (false, a))) {
+            if bad.0 {
+                assert!(u.selfcal_remote(bad.1).is_err(), "{bad:?}");
+            } else {
+                crate::cmd::run(&mut u, &format!("selfcal {}", bad.1));
+            }
+            assert!(crate::wave::hw(&shared).cal_req.is_none(), "{bad:?} started a run");
+            assert_eq!((u.cal.ch, u.cal.zero, u.cal.adc, u.cal.armed), (1, true, true, None), "{bad:?}");
+            assert!(!u.cal.busy && !u.cal_owned(), "{bad:?}");
+        }
+        // the valid forms: (SCPI argument or FIFO words, channels, AFE zero, ADC cores)
+        let all: Vec<usize> = (0..n).collect();
+        let good: [(bool, &str, Vec<usize>, bool, bool); 10] = [
+            (true, "0", all.clone(), false, false),
+            (true, "2,ZERO", vec![1], true, false),
+            (true, "2,Zero", vec![1], true, false),
+            (true, "  3 ,  zero", vec![2], true, false),
+            (true, "+1", vec![0], false, false),
+            (true, "01,ZERO", vec![0], true, false),
+            (true, "9", vec![n - 1], false, false),
+            (false, "2 zero", vec![1], true, false),
+            (false, "0 ADC Zero", all, true, true),
+            (false, "1 adc", vec![0], false, true),
+        ];
+        for (scpi, arg, chans, zero, adc) in good {
+            let (shared, mut u) = fresh();
+            if scpi {
+                u.selfcal_remote(arg).unwrap();
+            } else {
+                crate::cmd::run(&mut u, &format!("selfcal {arg}"));
+            }
+            assert_eq!(crate::wave::hw(&shared).cal_req, Some((chans, zero, adc)), "{arg:?}");
+        }
+    }
 
     #[test]
     fn selfcal_status_failure_fits_its_row() {

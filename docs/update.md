@@ -97,9 +97,14 @@ OOS has no loader of its own, so nothing counts the starts before rcS. An image 
    its device tree and loader path are the old build's, and the display comes up from another state. The watcher
    judges nothing in it. After a successful write with `OOSK` verified, `boot` exits with status 10. rcS then closes
    the data partition and requests a warm restart; with `update.warm_restart = off` it ends rcS and waits for a power
-   cycle instead (the panel keeps the kernel's text, nothing says that it waits). Both paths end before starting the
-   board, UI or watcher. The DHO board also skips FPGA boot and acquisition whenever the kernel command line carries an
-   accepted [install word](#install-word), including a failed install.
+   cycle instead. Both paths end before starting the board, UI or watcher. An install start that ends
+   rcS (installed, failed, or a warm restart that failed) leaves `/tmp/oos-install.end`, and the panel's console
+   (`oos-console`, the `tty1` line of `etc/inittab`) clears the screen and shows it: installed or not finished, and
+   to switch the scope off and on, in place of a shell prompt, which looked like an update that hung or failed. Enter
+   gives the shell; the serial console has its shell at once. Kernel lines that come later print below the message:
+   the console log level is one for all consoles, and lowering it would take them from the serial log too.
+   The message is host-tested only, not yet verified on hardware. The DHO board also skips FPGA boot and acquisition
+   whenever the kernel command line carries an accepted [install word](#install-word), including a failed install.
    The next ordinary start is the first trial start, confirmed or rolled back as for any trial. If
    the install fails in its write of `recovery`, the previous build is written back at once. If recovery was written
    and read back whole and only the state save after it failed, nothing is written back: the receiver settles the
@@ -222,7 +227,9 @@ sig <Ed25519 over every byte above this line>
 <image>
 ```
 
-`head -9 file.oosupd` shows it. The signature covers the header, the header names the image's SHA-256. The `build`
+`head -9 file.oosupd` shows it. The signature covers the header, the header names the image's SHA-256. The `sig`
+line itself is not signed, so it is taken only as `oos-update pack` writes it: `sig`, one space, 128 lowercase hex
+digits and the newline; in any other spelling the same header would be another file. The `build`
 starts with the UTC build time; an older build than the installed one is refused unless `--downgrade`. Further
 `name value` lines stand between `sha256` and `key` (`trial kexec`, the kexec lines, a
 [release statement](#release-statement)); a build keeps the ones it does not know and ignores them.
@@ -298,6 +305,10 @@ release v0.3.0
 attestation <SHA-256 of the Sigstore bundle that attests oos-<version>.img>
 rsig <release key id, 16 hex digits> <Ed25519 by the release key, 128 hex digits>
 ```
+
+The hex digits are lowercase and `rsig` has exactly one space between its two values, with none before or after: the
+release key does not sign its own `rsig` line and anyone can sign a header again with the community key, so a
+statement in any other spelling is refused as malformed.
 
 The release key signs `OOS-RELEASE 1`, a newline, and the header from `target` to the line before `rsig`: build,
 kernel, size, the image's SHA-256, the other further lines, the tag and the attestation. The package signature (`sig`)
@@ -426,7 +437,8 @@ Install on a running OOS:
 
 The scope restarts into the new build by kexec, which installs itself (about a minute), then restarts warm into its
 trial start; System > Update shows the result. With `update.warm_restart = off` (and in builds before 20261206), the
-install start stops instead: power-cycle into the trial start. If the screen stays dark after that restart, power-cycle:
+install start stops instead: the screen says "The update is installed" (builds from this one on) and to switch the
+scope off and on; power-cycle into the trial start. If the screen stays dark after that restart, power-cycle:
 the previous build starts if the install did not finish. A package without `trial kexec`, `--no-kexec`
 and `--new-dt` write the image directly: then power-cycle to start it on trial.
 

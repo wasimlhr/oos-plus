@@ -2218,6 +2218,35 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS f4970c7e..cc62653b (upstream #1159 to #1200, merged 2026-12-15)
+
+Upstream's changes after the sync of 2026-12-13, not yet released by upstream: its 14 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Changed:
+
+- Acquisition: the views locked to the screen read their batches back to back by default (`acq.flow = on`, ADR 0122);
+  `acq.flow = off` in `/oos/system.conf` gives even pictures again (unit, upstream's).
+- Display: the newest record of each batch is drawn with its batch in every view the deposit workers draw.
+- Update (security hardening): a package's signature line and a release statement are taken only in the exact
+  spelling that `oos-update pack` and the release job write.
+
+Fixed:
+
+- Updates: an install start by kexec that stops (with `update.warm_restart = off`, or when the warm restart fails)
+  says on the screen that the update is installed, or did not finish, and to switch the scope off and on, instead of a
+  shell prompt that looked like a hung update. In oos-plus the warm restart stays on by default (#267).
+- Updates: a failed kexec install no longer clears a newer update prepared at the same moment; an image length that
+  overflows and trailing bytes are refused before hashing.
+- Self-cal lists and calibrates only the channels of the model. `:CALibrate:STARt` and `selfcal` with a channel that is
+  not a number or an unknown option answer -224 and start nothing. In oos-plus `:CALibrate:STARt` keeps its `ADC`
+  option (`0..n[,ZERO][,ADC]`).
+- The measurement card closes from its long-press menu (**Close measurements**), docks above too, and docks with
+  either bottom bar; a card dragged out of a band stays under the finger. In oos-plus the plot's menu keeps its rows
+  (no Float or Close measurements there, #203).
+- The Sources popup offers the logic analyser and the generator only on models that have them.
+- Display: with Dots, the bright parts of a dense trace no longer turn dark on the fast path.
+
 ### From upstream OOS 145ff130..9d09bed1 (upstream #821 to #1158, merged 2026-12-12)
 
 Upstream's changes after the sync of 2026-12-09. Upstream tagged its first release candidate, 0.3.0-rc.1, in this

@@ -27,12 +27,7 @@ pub(super) fn prearm_on() -> bool {
     PREARM_ON.get()
 }
 
-static PREARM_ON: crate::board::policy::Switch = crate::board::policy::Switch::new(|| prearm_unless(PREARM_OFF.get()));
-
-/// Arming ahead is on unless `PREARM_OFF` is set: the default of `prearm_on`.
-pub(super) fn prearm_unless(off: bool) -> bool {
-    !off
-}
+pub(super) static PREARM_ON: crate::board::policy::Switch = crate::board::policy::Switch::unless(&PREARM_OFF);
 
 pub(super) const PREARM_OFF: crate::sysconf::Flag =
     crate::sysconf::Flag { key: "acq.prearm", env: Some("OOS_PREARM"), on: "off" };
@@ -1516,18 +1511,19 @@ pub(super) fn prearm_compressed(
     flow_on() && b.auto && raw_newest(b, p) && !raw_due && deep_ok
 }
 
-/// `acq.flow = on` in system.conf (or `OOS_FLOW=1`), off by default (ADR 0010, ADR 0121): where the lock is on and
-/// the read bounds a batch (`ReadCost::split`), a batch is read as soon as its ring holds what it armed (its fill not
-/// held to the slot), the next one armed right after, batches of the live compression too (`prearm_compressed`), and
-/// each is aimed at the step its own read makes, two at times at the same step (`Slot`, `ReadCost::frames`,
-/// `Ledger::step_shared`).
+/// `acq.flow` (ADR 0121), on by default since it was verified on the unit (ADR 0122, DHO924S, 2026-12-11): where the
+/// lock is on and the read bounds a batch (`ReadCost::split`), a batch is read as soon as its ring holds what it armed
+/// (its fill not held to the slot), the next one armed right after, batches of the live compression too in the Auto
+/// sweep (`prearm_compressed`), and each is aimed at the step its own read makes, two at times at the same step
+/// (`Slot`, `ReadCost::frames`, `Ledger::step_shared`). The way back: `acq.flow = off` in system.conf, or `OOS_FLOW=0`.
 pub(super) fn flow_on() -> bool {
     FLOW_ON.get()
 }
 
-static FLOW_ON: crate::board::policy::Switch = crate::board::policy::Switch::new(|| FLOW.get());
+pub(super) static FLOW_ON: crate::board::policy::Switch = crate::board::policy::Switch::unless(&FLOW_OFF);
 
-pub(super) const FLOW: crate::sysconf::Flag = crate::sysconf::Flag { key: "acq.flow", env: Some("OOS_FLOW"), on: "on" };
+pub(super) const FLOW_OFF: crate::sysconf::Flag =
+    crate::sysconf::Flag { key: "acq.flow", env: Some("OOS_FLOW"), on: "off" };
 
 /// Whether a batch of `per_step` batches a step reads with `acq.flow`: the lock on, one batch a step.
 #[cfg(any(target_os = "linux", test))]

@@ -31,10 +31,24 @@ Register notation as in `afe-settings.md`: `rNN` = AFE shadow of register NN, `W
 
 ### 1.1 UI side
 
-System > Self-cal offers: Channels (All, CH1..CH4), ADC cores (Off/On), AFE zero (Off/On), Start, Cancel, Status. Start
+System > Self-cal offers: Channels (All, CH1..CHn), ADC cores (Off/On), AFE zero (Off/On), Start, Cancel, Status. Start
 must be pressed twice within 10 s; the first press shows the preconditions (section 9). The run takes over the FPGA and the
 AFEs in the acquisition thread. A roll acquisition is stopped first. Status shows configurations done of total, the
 current channel and pass. Cancel ends the run at the next configuration and nothing is kept.
+
+n is the number of analog channels of the unit (`oos_hal::model::platform().caps.channels`): from the model (2 on a
+DHO802 and DHO812, 4 on the other models), or from a `channels` line in the limits file (`docs/models.md` section 4).
+All runs CH1..CHn; the remote start (`:CALibrate:STARt`, `selfcal` of the control FIFO) takes 0 for All and a number
+above n as CHn, so no run is asked for a channel the model does not have. With ADC cores on, All on a 2-channel model
+therefore calibrates gain records 0 and 1 and offset modes 0, 1 and 4 (mask 3 in 14.7, the same as the default on
+hardware version 4), not all 11 modes. An argument that is not a whole number from 0 up (`CH2`, `-1`, `2.0`, none)
+starts nothing: SCPI answers -224, the control FIFO prints an error line. So does an option after the channel other
+than `ZERO` (SCPI, the second parameter, any letter case) or `zero` and `adc` (the control FIFO, each at most once,
+any letter case), and a third SCPI parameter.
+
+System > Self-cal and the remote start do not run the AFE zero item for channel index 3 on a 2-channel model (1.2);
+the new set keeps the stored values for that index. `oos-fpgad selfcal ... --ch 4` can still run it. Whether that index
+needs it is not yet verified on hardware.
 
 From the second press until the result is taken the run is owned: the item is Cancel, Status shows `starting ...`
 until the first progress, the top bar shows CAL, and another start (the page, the control FIFO, `:CALibrate:STARt`) is
@@ -61,7 +75,8 @@ Run the items in this order. An error stops all later items.
 7. **DDR**: **never-do** (section 8).
 
 Channel loops cover 4 channels, 2 on hardware version 4 (2-channel models). On those models the AFE zero item also runs
-for channel index 3.
+for channel index 3. The self-cal page and the remote start of OOS leave that index out (1.1); only `oos-fpgad selfcal`
+runs it, when asked for `--ch 4`.
 
 `hal::dho::selfcal::run_all_with` runs: ADC cores for the channel set (optional), then per channel AFE zero (optional) and the four
 vertical passes.

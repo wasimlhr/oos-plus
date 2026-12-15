@@ -1030,16 +1030,17 @@ impl Scpi {
             if kw(nodes[1], "STATus") && query {
                 return Some(t(&ui.cal_status_text()));
             }
-            // :CALibrate:STARt 0..4[,ZERO]   (0 = all channels; the inputs must be disconnected)
+            // :CALibrate:STARt 0..n[,ZERO][,ADC]   (0 = all channels of the model, n its last, a larger number n too;
+            // the inputs must be disconnected; oos-plus: ADC also calibrates the ADC cores). Anything else, an option
+            // twice or a fourth parameter too, is -224 and starts nothing (#1192, #1197).
             if kw(nodes[1], "STARt") && !query {
-                let mut it = arg.split(',');
-                let ch = it.next().unwrap_or("0").trim();
-                let rest: Vec<&str> = it.map(str::trim).collect();
-                ui.selfcal_remote_full(ch, rest.iter().any(|z| kw(z, "ZERO")), rest.iter().any(|z| kw(z, "ADC")));
+                if ui.selfcal_remote(arg).is_err() {
+                    self.push_err(format!("-224,\"Illegal parameter value\" {}", arg));
+                }
                 return Some(None);
             }
             if kw(nodes[1], "CANCel") && !query {
-                ui.selfcal_remote("cancel", false);
+                ui.selfcal_remote_cancel();
                 return Some(None);
             }
         }
