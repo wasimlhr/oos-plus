@@ -109,6 +109,21 @@ impl Ui {
         self.set_zoom(false);
         self.relayout();
     }
+
+    /// Studio's ticks of a frame (`step`, after the polls; their order among the polls does not matter). Out of
+    /// acquire.rs, which the ratchet holds under 2000 lines (oos-plus).
+    pub(super) fn studio_step_ticks(&mut self, dt_wall: f64) {
+        self.md_tick();
+        self.panel_fling_step(dt_wall);
+        if self.m.layout == Layout::Studio
+            && self.azr.spec.is_none()
+            && self.last[0].is_some()
+            && (self.m.pane == tables::PANE_SPECTRUM || self.m.view == AView::Spectrum)
+        {
+            self.analyzer_update();
+        }
+        self.studio_delay_clamp();
+    }
 }
 
 #[cfg(test)]

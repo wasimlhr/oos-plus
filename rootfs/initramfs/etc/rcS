@@ -17,24 +17,36 @@ oneshot=$?
 /bin/oos-mount-data > /tmp/oos-data.log 2>&1 || st warn "Data storage" "Mount failed. See /tmp/oos-data.log"
 # 0a) the user's files in a folder of the stock `userdata` partition (/data/oos, ADR 0093); /oos keeps the system's
 /bin/oos-mount-user >> /tmp/oos-data.log 2>&1
+# An install start ends rcS before oos-ui and the network: what to do next, for the panel's console (oos-console in
+# inittab), which shows it in place of a shell prompt that looks like a hung update
+ended() {
+	printf '%s\n' "$1" "Switch the scope off at the mains, wait 30 seconds and switch it on again:" "$2" \
+		> /tmp/oos-install.end
+}
 if [ -x /bin/oos-update ]; then
 	/bin/oos-update boot >> /tmp/oos-update.log 2>&1
 	if [ "$?" = 10 ]; then
 		# The install was read back and OOS armed: restart warm into the trial start, unless update.warm_restart = off
-		# (then the install kernel waits here for a power cycle, with nothing on the screen that says so)
+		# (then the install kernel waits here for a power cycle; the panel's console says so, oos-console)
 		if [ "$(/bin/oos-conf update.warm_restart)" != off ]; then
 			/bin/oos-data-close close >> /tmp/oos-update.log 2>&1
 			# Retry a failed orderly restart once without the orderly stop.
-			reboot >> /tmp/oos-update.log 2>&1 || reboot -f >> /tmp/oos-update.log 2>&1 || \
-				echo "oos: warm restart failed; acquisition stays off" >> /tmp/oos-update.log
+			if reboot >> /tmp/oos-update.log 2>&1 || reboot -f >> /tmp/oos-update.log 2>&1; then exit 0; fi
+			echo "oos: warm restart failed; acquisition stays off" >> /tmp/oos-update.log
 		fi
 		# Gate off or restart failed: no clock trial, board start-up or network in the install kernel.
+		ended "The update is installed." \
+			"the new build then starts and confirms itself about 20 seconds after start-up; nothing else to do."
 		exit 0
 	fi
 fi
 # Even a failed install is only an install start: no clock trial or board start-up can finish here.
 # Match kexec::receive: exactly one install word, with each known flag at most once.
-if /bin/oos-kexec-install; then exit 0; fi
+if /bin/oos-kexec-install; then
+	# not "not installed": a refused restart, or a state save that failed after a whole write, keeps the new image
+	ended "The update did not finish (details: /tmp/oos-update.log)." "the build before it or stock Android starts."
+	exit 0
+fi
 # 0b1) the boot card's SDR104 trial (`boot.card_bus = sdr104` in the system settings; high speed by default, not yet
 #      verified on hardware; docs/boot.md): a trial restarts into the running image by kexec with SDR104 offered and
 #      does not come back here. Without the setting and without a receipt of an earlier trial nothing runs

@@ -4,7 +4,7 @@
 //! oos-plus: the fork's tests of the batch plan (the deep raw window of a decoder, arming ahead), out of tests.rs,
 //! which the ratchet holds under 2000 lines.
 
-use super::plan::{batch_plan, deep_raw_settings, prearm_unless, PREARM_OFF};
+use super::plan::{batch_plan, deep_raw_settings};
 use super::settings::settings;
 use crate::model::*;
 use oos_hal::dho::hz;
@@ -38,8 +38,10 @@ fn a_decoder_reads_the_largest_raw_window_of_the_budget() {
 #[test]
 fn arming_ahead_is_on_unless_it_is_switched_off() {
     use crate::sysconf::fork_text_of as both;
-    assert!(prearm_unless(PREARM_OFF.of(None, &both("", ""))), "on by default");
-    assert!(!prearm_unless(PREARM_OFF.of(None, &both("acq.prearm = off\n", ""))), "off in system.conf");
-    assert!(!prearm_unless(PREARM_OFF.of(Some("0"), &both("", ""))), "off with OOS_PREARM=0");
-    assert!(prearm_unless(PREARM_OFF.of(Some("1"), &both("acq.prearm = off\n", ""))), "the variable wins");
+    // the rule of the switch the loop reads (`PREARM_ON`), not a copy of it
+    let on = |env, conf| super::plan::PREARM_ON.of(env, &both(conf, ""));
+    assert_eq!(on(None, ""), Some(true), "on by default");
+    assert_eq!(on(None, "acq.prearm = off\n"), Some(false), "off in system.conf");
+    assert_eq!(on(Some("0"), ""), Some(false), "off with OOS_PREARM=0");
+    assert_eq!(on(Some("1"), "acq.prearm = off\n"), Some(true), "the variable wins");
 }

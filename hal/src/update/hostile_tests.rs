@@ -13,8 +13,8 @@ use super::*;
 use crate::hostile::run;
 
 /// `pkg::verify` and `pkg::verify_header` (an update package from the web page or a stick): return for any bytes;
-/// a package they take carries one of the signed headers and the image that header names, whatever was changed
-/// around them.
+/// a package they take carries one of the signed headers byte for byte, its unsigned `sig` line included, and the
+/// image that header names, whatever was changed around them.
 #[test]
 fn hostile_update_packages() {
     let with_line =
@@ -22,11 +22,26 @@ fn hostile_update_packages() {
     let files = [package(1, "20261105-165012"), with_line];
     let signed: Vec<(pkg::Manifest, Vec<u8>)> =
         files.iter().map(|f| pkg::verify(f, &[pk()]).map(|(h, img)| (h.manifest, img.to_vec())).unwrap()).collect();
-    let seeds: Vec<&[u8]> = files.iter().map(|f| f.as_slice()).collect();
+    // the same signature in other spellings: capitals, a second space, a space, tab or CR at the end
+    let at = files[0].windows(5).position(|w| w == b"\nsig ").unwrap() + 5;
+    let respell = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut p = files[0].clone();
+        f(&mut p);
+        p
+    };
+    let others = [
+        respell(&|p| p[at..at + 128].make_ascii_uppercase()),
+        respell(&|p| p.insert(at, b' ')),
+        respell(&|p| p.insert(at + 128, b' ')),
+        respell(&|p| p.insert(at + 128, b'\t')),
+        respell(&|p| p.insert(at + 128, b'\r')),
+    ];
+    let seeds: Vec<&[u8]> = files.iter().chain(&others).map(|f| f.as_slice()).collect();
     run("update::pkg::verify", &seeds, 8, |b| {
         if let Ok(h) = pkg::verify_header(b, &[pk()]) {
-            if h.data_offset > b.len() || !signed.iter().any(|s| s.0 == h.manifest) {
-                return Err(format!("took a header that was never signed: {:?}", h.manifest));
+            let header = b.get(..h.data_offset);
+            if header.is_none() || !files.iter().any(|f| f.get(..h.data_offset) == header) {
+                return Err(format!("took a header that was not signed in this spelling: {:?}", h.manifest));
             }
         }
         match pkg::verify(b, &[pk()]) {
@@ -37,6 +52,33 @@ fn hostile_update_packages() {
             _ => Ok(()),
         }
     });
+}
+
+#[test]
+fn hostile_update_rejects_overflowing_payload_end() {
+    let image = bootimg(1);
+    let valid = package(1, "20261105-165012");
+    let keys = [pk()];
+    let (header, data) = pkg::verify(&valid, &keys).unwrap();
+    assert_eq!(data, image);
+
+    // Keep the signature valid so verification reaches the signed length.
+    let mut manifest = header.manifest;
+    manifest.size = u64::MAX - 1;
+    let overflow = pkg::sign_manifest(&SEED, &manifest, &image).unwrap();
+    assert_eq!(pkg::verify(&overflow, &keys).unwrap_err(), "image end offset overflows");
+}
+
+#[test]
+fn hostile_update_rejects_trailing_bytes_before_hashing() {
+    let mut trailing = package(1, "20261105-165012");
+    let keys = [pk()];
+    let (header, _) = pkg::verify(&trailing, &keys).unwrap();
+    trailing[header.data_offset] ^= 1;
+    trailing.push(0);
+    assert_eq!(pkg::verify(&trailing, &keys).unwrap_err(), "package has 1 trailing byte after the image");
+    trailing.push(0);
+    assert_eq!(pkg::verify(&trailing, &keys).unwrap_err(), "package has 2 trailing bytes after the image");
 }
 
 /// `pkg::parse_keys` (`/etc/oos/trusted-keys`, a file of the image): returns for any text; every key it gives is the

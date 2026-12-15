@@ -93,9 +93,13 @@ samples. Per-column sums (count, sum, sum of squares) would be about 78 KiB per 
 are 24 bytes.
 
 **Lines and Dots.** Lines as two difference entries a column per record, prefix-summed once a step; c records over a
-pixel give `min(pixel + 24 c, 65535)`, equal to c saturating adds because every add is positive. `i16` entries bound
-a step's grant at 32,767 records. Dots as a separate `u16` plane with saturating adds; a band's Dots stay within the
-L1 data cache while a column's samples span at most about 32 rows.
+pixel give `min(pixel + 24 c, 65535)`, equal to c saturating adds because every add is positive. The fold needs the
+running sum of one pixel below 65,536: weighted entries of 24 (`diff_span`, `fold_packed_bands`, which leaves that to
+its caller) hold 2,730 records over one pixel in a step. Unit counts with the weight applied in the fold
+(`RecordBand`) hold a step's grant of 32,767 records (`MAX_DIFFERENCE_RECORDS`); 32,767 is a planning figure for the
+grant, not a bound of the weighted entries ([the cost note](fork/draw-column-pass-cost.md)). Dots as a separate `u16`
+plane with saturating adds; a band's Dots stay within the L1 data cache while a column's samples span at most about 32
+rows.
 
 **Plan and fill.** The planner gives a deadline and a grant; the board's fill wait is the deadline minus the measured
 read and the measured draw of the grant. ADR 0081's rules as they are today: a batch planned with at most
@@ -1093,18 +1097,19 @@ deadline only when that was sooner, and never held, so a batch some 26 ms long r
   Host tests: `cadence_tests.rs`
   (`the_lock_stays_only_where_it_reads_as_many_records_as_the_free_run`), `grant_tests.rs`
   (`the_lock_s_trial_keeps_it_only_where_it_reads_as_many_records_as_the_free_run`). Not verified on hardware.
-- **Batches read back to back, aimed at the step their own read makes** (`acq.flow = on`, off by default; ADR 0121):
-  where the lock is on and the read bounds a batch (not the workers' grant, not its plan), the fill is not held, the
-  batch arms what fits fifteen sixteenths of a step, the next one is armed right after the read (the live compression's
-  too, in the Auto sweep) and the workers aim each at the step its read makes, two at times at one step
-  (`Ledger::step_shared`), a quarter of a step to spare. The fork's cadence with the aim kept: 4 ch 10 us/div 884 to 895
-  records a second on the DHO924S over five sessions against 752 to 765 locked and the fork's 887, pictures of one batch
-  or two, none late (verified on the unit, 2026-12-11, `bench/gate.py`). Host tests: `cadence_tests.rs`
-  (`batches_read_back_to_back_fill_every_step_and_read_more`), `grant_tests.rs`
+- **Batches read back to back, aimed at the step their own read makes** (`acq.flow`, ADR 0121; on by default since ADR
+  0122, `acq.flow = off` the way back): where the lock is on and the read bounds a batch (not the workers' grant, not
+  its plan), the fill is not held, the batch arms what fits fifteen sixteenths of a step, the next one is armed right
+  after the read (the live compression's too, in the Auto sweep) and the workers aim each at the step its read makes,
+  two at times at one step (`Ledger::step_shared`), a quarter of a step to spare. The fork's cadence with the aim kept:
+  4 ch 10 us/div 884 to 895 records a second on the DHO924S over five sessions against 752 to 765 locked and the fork's
+  887, pictures of one batch or two, none late (verified on the unit, 2026-12-11, `bench/gate.py`). Host tests:
+  `cadence_tests.rs` (`batches_read_back_to_back_fill_every_step_and_read_more`), `grant_tests.rs`
   (`a_batch_read_back_to_back_fits_fifteen_sixteenths_of_a_step_and_is_aimed_by_its_own_read`,
   `a_batch_read_back_to_back_may_share_the_step_of_the_one_before`,
   `a_batch_read_back_to_back_is_aimed_at_its_own_step_through_the_admission`), `liverun/flow.rs`
-  (`compressed_batches_armed_ahead_keep_the_stop_exact`, `a_stop_with_new_settings_reads_no_batch_of_them`).
+  (`compressed_batches_armed_ahead_keep_the_stop_exact`, `a_stop_with_new_settings_reads_no_batch_of_them`,
+  `flow_is_on_by_default_and_arms_a_compressed_batch_ahead_only_once_its_ring_is_read`).
 - **A line a second of the held fills and reads, for a unit's measurement** (`acq.cadence_log = on` in system.conf or
   `OOS_CADENCE_LOG=1`, off by default; `hw/cadence_log.rs`): the held reads of the last second under one setting and
   their records a read, whether the lock is on, and the means of the fill from the first record, the read after it, the
@@ -1362,14 +1367,16 @@ which the decoded frame and the read-out words (`drawpipe/measure.rs`, `CodeSamp
 trigger source is decoded in the near window of the smoothed edge search (all of it only where the near search cannot
 decide, as `refine_lane` does for the drawing), the nearest-event fallback decodes its windows, and a measured
 channel's screen window is decoded in pieces of 4096 samples (16 KiB, in the first-level cache) whose sums continue in
-the same 8 lanes; the channels without a measurement are not decoded at all. The record's trigger point and its
+the same 8 lanes; the channels without a measurement are not decoded for the statistics (the trigger source is decoded
+for the trigger search only). The record's trigger point and its
 `[floor, ceil)` window stay (open questions 3 and 4 of the sizing), and the sums stay the f64 sums of the decoded volts
 (open question 5): the values are those of the decoded frame bit for bit, so `Behaviour: unchanged`. Integer sums over
 the codes in the band pass ("changed: rounding") are left for a later PR, once the column pass and the bands are in.
 Proof: host tests `ui/src/drawpipe/tests/codes_measure.rs`
 (`measuring_from_the_codes_equals_measuring_the_decoded_frame`: trigger point and statistics as bits, five layouts,
-four signals, six trigger and delay set-ups; `a_measurement_view_keeps_the_codes_path`: through the pipe with a decode
-that is off by a volt, so a decoded frame would show). Not verified on hardware.
+four signals, six trigger and delay set-ups; `a_bus_trigger_on_a_peak_frame_from_the_codes_equals_the_decoded_frame`:
+the protocol trigger on a Peak detect frame, read by the means of neighbours; `a_measurement_view_keeps_the_codes_path`:
+through the pipe with a decode that is off by a volt, so a decoded frame would show). Not verified on hardware.
 
 Left for step 8: the statistics from the shared column pass (step 4) and its bands (step 6) instead of a second walk
 over the measured window; the frame loop's own statistics of the queue route (`fastdraw::Fold`, `fast_plan`) go with

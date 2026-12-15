@@ -26,14 +26,12 @@ impl Ui {
         (if rows == 0 { 0 } else { rows * self.lay().strip_row + 4 }) + self.results_band_h()
     }
 
-    /// The measurement card in a dock (Minimal layout), when it was docked rather than floated.
+    /// The measurement card in a dock, when it was docked rather than floated (with either bottom bar, in every
+    /// layout). oos-plus: not in the fork's Hidden dock.
     pub(super) fn results_docked(&self) -> Option<StripDock> {
-        (self.m.compact()
-            && self.workspace.measure_docked
-            && self.workspace.measure_float.is_none()
-            && self.results_panel())
-        .then_some(self.m.strip_dock)
-        .filter(|d| *d != StripDock::Hidden)
+        (self.workspace.measure_docked && self.workspace.measure_float.is_none() && self.results_panel())
+            .then_some(self.m.strip_dock)
+            .filter(|d| *d != StripDock::Hidden)
     }
 
     /// Width a side-docked measurement card takes from the plot.

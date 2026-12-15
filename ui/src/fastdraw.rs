@@ -204,20 +204,36 @@ pub fn diff_span(band: &mut [u16], bw: usize, x: usize, r0: usize, r1: usize, wg
     oos_dsp::columns::diff_span(band, bw, x, r0, r1, wgt);
 }
 
-/// `add_spans` into a band of the collecting differences (`diff_span`): `band` holds the columns `c_lo ..`, `h + 1`
-/// rows of them.
-pub fn add_spans_t(band: &mut [u16], h: usize, c_lo: usize, s: &Spans, wgt: u16) {
-    let bw = band.len() / (h + 1);
-    let c_hi = c_lo + bw;
-    for c in s.c0.max(c_lo)..(s.c0 + s.rows.len()).min(c_hi) {
-        let (r0, r1) = s.rows[c - s.c0];
-        if r0 <= r1 {
-            diff_span(band, bw, c - c_lo, r0 as usize, r1 as usize, wgt);
+/// `add_spans` into a band of the collecting differences (`diff_span`), or with `pixels` of saturating pixels
+/// (`oos_dsp::columns::dot_span`, a call that collects pixels): `band` holds the columns `c_lo ..`, `h + 1` rows of
+/// them.
+pub fn add_spans_t(band: &mut [u16], h: usize, c_lo: usize, s: &Spans, wgt: u16, pixels: bool) {
+    // one loop for each kind, each with its put inlined
+    fn each(band: &mut [u16], h: usize, c_lo: usize, s: &Spans, put: impl Fn(&mut [u16], usize, usize, usize, usize)) {
+        let bw = band.len() / (h + 1);
+        for c in s.c0.max(c_lo)..(s.c0 + s.rows.len()).min(c_lo + bw) {
+            let (r0, r1) = s.rows[c - s.c0];
+            if r0 <= r1 {
+                put(band, bw, c - c_lo, r0 as usize, r1 as usize);
+            }
         }
+    }
+    if pixels {
+        each(band, h, c_lo, s, |b, bw, x, r0, r1| oos_dsp::columns::dot_span(b, bw, x, r0, r1, wgt));
+    } else {
+        each(band, h, c_lo, s, |b, bw, x, r0, r1| diff_span(b, bw, x, r0, r1, wgt));
     }
 }
 
-/// `deposit_dots` into a band of the collecting differences (`add_spans_t`): only the samples of its columns.
+/// The weight of a frame in the fast path's maps (`Ui::fast_draw_all`, `wave::Trace::record`).
+pub const FAST_WEIGHT: u16 = 24;
+
+/// `deposit_dots` into a band of collected dots (`fold_dots_t`): only the samples of its columns. Pixels with
+/// saturating adds, not differences: a column of a dense frame holds thousands of samples on one row, and their
+/// weights summed as differences wrapped past 65,535. Where the samples of a column stay on a row (a flat stretch),
+/// a run of them is counted and added once; where the row changes often (a fast sine), each is added on its own,
+/// without the test for the run. Which of the two a column takes follows the column before it; both give the same
+/// sum, saturated.
 pub fn deposit_dots_t(band: &mut [u16], h: usize, c_lo: usize, v: &[f32], m: &Map, wgt: u16) {
     if v.is_empty() || m.x_per_sample <= 0.0 {
         return;
@@ -231,18 +247,50 @@ pub fn deposit_dots_t(band: &mut [u16], h: usize, c_lo: usize, v: &[f32], m: &Ma
     if c1 <= c0 {
         return;
     }
-    let mut ka = first(c0);
+    let (mut ka, mut runs) = (first(c0), true);
     for c in c0..c1 {
-        let kb = first(c + 1);
+        let kb = first(c + 1).max(ka);
         let xc = c as usize - c_lo;
-        for &x in &v[ka..kb.max(ka)] {
-            let r = (x * m.y_per_volt + m.y0).round();
-            // NaN fails both comparisons
-            if r >= 0.0 && r < h as f32 {
-                diff_span(band, bw, xc, r as usize, r as usize, wgt);
+        // the changes of row from one sample of the column to the next
+        let mut changes = 0usize;
+        if runs {
+            // the run of dots on one row: row, count
+            let (mut at, mut n) = (0usize, 0u32);
+            for &x in &v[ka..kb] {
+                let r = (x * m.y_per_volt + m.y0).round();
+                // NaN fails both comparisons
+                if r >= 0.0 && r < h as f32 {
+                    if r as usize != at {
+                        if n > 0 {
+                            let cell = &mut band[at * bw + xc];
+                            *cell = cell.saturating_add(n.saturating_mul(wgt as u32).min(u16::MAX as u32) as u16);
+                            changes += 1;
+                        }
+                        (at, n) = (r as usize, 0);
+                    }
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                let cell = &mut band[at * bw + xc];
+                *cell = cell.saturating_add(n.saturating_mul(wgt as u32).min(u16::MAX as u32) as u16);
+            }
+        } else {
+            let mut at = f32::NAN;
+            for &x in &v[ka..kb] {
+                let r = (x * m.y_per_volt + m.y0).round();
+                changes += usize::from(r != at);
+                at = r;
+                if r >= 0.0 && r < h as f32 {
+                    let cell = &mut band[r as usize * bw + xc];
+                    *cell = cell.saturating_add(wgt);
+                }
             }
         }
-        ka = kb.max(ka);
+        // runs where at most a quarter of the samples change the row: below that the test for the run costs more
+        // than it saves (host: a sine of 3 MHz at 1 us/div, about six samples a column)
+        runs = 4 * changes <= kb - ka;
+        ka = kb;
     }
 }
 
@@ -251,6 +299,19 @@ pub fn deposit_dots_t(band: &mut [u16], h: usize, c_lo: usize, v: &[f32], m: &Ma
 /// instructions), rows with nothing running pass the map by.
 pub fn fold_t(map: &mut [u16], acc: &mut [u16], w: usize, h: usize, band_cols: usize, rows: std::ops::Range<usize>) {
     oos_dsp::columns::fold_packed_bands(map, acc, w, h, band_cols, rows).expect("invalid packed fold geometry");
+}
+
+/// `fold_t` for the bands of collected dots (`deposit_dots_t`, `dot_span`): the rows `rows` added to the map and
+/// cleared, no sums down the columns.
+pub fn fold_dots_t(
+    map: &mut [u16],
+    acc: &mut [u16],
+    w: usize,
+    h: usize,
+    band_cols: usize,
+    rows: std::ops::Range<usize>,
+) {
+    oos_dsp::columns::fold_dot_bands(map, acc, w, h, band_cols, rows).expect("invalid packed fold geometry");
 }
 
 /// The first fold: differences column by column (`h + 1` a column), summed down the columns in tiles (the reference
@@ -385,7 +446,8 @@ impl Fold {
 /// Whole-map drawing straight from a frame's samples or read-out words (from the DHO804 fork, PR #7): the minimum
 /// and maximum of a column through the board's kernel table (ADR 0083), the spans added column by column or in a
 /// vectorised row sweep, dots in runs.
-/// The live picture goes through the bands above (`spans`, `diff_span`, `fold_t`); these serve the min/max
+/// The live picture goes through the bands above (`spans`, `diff_span`, `fold_t`; dots `deposit_dots_t`,
+/// `fold_dots_t`); these serve the min/max
 /// compression, the frame statistics and the tests, and are the reference for both.
 pub mod whole {
     use super::Map;
@@ -1736,9 +1798,9 @@ mod tests {
                 {
                     let m = Map { ti, x_per_sample: xps, x0, y_per_volt: 1.0, y0 };
                     let projection = Projection { ti, x_per_sample: xps, x0, y_per_volt: 1.0, y0 };
-                    // At most 256 samples, so the collected weight fits u16 even if all hit one pixel.
-                    // A dirty destination can still saturate during the fold.
-                    for weight in [0, 1, 255] {
+                    // At most 256 samples: the weight 4,096 puts over 65,535 on a pixel of the flat record,
+                    // which saturates (as differences it wrapped); a dirty destination saturates during the fold.
+                    for weight in [0, 1, 255, 4_096] {
                         for dirty in [false, true] {
                             let initial: Vec<u16> =
                                 (0..w * h).map(|i| if dirty { u16::MAX - (i % 17) as u16 } else { 0 }).collect();
@@ -1767,7 +1829,7 @@ mod tests {
                                 for (i, band) in acc.chunks_mut(bc * (h + 1)).enumerate() {
                                     deposit_dots_t(band, h, i * bc, &volts, &m, weight);
                                 }
-                                fold_t(&mut packed, &mut acc, w, h, bc, 0..h);
+                                fold_dots_t(&mut packed, &mut acc, w, h, bc, 0..h);
                                 assert_eq!(packed, expected, "packed bands {bc} {context}");
                                 assert!(acc.iter().all(|&x| x == 0), "uncleared accumulator {context}");
                             }

@@ -21,8 +21,10 @@ restarts warm by itself into the trial start (about a minute and a half from the
 Acquisition stays off in the install kernel. A kernel command line with a malformed
 [install word](https://github.com/dekajoule/oos/blob/main/docs/update.md#install-word)
 starts normally, without installing. `update.warm_restart = off` in `/oos/system.conf` (and builds before
-20261206) stop there instead, with the kernel's text on the screen: power-cycle into the trial start. If the screen
-stays dark or shows a kernel panic during the kexec start, switch off at the mains, wait 30 seconds and switch on: the
+20261206) stop there instead: the screen says "The update is installed" and to switch off at the mains, wait 30
+seconds and switch on, into the trial start (builds before this one showed the kernel's text or a shell prompt
+there; the install had ended all the same, and `oos-update status` shows the last event). If the screen stays dark
+or shows a kernel panic during the kexec start, switch off at the mains, wait 30 seconds and switch on: the
 previous OOS build starts (stock in one-shot mode). Coming from 0.1.0, which installs directly: power-cycle after
 the install too.
 

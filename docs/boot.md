@@ -302,10 +302,11 @@ from `/etc/oos-board` ([porting.md](porting.md)):
    program, with the guarded shell fallback above if disarm fails, so a hanging new build on trial is followed by
    stock at the next power-on (`update.md`), then the start count of 4c. A successful kexec install ends rcS
    before the clock trial and board start-up: it closes the data partition and restarts warm (verified on the unit),
-   or with `update.warm_restart = off` waits for a power cycle; the start after it is the first trial
+   or with `update.warm_restart = off` waits for a power cycle, and the panel then shows what to do in place of a
+   shell prompt (`oos-console`, [updates](update.md#trial-start-by-kexec)); the start after it is the first trial
    ([updates](update.md)). A failed install also ends rcS before the experimental ADC clock check or board start-up.
-   Only an accepted [install word](update.md#install-word) makes an install start; with a rejected one rcS continues
-   as an ordinary start. With `boot.card_bus = sdr104` (or a receipt left) `oos-update card` comes next: a card trial
+   Only an accepted [install word](update.md#install-word) makes an install start; with a rejected one rcS continues as
+   an ordinary start. With `boot.card_bus = sdr104` (or a receipt left) `oos-update card` comes next: a card trial
    restarts by kexec here ([the SDR104 trial](#the-sdr104-trial-receipt)).
    On an ordinary start with `boot.watchdog = on`, the hardware watchdog and panic restart come next
    ([below](#watchdog-and-panic-restart)).
