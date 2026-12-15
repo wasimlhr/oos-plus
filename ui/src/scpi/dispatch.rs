@@ -1030,9 +1030,8 @@ impl Scpi {
             if kw(nodes[1], "STATus") && query {
                 return Some(t(&ui.cal_status_text()));
             }
-            // :CALibrate:STARt 0..n[,ZERO][,ADC]   (0 = all channels of the model, n its last, a larger number n too;
-            // the inputs must be disconnected; oos-plus: ADC also calibrates the ADC cores). Anything else, an option
-            // twice or a fourth parameter too, is -224 and starts nothing (#1192, #1197).
+            // :CALibrate:STARt 0..n[,ZERO][,ADC] (0 = all channels, n the last; inputs disconnected; oos-plus: ADC, the
+            // ADC cores). Anything else, an option twice or a fourth parameter, is -224 and starts nothing (#1192, #1197)
             if kw(nodes[1], "STARt") && !query {
                 if ui.selfcal_remote(arg).is_err() {
                     self.push_err(format!("-224,\"Illegal parameter value\" {}", arg));
