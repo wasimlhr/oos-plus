@@ -3,7 +3,8 @@
 
 //! oos-plus: a STOP waits for its whole stored record when the thread reads it (`Shared::stop_whole`,
 //! `Stop::whole_until`), so that a `*OPC?` after the STOP and a RAW read get every native sample. Called from the
-//! RUN/STOP edges of `acquire.rs`.
+//! RUN/STOP edges of `acquire.rs`. Also whether a STOP reads the stored record again at all (`stop_replay_ok`), out of
+//! acquire.rs, which the ratchet holds under 2000 lines.
 
 use super::*;
 
@@ -46,5 +47,26 @@ impl Ui {
         } else if self.now > t {
             self.stop.whole_until = None;
         }
+    }
+
+    /// The screen refuses records of the hardware: a protocol trigger in Normal or Single (the hardware fires on every
+    /// edge of the line, the decoder decides) or a zone trigger tested in software. Then the newest frame in the ring at
+    /// a STOP is, as a rule, one that was refused, not the record shown: it must not be read again in its place. With
+    /// the zone trigger of the hardware (`zone_hw_active`) every frame in the ring has passed, and the STOP reads it.
+    fn records_refused(&self) -> bool {
+        let zones = self.m.zones.iter().any(|z| z.usable()) && !self.zone_hw_active();
+        (self.m.trig_type == TrigType::Bus && self.m.trig_mode != TrigMode::Auto) || zones
+    }
+
+    /// Whether the records after a STOP are read again from the stored record (`stop_replay`).
+    pub(super) fn stop_replay_ok(&self) -> bool {
+        self.src.is_hw()
+            && board().slow_mode(&self.m) == crate::board::Slow::Off
+            && !self.m.la_on()
+            && self.m.segments == 0
+            && self.history.pos.is_none()
+            && !self.records_refused()
+            && !self.loaded_record
+            && self.last[0].as_ref().is_some_and(|r| r.raw.is_some())
     }
 }

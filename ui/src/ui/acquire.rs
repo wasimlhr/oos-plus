@@ -509,18 +509,8 @@ impl Ui {
         for (_, poll) in POLLS {
             poll(self);
         }
-        // Studio's ticks (before the hardware polls in oos-plus before the POLLS list; their order among the polls
-        // does not matter)
-        self.md_tick();
-        self.panel_fling_step(dt_wall);
-        if self.m.layout == Layout::Studio
-            && self.azr.spec.is_none()
-            && self.last[0].is_some()
-            && (self.m.pane == tables::PANE_SPECTRUM || self.m.view == AView::Spectrum)
-        {
-            self.analyzer_update();
-        }
-        self.studio_delay_clamp();
+        // Studio's ticks (studiolayout.rs)
+        self.studio_step_ticks(dt_wall);
         self.log_tick();
         self.m.clamp_offsets();
     }
@@ -1258,14 +1248,6 @@ impl Ui {
         crate::board::pipe::Counters::add(&crate::board::pipe::counters().used, used);
     }
 
-    /// The frames acquired since the last Clear, the ones the screen dropped unseen included, and the seconds the
-    /// acquisition ran since (`:TRIGger:COUNt?`). In NORMAL every frame is one trigger, so the two give the rate of
-    /// the event the trigger is set to.
-    pub fn trigger_count(&self) -> (u64, f64) {
-        let dropped = crate::board::pipe::counters().read().2.saturating_sub(self.counts.dropped_at_clear);
-        (self.counts.wfm_total + dropped, self.counts.run_s)
-    }
-
     /// The measurement of this step's record, now or in the background, and the analyser updates.
     fn step_measure(&mut self, take: &mut StepTake) {
         // deep record on min/max pairs while raw reads of its screen window come (deepmeas.rs): the
@@ -1274,25 +1256,8 @@ impl Ui {
         let hold = crate::deepmeas::hold(&self.m, shown) || crate::compress::hold(&self.m, shown);
         if take.took() {
             let p0 = std::time::Instant::now();
-            // oos-plus: the last raw record while pair records are held, which the bandwidth query folds instead of the
-            // pairs shown (`bw_channel_record`): a deep record's raw window taken by this step, or a raw record of the
-            // live compression shown, after a pair record or of a view it compresses (more than `CHECKED_POINTS_MAX`,
-            // at most `MAX_DEPTH` points): also the first raw record of a RUN, before any pair record (review of
-            // dekajoule/oos#1090). Not every record of a view without pairs is copied
-            let was_held = std::mem::replace(&mut self.azr.bw_pairs_held, hold);
-            if !hold {
-                use crate::board::policy::compress::{CHECKED_POINTS_MAX, MAX_DEPTH};
-                let live = |n: usize| {
-                    crate::board::policy::compress::enabled()
-                        && self.m.run == RunState::Run
-                        && n > CHECKED_POINTS_MAX as usize
-                        && n <= MAX_DEPTH as usize
-                };
-                let raw = |r: &&Record| r.raw.as_ref().is_some_and(|r| !r.frame.envelope && (was_held || live(r.frame.acq.1)));
-                if let Some(r) = self.last[0].as_ref().filter(raw) {
-                    self.azr.bw_raw = Some(r.clone());
-                }
-            }
+            // oos-plus: the last raw record while pair records are held, for the bandwidth query (bwtest.rs)
+            self.bw_keep_raw(hold);
             if hold {
                 // the measurement shown stays that of the last raw deep record, or of this step's
                 if let Some(r) = take.raw_rec.as_ref() {
@@ -1315,6 +1280,8 @@ impl Ui {
                 self.meas_bg.want = true;
                 self.meas_bg.want_epoch = self.statistics_epoch();
                 // Keep a raw record that held pairs can replace before the worker is free.
+                // oos-plus: taken again, `bw_keep_raw` above borrowed self
+                let shown = self.last[0].as_ref().and_then(|r| r.raw.as_ref()).map(|r| &*r.frame);
                 self.meas_bg.pending = self
                     .retain_raw_for_measurement(shown, take.live_pairs)
                     .then(|| (self.last[0].clone().expect("raw record"), self.statistics_epoch()));
@@ -1507,28 +1474,8 @@ impl Ui {
 
     /// STOP on the hardware: the thread acquires nothing and reads the stored record again for every view (time base,
     /// delay), as much of it as the view shows: zoomed out the whole record, zoomed in every sample of the part on
-    /// screen. The trigger stays where the last record had it (software trigger included).
-    /// The screen refuses records of the hardware: a protocol trigger in Normal or Single (the hardware fires on every
-    /// edge of the line, the decoder decides) or a zone trigger tested in software. Then the newest frame in the ring at
-    /// a STOP is, as a rule, one that was refused, not the record shown: it must not be read again in its place. With
-    /// the zone trigger of the hardware (`zone_hw_active`) every frame in the ring has passed, and the STOP reads it.
-    fn records_refused(&self) -> bool {
-        let zones = self.m.zones.iter().any(|z| z.usable()) && !self.zone_hw_active();
-        (self.m.trig_type == TrigType::Bus && self.m.trig_mode != TrigMode::Auto) || zones
-    }
-
-    /// Whether the records after a STOP are read again from the stored record (`stop_replay`).
-    pub(super) fn stop_replay_ok(&self) -> bool {
-        self.src.is_hw()
-            && board().slow_mode(&self.m) == crate::board::Slow::Off
-            && !self.m.la_on()
-            && self.m.segments == 0
-            && self.history.pos.is_none()
-            && !self.records_refused()
-            && !self.loaded_record
-            && self.last[0].as_ref().is_some_and(|r| r.raw.is_some())
-    }
-
+    /// screen. The trigger stays where the last record had it (software trigger included). oos-plus: whether it does
+    /// is `stop_replay_ok` (stop_whole.rs).
     fn stop_replay(&mut self) {
         let ok = self.stop_replay_ok();
         if !ok {

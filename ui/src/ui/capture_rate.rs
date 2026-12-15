@@ -51,6 +51,14 @@ fn caption(rate: f64, share: Option<f64>) -> String {
 }
 
 impl Ui {
+    /// The frames acquired since the last Clear, the ones the screen dropped unseen included, and the seconds the
+    /// acquisition ran since (`:TRIGger:COUNt?`). In NORMAL every frame is one trigger, so the two give the rate of
+    /// the event the trigger is set to. oos-plus; here, out of acquire.rs, which the ratchet holds under 2000 lines.
+    pub fn trigger_count(&self) -> (u64, f64) {
+        let dropped = crate::board::pipe::counters().read().2.saturating_sub(self.counts.dropped_at_clear);
+        (self.counts.wfm_total + dropped, self.counts.run_s)
+    }
+
     /// The hardware runs and the screen shows its acquisition (not a reference or a held record).
     fn capture_running(&self) -> bool {
         self.m.run == RunState::Run && self.m.status != TrigStatus::Stop && self.src.is_hw() && !self.record_mode()
