@@ -15,6 +15,7 @@
 //!   window, delay, setup/hold, Nth edge) with time conditions
 //! - `measure`: voltage, time and two-channel measurements
 //! - `clock`: jitter of a clock from its edges (period, cycle-to-cycle, time interval error)
+//! - `moments`: count, extremes, sum and sum of squares of a measured window in codes, and their values in volts
 //! - `mask`: mask (pass/fail) test: envelope around a reference waveform, records tested against it
 //! - `expr`: math expressions over the channels
 //! - `math`: arithmetic, integral, derivative, filters, FFT with windows
@@ -89,6 +90,7 @@ pub mod magnetic;
 pub mod mask;
 pub mod math;
 pub mod measure;
+pub mod moments;
 pub mod motor;
 pub mod power;
 pub mod protocols;

@@ -221,7 +221,7 @@ impl Ui {
             return Err(format!("{} could not be started, nothing installed", BIN));
         }
         Ok(if update::kexec::announced(&h.manifest) {
-            format!("signature ok, build {}: the scope restarts into it by kexec and installs it from there, unless a check refuses it (about a minute; System > Update shows the result), then restarts warm into its trial start. If the screen stays on the kernel's text after that, power-cycle: builds before 20261206 and update.warm_restart = off wait for one\n{}", b, pv)
+            format!("signature ok, build {}: the scope restarts into it by kexec, installs it from there unless a check refuses it, and then restarts by itself into its trial start (about two to two and a half minutes; leave it on until System > Update shows the result). If the scope's screen asks for a power cycle instead, switch it off and on\n{}", b, pv)
         } else {
             format!("signature ok, installing build {} (the result shows on the scope and on this page)\n{}", b, pv)
         })

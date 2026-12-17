@@ -1025,7 +1025,7 @@ impl Ui {
         if matches!(source, WaveId::Ch(c) if c >= n_ch() || !self.m.ch[c].on) {
             return None;
         }
-        let (w, dt, t0) = self.deskew_samples(source)?;
+        let (w, dt, t0, alternates) = self.cursor_samples(source)?;
         if w.is_empty() || !dt.is_finite() || dt <= 0.0 {
             return None;
         }
@@ -1033,9 +1033,15 @@ impl Ui {
         if !index.is_finite() || index < 0.0 || index > w.len().saturating_sub(1) as f64 {
             return None;
         }
+        // minimum and maximum in turn: the mean of each point and its neighbour (`trig::pair_means`, here only the two
+        // the readout needs, not the whole frame)
+        let at = |k: usize| -> Option<f32> {
+            let v = *w.get(k)?;
+            Some(if alternates { (v + w.get(k + 1).copied().unwrap_or(v)) / 2.0 } else { v })
+        };
         let i = index.floor() as usize;
-        let a = *w.get(i)?;
-        let b = w.get(i + 1).copied().unwrap_or(a);
+        let a = at(i)?;
+        let b = at(i + 1).unwrap_or(a);
         let value = a + index.fract() as f32 * (b - a);
         value.is_finite().then_some(value)
     }
@@ -1760,3 +1766,7 @@ pub(super) fn ladder(v: f64, d: i32, positive: bool) -> f64 {
     let i = (0..l.len()).min_by(|&a, &b| (l[a] - v).abs().total_cmp(&(l[b] - v).abs())).unwrap_or(0);
     l[(i as i32 + d).clamp(0, l.len() as i32 - 1) as usize]
 }
+
+#[cfg(test)]
+#[path = "tests/track_cursor_pairs.rs"]
+mod track_cursor_pairs;

@@ -181,7 +181,7 @@ proof that the full exit evidence is complete. Step 3d was added to the series a
 |---|---|---|
 | 0 | open | #1036 and #1052 landed picture counters; #1058 has `tools/device-bench.py` record them with the link payload and both blind-time estimates (host only, no unit run yet); complete full-path tails and conservation evidence remains open. |
 | 1 | open | #985 pins a link budget, #1022 landed fill cadence and #1108 ends a slow fill when no further record can complete in its wait; #1112 (`acq.read_lead`) and #1120 (`acq.frame0 = steady`) are merged opt-in, off by default and not verified on a unit; full source-service evidence remains open. |
-| 2 | open | #855 landed the CH1 newest-record batch route; #1064 and #1113 moved the sparse grid and the sparse line geometry onto board kernels; sparse service evidence remains open. |
+| 2 | open | #855 landed the CH1 newest-record batch route; #1064 and #1113 moved the sparse grid and the sparse line geometry onto board kernels, and #1218 has the line kernel round a column once, as the hull of its pieces (`oos_dsp::lines::planned`); sparse service evidence remains open. |
 | 3 | open | #912, #921, #924–#927, #932, #952, #959, #961, #1022 and #1088 landed grant, hold and cadence slices, #1088 the lock per view by its rate; whole-path exit evidence remains open. |
 | 4 | open | #963 and #965 landed the near rule and multichannel code walk; shared refinement and remaining consumers are open. |
 | 5 | open | #1027 and #1045 landed dirty-row folding; screen clear and difference planes remain open. |
@@ -1086,7 +1086,10 @@ deadline only when that was sooner, and never held, so a batch some 26 ms long r
   or than 2 % of its steps from fifty steps on (`LATE_MOST`; in a half-second window: at most one late picture; 4 ch
   10 us/div on the DHO924S went free on rate alone, 752 records a
   second against 670, with 33.9 % of its pictures late); logged with both rates (`the locked cadence is on/off for
-  these settings`). In the cadence model: Dots Auto at the reference view
+  these settings`). A trial that keeps the lock on its rate, its free window on time, is run once more two seconds
+  later (`TRIAL_AGAIN_US`, #1216), and the lock stays only where that one keeps it too: one pair of windows kept it in
+  6 of 40 visits of the 4 ch 1 us/div views and 2 ch 1 us/div on the DHO924S after #1213, which then read 10 to 24 %
+  fewer records a second than the free visits. In the cadence model: Dots Auto at the reference view
   (#1016's and the DHO924S's), the view the workers bound and 4 ch 10 us/div go free and read as main within 3 % (4 to
   13 % fewer locked); the reference view Dots On, 1 ch 1 us/div Auto and Dots, 4 ch 1 us/div and the author's view
   stay locked after their trial, one even batch a step, none late. Which views go free on a unit is the unit's
