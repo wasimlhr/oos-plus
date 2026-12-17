@@ -299,12 +299,13 @@ from `/etc/oos-board` ([porting.md](porting.md)):
 
 1. `Linux` (uptime at the start of rcS).
 2. `oos-oneshot` (boot magic back to `KRNL` through `oos-update disarm`, without update state), as the very first
-   program, with the guarded shell fallback above if disarm fails, so a hanging new build on trial is followed by
-   stock at the next power-on (`update.md`), then the start count of 4c. A successful kexec install ends rcS
-   before the clock trial and board start-up: it closes the data partition and restarts warm (verified on the unit),
-   or with `update.warm_restart = off` waits for a power cycle, and the panel then shows what to do in place of a
-   shell prompt (`oos-console`, [updates](update.md#trial-start-by-kexec)); the start after it is the first trial
-   ([updates](update.md)). A failed install also ends rcS before the experimental ADC clock check or board start-up.
+   program, with the guarded shell fallback above if disarm fails, so a hanging new build on trial is followed by stock
+   at the next power-on (`update.md`), then the start count of 4c. A successful kexec install ends rcS before the clock
+   trial and board start-up: it closes the data partition and restarts warm, and that warm start is the first trial
+   ([updates](update.md); verified on the unit on a DHO924S, not yet on a DHO800). With `update.warm_restart = off`,
+   or when the restart fails, it waits for a power cycle, and the panel shows what to do in place of a shell prompt
+   (`oos-console`, [updates](update.md#trial-start-by-kexec)). A failed install also ends rcS before the experimental
+   ADC clock check or board start-up.
    Only an accepted [install word](update.md#install-word) makes an install start; with a rejected one rcS continues as
    an ordinary start. With `boot.card_bus = sdr104` (or a receipt left) `oos-update card` comes next: a card trial
    restarts by kexec here ([the SDR104 trial](#the-sdr104-trial-receipt)).
@@ -349,7 +350,9 @@ from `/etc/oos-board` ([porting.md](porting.md)):
 One-shot disarm and data mounting each wait up to ten seconds for their card node. A missing node stops that step
 with an error. The bounded waits are host-tested, not yet verified on hardware.
 
-**First format.** `oos-mount-data` formats the data partition only when all of its 16 MiB read back as zero, and it
+**First format.** `oos-mount-data` first checks the geometry: a partition or a board description with fewer than the
+32768 sectors (16 MiB) of the layout is refused before anything is read or written, and the message names the missing
+sectors first. It formats the data partition only when all of its 16 MiB read back as zero, and it
 finishes a first format that a power loss interrupted. Any other content is left alone, unmounted. e2fsprogs' `mke2fs`
 (`/bin/mke2fs-e2fsprogs`, built with `e2fsck` by `rootfs/build-fsck.sh`) makes the filesystem in RAM from a random UUID,
 a random hash seed and the current time: ext2, with the options of the builds before the journal, so that an older

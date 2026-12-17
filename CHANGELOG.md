@@ -2218,6 +2218,33 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS cc62653b..9153ebf3 (upstream #1188 to #1221, merged 2026-12-17)
+
+Upstream's changes after the sync of 2026-12-15, not yet released by upstream: its 7 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Changed:
+
+- Updates: after a kexec install the scope restarts by itself into the new build's trial start, now upstream's default
+  too (ADR 0123); `update.warm_restart = off` brings back the screen that asks for a power cycle. Before the restart a
+  line in the kernel log says to switch off at the mains should the restart hang. oos-plus had made the restart its
+  default first (#267); upstream's version replaces the fork's (unit, DHO924S only, upstream's).
+- Display: the trace of the short time bases (5 ns to 200 ns/div), the zoom picture and High res is drawn in less time,
+  with the same pixels (unit, upstream's).
+- Acquisition: a view keeps the lock to the screen's steps on its rate only where a second trial, two seconds after
+  the first, keeps it too.
+
+Fixed:
+
+- Cursors: the **Track** cursor, and the Y values of the Manual cursors in time mode, read the mean of each minimum and
+  maximum pair on records of pairs (Peak detect, screen records), so the readout no longer jumps between the envelope
+  edges.
+- Eye/Jitter: work in progress is also discarded when a source or clock channel goes off and on again while the Eye
+  page is not shown.
+- Data partition: the first format refuses a partition or board description smaller than the 16 MiB layout before it
+  reads or writes anything.
+- Update: a failed way back from a kexec start that did not jump lists each failed step with its own error.
+
 ### From upstream OOS f4970c7e..cc62653b (upstream #1159 to #1200, merged 2026-12-15)
 
 Upstream's changes after the sync of 2026-12-13, not yet released by upstream: its 14 new files are in `changelog.d/`.
