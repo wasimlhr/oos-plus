@@ -258,7 +258,8 @@ impl Ui {
     }
 
     /// Sets a choice item to the option `want`: one adjust step by the distance in the option list (every item with
-    /// options moves by index, cycling or clamped), else stepping until it shows `want`.
+    /// options moves by index, cycling or clamped), else stepping until it shows `want`. The trigger source list of the
+    /// LA goes to its entry directly (`la_pick`).
     pub(super) fn select_option(&mut self, it: Item, want: &str) {
         if self.item_blocked_toast(it) { return; }
         if it == Item::DecCphyRate {
@@ -316,7 +317,7 @@ impl Ui {
             self.settings_changed();
             return;
         }
-        if self.pick_source_direct(it, want) { return; }
+        if self.pick_source_direct(it, want) || self.la_pick(it, want) { return; }
         let opts = self.options(it);
         let cur = self.value(it);
         if let (Some(k), Some(i)) = (opts.iter().position(|o| o == want), opts.iter().position(|o| *o == cur)) {

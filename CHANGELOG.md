@@ -2218,6 +2218,25 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 9153ebf3..2311f50d (upstream #1222 to #1228, merged 2026-12-18)
+
+Upstream's changes after the sync of 2026-12-17, not yet released by upstream: its 4 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus. The notes on units are upstream's.
+
+Changed:
+
+- Display: High res is drawn in less time, with the same pixels: about 19 % more waveforms a second at 4 channels
+  1 us/div and 34 % at 4 channels 10 us/div (unit, upstream's). In oos-plus a channel whose trace is hidden stays
+  undrawn on this path too.
+
+Fixed:
+
+- With **Display > HDMI** set to Layout and the compact bottom bar, a monitor of another size than the panel shows the
+  bar at its own bottom edge and across its whole width. In oos-plus this moves the fork's bar (Menu, the pills of the
+  sources and decoders, the plus); upstream's Sources button is not taken, the plus opens the list as before.
+- With the logic analyser on, a trigger source chosen from the list goes to that channel or digital line, also from a
+  reference, and stepping the trigger source in its menu to a channel or a digital line clears the reference.
+
 ### From upstream OOS cc62653b..9153ebf3 (upstream #1188 to #1221, merged 2026-12-17)
 
 Upstream's changes after the sync of 2026-12-15, not yet released by upstream: its 7 new files are in `changelog.d/`.
