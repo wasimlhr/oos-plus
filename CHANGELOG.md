@@ -2218,6 +2218,20 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 2311f50d..43b31b24 (upstream #1234 to #1236, merged 2026-12-21)
+
+Upstream's changes after the sync of 2026-12-18, not yet released by upstream: its 2 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus.
+
+Fixed:
+
+- The **AFE zero** item of the self-calibration puts the buffer trim register back to the chip's own value (read
+  from its factory trims at the item's start) at its end, also when it stops early; before, the zero moved by about
+  0.19 div at the next start. Not yet tried on a unit (upstream's note).
+- Trigger: a trigger source that is switched off keeps its level marker (and the lower level's, for Slope, Runt and
+  Window) at the right edge of the plot, and with every channel and the logic analyser off the status says WAIT in
+  RUN instead of keeping the last one.
+
 ### From upstream OOS 9153ebf3..2311f50d (upstream #1222 to #1228, merged 2026-12-18)
 
 Upstream's changes after the sync of 2026-12-17, not yet released by upstream: its 4 new files are in `changelog.d/`.
