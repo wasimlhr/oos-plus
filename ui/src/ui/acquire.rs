@@ -420,9 +420,7 @@ impl Ui {
         let live = self.m.n_on() > 0 || self.m.la_on();
         // a source started in STOP (replay) still shows its first record, unless the screen was cleared
         let (session, mut drew) = (self.record_mode(), (false, false, None, None));
-        if live && self.m.run == RunState::Run {
-            self.counts.run_s += dt_wall;
-        }
+        self.counts.run_s += if live && self.m.run == RunState::Run { dt_wall } else { 0.0 };
         if !session
             && live
             && (self.m.run == RunState::Run
