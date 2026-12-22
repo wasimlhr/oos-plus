@@ -2218,6 +2218,19 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 43b31b24..79ae201f (upstream #1241, merged 2026-12-22)
+
+Upstream's changes after the sync of 2026-12-21, not yet released by upstream: its 1 new file is in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus.
+
+Fixed:
+
+- The **Vertical** item of the self-calibration measures the block group that the bandwidth limit OFF reads under the
+  OFF filter; before, it measured that group under the 350 MHz filter, and a DHO804 with the limit off showed its
+  zero 0.2 to 0.4 div lower from 100 mV/div up than below. A new self-calibration is needed for the change to take
+  effect. `oos-fpgad selfcal entry|vertical` takes `--bw` to measure under another bandwidth for comparisons (never
+  with `--save`). Not yet tried on a unit (upstream's note).
+
 ### From upstream OOS 2311f50d..43b31b24 (upstream #1234 to #1236, merged 2026-12-21)
 
 Upstream's changes after the sync of 2026-12-18, not yet released by upstream: its 2 new files are in `changelog.d/`.
