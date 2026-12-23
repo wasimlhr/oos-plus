@@ -2218,6 +2218,24 @@ Fixed:
 - Tests no longer depend on the speed of the computer (wall-time limits replaced), and the SSH key tests run in a
   checkout without `local/`.
 
+### From upstream OOS 79ae201f..c787a218 (upstream #1232 to #1249, merged 2026-12-23)
+
+Upstream's changes after the sync of 2026-12-22, not yet released by upstream: its 3 new files are in `changelog.d/`.
+Host-tested in oos-plus; nothing of this merge ran on a unit in oos-plus.
+
+Fixed:
+
+- Storage: a power cut that left a file of OOS's storage without its name no longer leaves the storage out of use
+  (settings and SSH keys gone until a repair by hand). The start repairs that state by itself, and only that: the file
+  goes to `/oos/lost+found`, the start-up screen warns "Repaired after a power cut", and any other damage is left alone
+  as before (ADR 0126). In oos-plus the user's files stay on `/data/oos` (ADR 0093); the repair is of `/oos`.
+- Updates: when the scope waits to be switched off after an update (`update.warm_restart = off`, or a restart that
+  failed), it closes OOS's storage first and says so; in oos-plus that close also makes `/data` read only.
+- Start-up: when the FPGA image needs a repeated BOOT command and then runs, the start-up screen shows the step as
+  passed with the note "BOOT answered on repeat 1 of 2", no longer the warning "the BOOT command got no answer".
+- Display: in Auto sweep a noisy slow signal no longer shows a second, mirrored trace of the other slope through the
+  trigger point at fast time bases (a frame fired on the wrong slope by noise is left out as in Normal).
+
 ### From upstream OOS 43b31b24..79ae201f (upstream #1241, merged 2026-12-22)
 
 Upstream's changes after the sync of 2026-12-21, not yet released by upstream: its 1 new file is in `changelog.d/`.
