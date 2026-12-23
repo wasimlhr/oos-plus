@@ -2,6 +2,7 @@
 5 allow fpgad
 0 allow hal
 70 allow ui
+2004 lines ui/src/ui/acquire.rs
 2554 lines ui/src/ui/studio.rs
 3046 lines ui/src/ui/walk_tests.rs
 0 unsafe dsp
