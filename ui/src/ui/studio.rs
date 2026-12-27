@@ -2100,7 +2100,6 @@ impl Ui {
         if self.m.layout != Layout::Studio { return; }
         // an analysis view fills the plot area: the docked panel stays beside it, a floating panel does not
         if self.view_on() && !self.studio.view.is_docked() { return; }
-        self.draw_studio_offline(cv);
         if self.studio.view == StudioView::Sim { return self.draw_studio_sim(cv); }
         let Some(p) = self.studio_panel_rect() else { return };
         let rows = self.meas_rows();

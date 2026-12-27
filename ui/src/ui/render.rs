@@ -42,6 +42,13 @@ impl Ui {
         }
         l.under.no_clip();
         l.under.clear(BG);
+        // the monitor's picture at density Full is the plot and the strip, without the panels beside it
+        let plot_only = self.wave_pass && self.m.density == Density::Full;
+        // a floating waveform lies over the docked views, so they are drawn first, under its traces
+        let wave_floats = self.dock_on() && !plot_only && self.dock_floating(dock::VKind::Wave);
+        if wave_floats {
+            self.draw_dock_under_wave(l.under);
+        }
         let g = self.plot.grid;
         if self.m.zoom && !self.xy_over() {
             let (o, _) = self.split_zoom(g);
@@ -138,7 +145,7 @@ impl Ui {
             let (tz, dz) = self.view();
             self.draw_zoom_readout(cv, tz, dz);
         }
-        if self.eye_open() {
+        if self.eye_open() && (plot_only || !self.dock_on() || self.m.eye_place == EyePlace::Full) {
             // eye_pane_rect maps Full to the plot while retaining floating panes.
             self.draw_eye_pane(cv);
         }
@@ -158,26 +165,23 @@ impl Ui {
         self.draw_auto_bar(cv);
         self.draw_strip(cv);
         // Full on the external display is the plot and the strip. The statistics card and a lower pane stay on the panel.
-        if self.wave_pass && self.m.density == Density::Full {
+        if plot_only {
             return self.draw_wave_pass_badges(l.over());
         }
         let cv = l.over();
-        if self.pane_h() > 0 {
-            cv.set_view_clip(self.dock_on().then(|| self.dock_rect(dock::VKind::Pane)).flatten());
-            self.draw_pane(cv);
-            // in a dock the view's title strip has the close button
-            if !self.dock_on() { self.draw_pane_close(cv); }
-            cv.set_view_clip(None);
+        self.draw_studio_offline(cv);
+        if self.dock_on() {
+            self.draw_dock(cv, wave_floats);
+        } else {
+            if self.pane_h() > 0 {
+                self.draw_pane(cv);
+                self.draw_pane_close(cv);
+            }
+            self.draw_results(cv);
+            self.draw_table(cv);
+            self.draw_axis_highlight(cv);
         }
-        self.draw_results(cv);
-        self.draw_studio_panel(cv);
-        cv.set_view_clip(self.dock_on().then(|| self.dock_rect(dock::VKind::Table)).flatten());
-        self.draw_table(cv);
-        cv.set_view_clip(None);
-        self.draw_view_tiles(cv);
-        self.draw_dock(cv);
         self.draw_md_overlays(cv);
-        self.draw_axis_highlight(cv);
         self.draw_full_chrome(cv);
         // waveform on the external display: the waveform area is done, the bars, menus and dialogs stay on the panel
         if self.wave_pass {

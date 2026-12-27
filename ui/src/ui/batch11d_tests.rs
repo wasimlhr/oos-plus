@@ -65,7 +65,7 @@ fn a_narrow_spectrum_keeps_the_plot_wide_and_draws_only_in_its_view() {
     // what the views draw stays inside them: on a canvas of one colour, nothing outside their rectangles changes
     let mut cv = Canvas::new(W, H);
     cv.fill(Rect::new(0, 0, W, H), 0x123456);
-    u.draw_view_tiles(&mut cv);
+    for k in [VKind::Hist, VKind::View] { u.draw_view_tile(&mut cv, k); }
     let tiles: Vec<Rect> = [VKind::Hist, VKind::View].iter().filter_map(|k| u.dock_rect(*k)).collect();
     assert_eq!(tiles.len(), 2);
     for y in 0..H {

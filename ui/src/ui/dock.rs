@@ -1014,12 +1014,17 @@ impl Ui {
         }
     }
 
-    /// The floating view under a point, the one on top first.
-    pub(super) fn dock_float_at(&self, x: i32, y: i32) -> Option<VKind> {
+    /// The views in the order they float, the one on top last. The docked ones are among them.
+    fn dock_z_order(&self) -> Vec<VKind> {
         let z = &self.studio.dock.z;
         let mut order: Vec<VKind> = KINDS.into_iter().filter(|k| !z.contains(k)).collect();
         order.extend(z.iter().copied());
-        order.into_iter().rev().find(|k| self.dock_float_rect(*k).is_some_and(|r| r.contains(x, y)))
+        order
+    }
+
+    /// The floating view under a point, the one on top first.
+    pub(super) fn dock_float_at(&self, x: i32, y: i32) -> Option<VKind> {
+        self.dock_z_order().into_iter().rev().find(|k| self.dock_float_rect(*k).is_some_and(|r| r.contains(x, y)))
     }
 
     fn dock_raise(&mut self, k: VKind) {
@@ -1290,10 +1295,7 @@ impl Ui {
             if let Some((v, _)) = self.dock_tab_list_rows(front).into_iter().find(|(_, r)| r.contains(x, y)) { self.dock_activate(v); return true; }
         }
         // floating views first, the one on top first
-        let z = &self.studio.dock.z;
-        let mut order: Vec<VKind> = KINDS.into_iter().filter(|k| !z.contains(k)).collect();
-        order.extend(z.iter().copied());
-        for k in order.into_iter().rev() {
+        for k in self.dock_z_order().into_iter().rev() {
             let Some(r) = self.dock_float_rect(k) else { continue };
             if !r.contains(x, y) { continue; }
             self.dock_raise(k);
@@ -1619,15 +1621,33 @@ impl Ui {
         }
     }
 
-    /// The strips of the docked views, the dividers, the floating views' frames and strips, and the drop preview.
-    pub(super) fn draw_dock(&self, cv: &mut Canvas) {
-        if !self.dock_on() { return; }
-        if let Some((_, h)) = self.ov_divider() {
-            let on = self.studio.ov_drag.is_some();
-            cv.round(h, 2, if on { ACCENT } else { DIM }, 255);
+    /// The view that is being moved.
+    fn dock_moving(&self) -> Option<VKind> {
+        match &self.studio.dock.drag { Some(DockDrag::Move { kind, .. }) => Some(*kind), _ => None }
+    }
+
+    /// What a view shows, without its strip. The waveform is drawn by `render_layers`: its traces have a layer.
+    fn draw_dock_content(&mut self, cv: &mut Canvas, k: VKind) {
+        match k {
+            VKind::Wave => {}
+            VKind::Eye => self.draw_eye_pane(cv),
+            VKind::Measure | VKind::Sim => self.draw_studio_panel(cv),
+            VKind::Pane | VKind::Table => {
+                cv.set_view_clip(self.dock_rect(k));
+                if k == VKind::Pane { self.draw_pane(cv); } else { self.draw_table(cv); }
+                cv.set_view_clip(None);
+            }
+            VKind::Hist | VKind::Xy | VKind::View => self.draw_view_tile(cv, k),
         }
+    }
+
+    /// The docked views with their strips, and the dividers between them.
+    fn draw_docked(&mut self, cv: &mut Canvas) {
         let lay = self.dock_layout();
-        let moving = match &self.studio.dock.drag { Some(DockDrag::Move { kind, .. }) => Some(*kind), _ => None };
+        for k in [VKind::Eye, VKind::Pane, VKind::Measure, VKind::Sim, VKind::Table, VKind::Hist, VKind::Xy, VKind::View] {
+            if lay.leaves.iter().any(|(l, _)| *l == k) { self.draw_dock_content(cv, k); }
+        }
+        let moving = self.dock_moving();
         for d in &lay.dividers { cv.fill(d.line, BG); }
         for (k, r) in &lay.leaves {
             self.draw_dock_strip(cv, *k, *r, false, moving == Some(*k));
@@ -1645,14 +1665,49 @@ impl Ui {
                 if d.dir == Dir::H { cv.fill(Rect::new(cx - 1, cy + i * 6 - 1, 2, 2), DIM); } else { cv.fill(Rect::new(cx + i * 6 - 1, cy - 1, 2, 2), DIM); }
             }
         }
-        let z = &self.studio.dock.z;
-        let mut order: Vec<VKind> = KINDS.into_iter().filter(|k| !z.contains(k)).collect();
-        order.extend(z.iter().copied());
-        for k in order {
-            let Some(r) = self.dock_float_rect(k) else { continue };
-            cv.round_outline(r.inset(-1), 6, BTN_BORDER);
-            self.draw_dock_strip(cv, k, r, true, moving == Some(k));
+    }
+
+    /// The frame and the strip of a floating view.
+    fn draw_float_frame(&self, cv: &mut Canvas, k: VKind, r: Rect) {
+        cv.round_outline(r.inset(-1), 6, BTN_BORDER);
+        self.draw_dock_strip(cv, k, r, true, self.dock_moving() == Some(k));
+    }
+
+    /// The floating views below the waveform (`under`) or over it, each whole before the next one: nothing of what
+    /// lies under a view shows in it.
+    fn draw_floats(&mut self, cv: &mut Canvas, under: bool) {
+        let order = self.dock_z_order();
+        let wave = order.iter().position(|k| *k == VKind::Wave).unwrap_or(0);
+        for k in if under { &order[..wave] } else { &order[wave + 1..] } {
+            let Some(r) = self.dock_float_rect(*k) else { continue };
+            cv.fill(r, BG);
+            self.draw_dock_content(cv, *k);
+            self.draw_float_frame(cv, *k, r);
         }
+    }
+
+    /// With a floating waveform: everything that lies under it, and its own empty ground.
+    pub(super) fn draw_dock_under_wave(&mut self, cv: &mut Canvas) {
+        self.draw_docked(cv);
+        self.draw_floats(cv, true);
+        if let Some(r) = self.dock_float_rect(VKind::Wave) { cv.fill(r, BG); }
+    }
+
+    /// The views of the dock after the waveform's plot: the docked ones, over them the floating ones, and over all of
+    /// them the list of tabs and the drop preview. `wave_floats`: `draw_dock_under_wave` drew what lies under it.
+    pub(super) fn draw_dock(&mut self, cv: &mut Canvas, wave_floats: bool) {
+        if let Some((_, h)) = self.ov_divider() {
+            let on = self.studio.ov_drag.is_some();
+            cv.round(h, 2, if on { ACCENT } else { DIM }, 255);
+        }
+        if wave_floats {
+            if let Some(r) = self.dock_float_rect(VKind::Wave) { self.draw_float_frame(cv, VKind::Wave, r); }
+        } else {
+            self.draw_docked(cv);
+        }
+        self.draw_axis_highlight(cv);
+        if !wave_floats { self.draw_floats(cv, true); }
+        self.draw_floats(cv, false);
         if let Some(front) = self.studio.dock.tab_list {
             let rows = self.dock_tab_list_rows(front);
             if let Some(f0) = rows.first() {

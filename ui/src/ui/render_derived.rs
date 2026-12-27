@@ -297,23 +297,19 @@ impl Ui {
 
     /// Studio: the views that are not the waveform (histogram, XY, analysers) each draw in the rectangle of their own
     /// view. What they draw is the same as in the other layouts, only in another rectangle.
-    pub(super) fn draw_view_tiles(&mut self, cv: &mut Canvas) {
-        if !self.dock_on() { return; }
+    pub(super) fn draw_view_tile(&mut self, cv: &mut Canvas, k: dock::VKind) {
         use dock::VKind;
+        let Some(r) = self.dock_content(k).filter(|_| self.dock_shown(k)) else { return };
         let saved = self.plot.area;
-        for k in [VKind::Hist, VKind::Xy, VKind::View] {
-            if !self.dock_shown(k) { continue; }
-            let Some(r) = self.dock_content(k) else { continue };
-            // whatever the view draws stays in its own rectangle, also where its code lifts the clip
-            cv.set_view_clip(Some(r));
-            cv.fill(r, BG);
-            match k {
-                VKind::Hist => self.draw_hist_in(cv, r, true),
-                VKind::Xy => { self.plot.area = r; self.draw_xy(cv); self.draw_view_btn(cv); }
-                _ => { self.plot.area = r; self.draw_analyzer(cv); self.draw_view_btn(cv); }
-            }
-            cv.set_view_clip(None);
+        // whatever the view draws stays in its own rectangle, also where its code lifts the clip
+        cv.set_view_clip(Some(r));
+        cv.fill(r, BG);
+        match k {
+            VKind::Hist => self.draw_hist_in(cv, r, true),
+            VKind::Xy => { self.plot.area = r; self.draw_xy(cv); self.draw_view_btn(cv); }
+            _ => { self.plot.area = r; self.draw_analyzer(cv); self.draw_view_btn(cv); }
         }
+        cv.set_view_clip(None);
         self.plot.area = saved;
     }
 

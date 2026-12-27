@@ -206,7 +206,7 @@ impl Ui {
     }
 
     /// Title, grid and axis labels.
-    pub(super) fn draw_spec_frame(&self, cv: &mut Canvas, b: &SpecBox, sp: &spectrum::Spectrum) {
+    pub(super) fn draw_spec_frame(&self, cv: &mut Canvas, b: &SpecBox, sp: &spectrum::Spectrum, pane: bool) {
         let f = self.fonts();
         let g = b.plot;
         let src = self.m.spec_src;
@@ -236,7 +236,7 @@ impl Ui {
         let (f0, f1) = (sp.f0, sp.freq(sp.dbv.len().saturating_sub(1)));
         // from the right, so the end of the band always has its label; one that would touch the last is left out
         // and none under the grip of a dock divider (on a unit, 2026-11-20, "200 MHz" lay under it)
-        let grips = self.dock_handles();
+        let grips = self.dock_handles_over(if pane { dock::VKind::Pane } else { dock::VKind::View });
         let mut free = g.x + g.w;
         for i in (0..=HDIV as i32).rev() {
             let s = si_short(f0 + (f1 - f0) * i as f64 / HDIV as f64, "Hz");

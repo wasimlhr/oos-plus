@@ -1756,3 +1756,5 @@ mod monitor_rows_tests;
 mod display_rows_tests;
 #[cfg(test)]
 mod cursor_arrangement_tests;
+#[cfg(test)]
+mod float_order_tests;
