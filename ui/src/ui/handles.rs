@@ -65,7 +65,7 @@ impl Ui {
         if self.plot_btns_shown() {
             avoid.extend(self.corner_btns().map(|b| Rect::new(b.x - word, b.y - 2, b.w + word + 4, b.h + 4)));
         }
-        avoid.extend(self.dock_handles());
+        avoid.extend(self.dock_handles_over(dock::VKind::Wave));
         let ts = self.m.trig_src;
         if self.m.trig_ref.is_none() && self.m.ch[ts].on && self.shows(ts) && self.m.trig_line().is_none() {
             let y = self.y_of_volts(ts, self.trig_level_shown()).clamp(a.y + (a.h / 2).min(9), a.y + a.h - (a.h / 2).min(9));

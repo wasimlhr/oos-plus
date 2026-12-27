@@ -349,7 +349,7 @@ fn the_histogram_view_has_a_volts_axis_and_a_count_scale() {
     for _ in 0..8 { frame(&mut u); }
     let r = u.dock_content(VKind::Hist).expect("the histogram view");
     let mut cv = Canvas::new(W, H);
-    u.draw_view_tiles(&mut cv);
+    u.draw_view_tile(&mut cv, VKind::Hist);
     let bg = cv.px[(r.y * W + r.x + 1) as usize];
     let ink = |x0: i32, x1: i32| (r.y..r.bottom()).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| cv.px[(y * W + x) as usize] != bg).count();
     assert!(ink(r.x, r.x + 44) > 30, "volts labels at the left: {}", ink(r.x, r.x + 44));
@@ -367,7 +367,7 @@ fn the_histogram_view_is_drawn_for_a_source_in_the_second_lane() {
     assert_eq!(u.hist_src(), Some(1));
     let r = u.dock_content(VKind::Hist).expect("the histogram view");
     let mut cv = Canvas::new(W, H);
-    u.draw_view_tiles(&mut cv);
+    u.draw_view_tile(&mut cv, VKind::Hist);
     let bg = cv.px[(r.y * W + r.x + 1) as usize];
     let ink = (r.y..r.bottom()).flat_map(|y| (r.x..r.right()).map(move |x| (x, y))).filter(|&(x, y)| cv.px[(y * W + x) as usize] != bg).count();
     assert!(ink > 60, "the view of the second lane's histogram was empty: {ink}");

@@ -51,7 +51,7 @@ impl Ui {
                 as i32
         };
         let x_of = |i: usize| g.x + (i as i64 * (g.w as i64 - 1) / (n as i64 - 1)) as i32;
-        self.draw_spec_frame(cv, &b, sp);
+        self.draw_spec_frame(cv, &b, sp, pane);
         cv.set_clip(g);
         let mut prev: Option<(i32, i32)> = None;
         for (i, &db) in sp.dbv.iter().enumerate() {

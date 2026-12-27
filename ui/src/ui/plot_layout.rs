@@ -571,15 +571,16 @@ impl Ui {
             if y + 10 > b.y && y - 10 < b.bottom() && x1 + MARK_W > b.x { x1 = x1.min(b.x - MARK_W - 4); }
         }
         // a divider handle of the dock lies over the right edge of the waveform: the tag stays left of it
-        for h in self.dock_handles() {
+        for h in self.dock_handles_over(dock::VKind::Wave) {
             if y + 10 > h.y && y - 10 < h.bottom() && x1 + MARK_W > h.x && x1 < h.right() { x1 = h.x - MARK_W - 2; }
         }
         x1
     }
 
-    /// The grips of the dock's dividers, where they lie over the views beside them; none without the dock.
-    pub(super) fn dock_handles(&self) -> Vec<Rect> {
-        if !self.dock_on() { return Vec::new(); }
+    /// The grips of the dock's dividers, where they lie over the views beside them, for the view `k`; none without the dock,
+    /// and none for a floating view: it lies over them.
+    pub(super) fn dock_handles_over(&self, k: dock::VKind) -> Vec<Rect> {
+        if !self.dock_on() || self.dock_floating(k) { return Vec::new(); }
         self.dock_layout().dividers.iter().map(|d| {
             let (cx, cy) = (d.line.x + d.line.w / 2, d.line.y + d.line.h / 2);
             if d.dir == dock::Dir::H { Rect::new(cx - 12, cy - 22, 24, 44) } else { Rect::new(cx - 22, cy - 12, 44, 24) }
